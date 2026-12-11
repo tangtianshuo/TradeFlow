@@ -7,6 +7,11 @@ node_modules/
 dist/
 coverage/
 release/
+.nuxt/
+.output/
+
+# 本地存储卷
+server/storage/
 
 # Playwright 产物（报告与运行时产物，e2e 包）
 playwright-report/

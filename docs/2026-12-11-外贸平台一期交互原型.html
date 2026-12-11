@@ -1,0 +1,1889 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>外贸经营台 · 一期交互原型</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink:#172921; --muted:#52645a; --faint:#697b70; --paper:#f3f5f0; --white:#fff;
+  --line:#dce3dc; --soft:#eaf0e9; --green:#155a3d; --green-dark:#103f2c;
+  --mint:#daefdf; --lime:#dbf498; --nav:#172921; --nav-muted:#b0c6b7;
+  --warn:#965020; --warn-bg:#f9eedd; --red:#992f2f; --red-bg:#fbe9e5;
+  --blue:#28578a; --blue-bg:#e9f0fb; --radius:14px;
+  font-family: "Avenir Next", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-synthesis:none; font-size:14px;
+}
+* {box-sizing:border-box}
+body {margin:0;background:var(--paper);color:var(--ink);line-height:1.5}
+button,input,select,textarea {font:inherit;color:inherit}
+button,a,input,select,textarea {outline-offset:4px}
+:focus-visible {outline:2px solid #247954}
+::selection {background:var(--lime);color:var(--nav)}
+button {cursor:pointer}
+button:disabled {cursor:not-allowed;opacity:.55}
+a {color:inherit;text-underline-offset:3px}
+h1,h2,h3,p {margin:0}
+h1 {font-size:34px;line-height:1.25;letter-spacing:-.035em;font-weight:720}
+h2 {font-size:19px;line-height:1.35;letter-spacing:-.02em}
+h3 {font-size:15px}
+svg {width:19px;height:19px;flex:none;vertical-align:middle}
+.skip {position:fixed;left:12px;top:12px;z-index:10;background:white;padding:12px;transform:translateY(-150%)}
+.skip:focus {transform:none}
+.layout {display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.sidebar {display:flex;flex-direction:column;position:sticky;top:0;height:100vh;padding:27px 17px 18px;background:var(--nav);color:#f4f8ee}
+.brand {display:flex;gap:11px;align-items:center;margin:1px 8px 30px;text-decoration:none}
+.brandmark {width:36px;height:36px;background:var(--lime);color:var(--nav);display:grid;place-items:center;border-radius:10px}
+.brandmark svg {width:23px;height:23px}
+.brand strong {font-size:17px;letter-spacing:.02em;display:block}
+.brand small {display:block;font-size:11px;letter-spacing:.09em;color:var(--nav-muted)}
+.navlabel {margin:10px 12px 8px;font-size:11px;color:var(--nav-muted);letter-spacing:.08em}
+.nav {display:grid;gap:3px}
+.nav a {display:flex;align-items:center;gap:11px;min-height:43px;padding:8px 11px;text-decoration:none;border-radius:8px;color:#deebe0;white-space:nowrap}
+.nav a:hover {background:#234036}
+.nav a[aria-current="page"] {background:#315042;color:#ecfddd;font-weight:650}
+.nav a[aria-current="page"] svg {color:var(--lime)}
+.navcount {margin-left:auto;font:600 11px ui-monospace,monospace;border-radius:5px;background:#29463a;color:#e0f0e4;padding:2px 6px}
+.sidefoot {margin-top:auto;border-top:1px solid #3b5146;padding:13px 5px 0}
+.sidefoot button {width:100%;display:flex;justify-content:space-between}
+.sidefoot .btn {background:transparent;border-color:#577063;color:#eef6ee}
+.sidefoot .btn:hover {background:#284338}
+.workspace {min-width:0}
+.topbar {display:flex;align-items:center;justify-content:space-between;gap:16px;background:var(--white);min-height:67px;border-bottom:1px solid var(--line);padding:0 34px}
+.crumb {color:var(--muted);display:flex;align-items:center;gap:8px;font-size:13px;min-width:0}
+.crumb strong {color:var(--ink);white-space:nowrap}
+.topactions {display:flex;align-items:center;gap:15px}
+.topsearch {background:var(--paper);border:1px solid var(--line);border-radius:8px;min-width:210px;justify-content:space-between}
+.topsearch span {color:var(--muted)}
+.kbd {border:1px solid var(--line);border-radius:4px;background:#fff;padding:1px 5px;font-size:11px}
+.profile {display:flex;align-items:center;gap:8px;white-space:nowrap}
+.avatar {display:grid;place-items:center;background:var(--mint);color:var(--green-dark);width:31px;height:31px;border-radius:50%;font-size:12px;font-weight:650;flex:none}
+.demo {font-size:12px;color:var(--green-dark);background:var(--mint);border-radius:5px;padding:3px 7px;white-space:nowrap}
+main {max-width:1580px;margin:auto;padding:27px 34px 44px;min-height:calc(100vh - 67px)}
+.pagehead {display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-bottom:22px}
+.pagehead p {color:var(--muted);margin-top:7px}
+.actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.btn {display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:37px;border:1px solid var(--line);background:var(--white);border-radius:8px;padding:7px 12px;text-decoration:none;font-weight:570;white-space:nowrap;transition:background .16s,border-color .16s}
+.btn:hover {background:var(--soft);border-color:#aabbad}
+.btn svg {width:16px;height:16px}
+.btn.primary {background:var(--green);color:white;border-color:var(--green)}
+.btn.primary:hover {background:var(--green-dark);border-color:var(--green-dark)}
+.btn.subtle {background:transparent;border-color:transparent;color:var(--green-dark)}
+.btn.subtle:hover {background:var(--mint)}
+.btn.danger {color:var(--red)}
+.btn.square {min-width:39px;padding:6px}
+.link {padding:0;background:none;border:0;border-radius:3px;display:inline;min-height:30px;text-align:left;color:var(--green-dark);font-weight:640}
+.link:hover {text-decoration:underline;text-underline-offset:3px}
+.panel {background:var(--white);border:1px solid var(--line);border-radius:var(--radius);min-width:0}
+.panel-head {padding:18px 19px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.panel-head p {margin-top:4px;color:var(--muted);font-size:12px}
+.metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px;margin-bottom:18px}
+.metric {display:flex;flex-direction:column;text-align:left;align-items:flex-start;background:var(--white);border:1px solid var(--line);border-radius:12px;padding:13px 15px 11px;min-width:0;transition:background .16s,border-color .16s}
+.metric:hover {background:#fbfdf7;border-color:#90ad95}
+.metric-label {display:flex;justify-content:space-between;align-items:center;width:100%;color:var(--muted);font-weight:580;font-size:13px;gap:4px}
+.metric svg {color:var(--green);width:16px;height:16px}
+.metric b {font-size:29px;font-weight:680;line-height:1.25;font-variant-numeric:tabular-nums;margin-top:5px}
+.metric small {color:var(--muted);font-size:11px;margin-top:4px}
+.feature {background:#203c2d;color:#f5faef;padding:20px 22px;border-radius:var(--radius);margin-bottom:18px}
+.feature-head {display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:13px}
+.feature h2 {font-size:19px}
+.feature p {color:#c3d7c7;font-size:12px;margin-top:3px}
+.feature .btn {background:var(--lime);color:var(--nav);border-color:var(--lime)}
+.feature .btn:hover {background:#effdcf}
+.flow {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.flow button {text-align:left;min-width:0;display:flex;align-items:center;gap:8px;border:1px solid #4c6857;background:#2a4838;color:#f6fbf2;border-radius:8px;padding:9px 9px;min-height:45px;white-space:nowrap}
+.flow button:hover {background:#3c5e49;border-color:#89ad86}
+.flow button svg:first-child {color:var(--lime);width:17px;height:17px}
+.flow button svg:last-child {margin-left:auto;width:13px;height:13px;color:#c7dec8}
+.overview-grid {display:grid;grid-template-columns:minmax(0,1.8fr) minmax(276px,1fr);gap:15px;align-items:start}
+.stack {display:grid;gap:15px}
+.tablewrap {overflow:auto;width:100%}
+table {width:100%;border-collapse:collapse;text-align:left;min-width:580px}
+th {padding:9px 14px;background:#f2f5f0;color:var(--muted);font-size:12px;font-weight:630;white-space:nowrap}
+td {padding:11px 14px;border-top:1px solid #e9eee8;vertical-align:middle}
+td:first-child,th:first-child {padding-left:19px}
+tbody tr:hover {background:#f8faf6}
+td .sub {display:block;color:var(--muted);font-size:11px;margin-top:2px}
+td .code {white-space:nowrap}
+.status {display:inline-flex;align-items:center;gap:5px;border-radius:5px;padding:3px 6px;font-size:11px;line-height:1.4;white-space:nowrap;background:var(--soft);color:#3a5143;font-weight:630}
+.status.good {background:var(--mint);color:var(--green-dark)}
+.status.warn {background:var(--warn-bg);color:#824318}
+.status.bad {background:var(--red-bg);color:var(--red)}
+.status.info {background:var(--blue-bg);color:var(--blue)}
+.dot {height:6px;width:6px;display:inline-block;border-radius:50%;background:currentColor;flex:none}
+.code {font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;font-variant-numeric:tabular-nums}
+.issue-list {padding:0 18px 6px}
+.issue {display:flex;align-items:center;text-align:left;gap:10px;width:100%;border:0;border-top:1px solid var(--line);background:transparent;padding:11px 0;min-height:54px}
+.issue:hover {background:#f8faf6}
+.issue-icon {width:32px;height:32px;display:grid;place-items:center;background:var(--mint);color:var(--green-dark);border-radius:8px;flex:none}
+.issue-icon.warn {background:var(--warn-bg);color:var(--warn)}
+.issue svg {width:16px;height:16px}
+.issue-text {min-width:0;flex:1}
+.issue-text strong {display:block;font-size:12px}
+.issue-text small {display:block;color:var(--muted);font-size:11px;margin-top:2px;overflow-wrap:anywhere}
+.next {color:var(--muted)}
+.tracklist {display:grid;gap:7px;padding:0 18px 14px}
+.track {border:0;background:none;display:grid;grid-template-columns:85px minmax(0,1fr) 28px;align-items:center;gap:10px;min-height:25px;padding:0;text-align:left;font-size:12px}
+.track:hover {color:var(--green);text-decoration:underline}
+.trackbar {height:6px;background:var(--soft);border-radius:4px;overflow:hidden}
+.trackbar i {height:100%;display:block;background:#458461;border-radius:4px}
+.track b {text-align:right;font-variant-numeric:tabular-nums}
+.toolbar {display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 18px}
+.tabs {display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.tab {border:1px solid transparent;border-radius:7px;min-height:34px;padding:5px 9px;background:none;color:var(--muted)}
+.tab:hover {background:var(--soft)}
+.tab[aria-pressed="true"] {background:var(--mint);border-color:#c5dfca;color:var(--green-dark);font-weight:640}
+.input, input:not([type=checkbox]), select, textarea {width:100%;background:#fff;border:1px solid #aebfac;border-radius:7px;min-height:40px;padding:8px 10px}
+.toolbar input {width:min(248px,100%)}
+textarea {resize:vertical;min-height:92px}
+.fields {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.field {display:grid;gap:5px;font-size:13px;font-weight:610;min-width:0}
+.field.full {grid-column:1/-1}
+.field .help {font-weight:400;color:var(--muted);font-size:12px}
+.empty {padding:29px 18px;color:var(--muted);text-align:center}
+.banner {border:1px solid #cde2d0;background:#eaf3e8;color:var(--green-dark);padding:11px 13px;border-radius:8px;margin:0 0 13px;font-size:13px}
+.banner.warn {background:var(--warn-bg);border-color:#ecd5b6;color:#7c4320}
+.banner.bad,.error {color:var(--red)}
+.error:empty {display:none}
+.error {font-size:13px;margin:10px 0 0}
+dialog {border:1px solid var(--line);padding:0;color:var(--ink);background:var(--white);border-radius:15px;width:min(620px,calc(100vw - 22px));max-height:calc(100dvh - 22px);box-shadow:0 20px 50px #10281c25}
+dialog::backdrop {background:#101e17a6}
+dialog.drawer {height:100dvh;max-height:100dvh;max-width:100vw;width:min(570px,100vw);margin:0 0 0 auto;border-radius:15px 0 0 15px}
+.dialog-head {position:sticky;top:0;background:#fff;z-index:1;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:14px;padding:15px 19px}
+.dialog-head h2 {font-size:19px}
+.dialog-body {padding:18px 19px 24px}
+.dialog-body form {margin:0}
+.dialog-body .actions {margin-top:14px}
+.dialog-body .section {margin:18px 0 0;padding-top:16px;border-top:1px solid var(--line)}
+.section h3 {margin-bottom:8px}
+.meta {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0}
+.meta div {padding:7px 0;min-width:0}
+.meta dt {font-size:12px;color:var(--muted)}
+.meta dd {margin:2px 0 0;overflow-wrap:anywhere}
+.note {white-space:pre-wrap;overflow-wrap:anywhere;color:#32483b;background:#f3f6f1;border-radius:8px;padding:11px 12px;margin:10px 0}
+.timeline {display:grid;gap:0;margin:0;padding:0;list-style:none}
+.timeline li {padding:9px 0;border-top:1px solid var(--line);display:flex;gap:8px;align-items:baseline}
+.timeline li small {color:var(--muted);white-space:nowrap}
+.inline-lines {display:grid;gap:6px}
+.inline-line {display:flex;justify-content:space-between;gap:10px;align-items:center;border:1px solid var(--line);padding:8px 10px;border-radius:7px;flex-wrap:wrap}
+.results {margin-top:12px;display:grid;gap:5px}
+.result {width:100%;text-align:left;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px;border:1px solid var(--line);background:var(--white);border-radius:8px;min-height:43px}
+.result:hover {background:var(--soft)}
+.toast {visibility:hidden;opacity:0;position:fixed;bottom:19px;right:19px;max-width:min(430px,calc(100vw - 38px));z-index:5;padding:11px 14px;background:var(--nav);color:white;box-shadow:0 6px 18px #1a33242e;border-radius:8px;transition:opacity .18s}
+.toast.visible {visibility:visible;opacity:1}
+.dialog-body .toast-inline {margin-bottom:12px}
+.mobile-nav {display:none}
+@media(max-width:1180px){.layout{grid-template-columns:195px minmax(0,1fr)}main,.topbar{padding-left:23px;padding-right:23px}.flow button{gap:5px;font-size:12px}.overview-grid{grid-template-columns:minmax(0,1fr) 270px}}
+@media(max-width:980px){.layout{grid-template-columns:175px minmax(0,1fr)}.sidebar{padding-left:11px;padding-right:11px}.overview-grid{grid-template-columns:1fr}.overview-grid>.stack{grid-template-columns:1fr 1fr}.flow button svg:first-child{display:none}.metric small{min-height:27px}}
+@media(max-width:720px){.layout{display:block}.sidebar{position:static;height:auto;padding:9px 12px 3px;gap:0}.brand{margin:0 1px 8px}.brandmark{width:31px;height:31px}.brand small,.navlabel,.sidefoot,.navcount{display:none}.nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:0 0 5px;gap:3px}.nav a{min-height:39px;padding:6px 5px;font-size:12px;gap:4px}.nav a svg{width:15px;height:15px}.topbar{padding:0 13px;min-height:52px}.topsearch{min-width:0}.topsearch .kbd,.profile strong{display:none}.topactions{gap:7px}.crumb{gap:4px;font-size:12px}.crumb>span:not(.demo){display:none}main{padding:17px 12px 28px}.pagehead{align-items:flex-start;flex-direction:column;gap:9px;margin-bottom:13px}h1{font-size:27px}.pagehead p{font-size:13px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:12px}.metric{padding:9px 10px}.metric small{min-height:0}.metric b{font-size:24px}.feature{padding:13px;margin-bottom:12px}.feature-head{align-items:flex-start;flex-direction:column;gap:8px}.flow{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.flow button{min-height:43px}.flow button svg:first-child{display:block}.overview-grid>.stack{grid-template-columns:1fr}.overview-grid,.stack{gap:10px}.toolbar{padding:11px}.panel-head{padding:13px}.btn,.tab{min-height:42px}.fields{grid-template-columns:1fr}.dialog-body{padding:12px}.dialog-head{padding:10px 12px}.mobile-nav{display:inline-flex}.dialog-body .btn{white-space:normal}}
+ .customer-back {margin:-5px 0 9px}
+.customer-identity {display:grid;grid-template-columns:minmax(0,1.8fr) minmax(220px,1fr);gap:16px;margin-bottom:15px}
+.customer-identity .panel {padding:16px 18px}
+.customer-identity h2 {font-size:15px;margin-bottom:6px}
+.customer-identity .contact-list {list-style:none;margin:0;padding:0;display:grid;gap:3px}
+.customer-identity .contact-list li {overflow-wrap:anywhere;color:var(--muted)}
+.customer-identity .actions {margin-top:9px}
+.customer-filter {display:flex;justify-content:space-between;align-items:end;flex-wrap:wrap;gap:12px;padding:13px 17px}
+.customer-filter .field {min-width:175px}
+.customer-filter .field select {min-height:35px}
+.record-feed {margin:0;padding:0;list-style:none}
+.record-item {padding:13px 17px;border-top:1px solid var(--line);display:grid;grid-template-columns:32px minmax(0,1fr) auto;align-items:start;gap:11px}
+.record-item h3 {font-size:14px;margin:4px 0}
+.record-item .actions {margin-bottom:1px}
+.record-item .link {min-height:26px}
+.record-item .record-description {font-size:13px;color:var(--muted)}
+.record-time {font-size:11px;color:var(--muted);white-space:nowrap;margin:4px 0}
+.record-mail {margin:4px 0 1px;color:var(--muted);font-size:12px;max-width:76ch}
+.record-mail summary {cursor:pointer;min-height:27px;line-height:27px;color:var(--green-dark)}
+.record-mail .note {font-size:13px;color:var(--ink);margin:5px 0 2px}
+.customer-site {background:var(--paper);color:var(--muted)}
+@media(max-width:720px) {
+  .customer-identity {grid-template-columns:1fr;gap:8px}
+  .customer-identity .panel {padding:11px}
+  .customer-filter {align-items:start;padding:9px;gap:7px}
+  .customer-filter .field {min-width:0;width:100%}
+  .record-item {grid-template-columns:28px minmax(0,1fr);padding:10px 9px;gap:8px}
+  .record-item .issue-icon {width:28px;height:28px}
+  .record-time {grid-column:2}
+}
+.trade-editor {gap:9px;padding-top:3px}.trade-lines {display:grid;gap:9px}.line-editor {border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:#f8faf7}
+.line-head {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.line-head .btn {min-height:32px}
+.line-editor .fields {margin-top:6px}.line-spec {color:var(--muted);font-size:12px;font-weight:500}.line-subtotal {text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;margin-top:6px}
+.batch-card {border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:#f8faf7}.batch-card h4 {margin:0;font-size:14px}.batch-card p {margin-top:5px}.batch-card .help {font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.trade-total {color:var(--green-dark);font-variant-numeric:tabular-nums}
+.trade-submit {position:sticky;bottom:0;padding:11px 0 4px;margin-top:7px!important;border-top:1px solid var(--line);background:var(--white);justify-content:space-between}.dialog-body td,.dialog-body th {padding:8px}.dialog-body table {min-width:440px}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">跳转到工作区</a>
+<div class="layout">
+  <aside class="sidebar">
+    <a class="brand" href="#overview" aria-label="外贸经营台首页"><span class="brandmark" id="brandmark"></span><span><strong>外贸经营台</strong><small>TRADE OPERATIONS</small></span></a>
+    <p class="navlabel">业务工作区</p><nav class="nav" id="nav" aria-label="业务工作区"></nav>
+    <div class="sidefoot"><button type="button" class="btn" data-action="reset">重置演示数据 <span id="reset-icon"></span></button></div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar">
+      <div class="crumb"><span>工作区</span><span>/</span><strong id="crumb">经营总览</strong><span class="demo">演示环境</span></div>
+      <div class="topactions">
+        <button class="btn topsearch" type="button" data-action="search"><span id="search-icon"></span><span>搜索业务记录</span><kbd class="kbd">⌘ K</kbd></button>
+        <div class="profile"><span class="avatar" aria-hidden="true">林</span><strong>林晓</strong></div>
+      </div>
+    </header>
+    <main id="main" tabindex="-1"></main>
+  </div>
+</div>
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <div class="dialog-head"><h2 id="dialog-title"></h2><button class="btn square" id="close-dialog" type="button" aria-label="关闭窗口" data-action="close"></button></div>
+  <div class="dialog-body" id="dialog-body"></div>
+</dialog>
+<div id="toast" class="toast" role="status"></div>
+<script>
+"use strict";
+const icons = {
+  mark:'<path d="M3 6h17M3 12h12m-12 6h7m5-3 4 3-4 3"/>',
+  dashboard:'<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+  globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a16 16 0 0 1 0 18 16 16 0 0 1 0-18Z"/>',
+  inbox:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  bell:'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',
+  box:'<path d="m12 3 9 5v8l-9 5-9-5V8l9-5Zm-9 5 9 5 9-5m-9 5v8M7.5 5.5l9 5"/>',
+  catalog:'<path d="M4 5h7l2 2h7v12H4z"/><path d="M8 11h8m-8 4h5"/>',
+  cycle:'<path d="M20 7v5h-5M4 17v-5h5m10-3a8 8 0 0 0-13-3m-1 9a8 8 0 0 0 13 3"/>',
+  arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>',
+  right:'<path d="m9 6 6 6-6 6"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  search:'<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/>',
+  alert:'<path d="M10.5 4.4 3 17.5A1.65 1.65 0 0 0 4.4 20h15.2a1.65 1.65 0 0 0 1.4-2.5L13.5 4.4a1.7 1.7 0 0 0-3 0ZM12 9v4m0 3h.01"/>',
+  customer:'<path d="M3 20v-3a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v3M17 13h1a3 3 0 0 1 3 3v4"/><circle cx="10" cy="7" r="3"/><path d="M17 4a3 3 0 0 1 0 6"/>',
+  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  close:'<path d="m6 6 12 12M18 6 6 18"/>'
+};
+const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${icons[name] || icons.arrow}</svg>`;
+const routes = {
+  overview:{label:"经营总览",icon:"dashboard"}, sites:{label:"站群管理",icon:"globe"}, products:{label:"产品管理",icon:"catalog"},
+  customers:{label:"客户管理",icon:"customer"}, inbox:{label:"询盘工作台",icon:"inbox"}, mailboxes:{label:"邮箱配置",icon:"inbox"}, alerts:{label:"企微内部提醒",icon:"bell"},
+  orders:{label:"订单管理",icon:"box"}, care:{label:"售后与复购",icon:"cycle"}
+};
+const seed = {
+  serial:1210,
+  followups:[],
+  customers:[
+    {id:"CUS-1001",name:"Northstar Supply",owner:"林晓",contacts:[{name:"Emma Clark",email:"emma@northstar.example"},{name:"Luca Weber",email:"purchasing@northstar.example"}]},
+    {id:"CUS-1002",name:"Westfield GmbH",owner:"陈宇",contacts:[{name:"Westfield 采购",email:"ops@westfield.example"}]},
+    {id:"CUS-1003",name:"Maple Industrial",owner:"王宁",contacts:[{name:"Maple 采购",email:"sourcing@maple.example"}]},
+    {id:"CUS-1004",name:"Bluewater Trading",owner:"",contacts:[{name:"Bluewater 销售",email:"sales@bluewater.example"}]}
+  ],
+  sites:[
+    {id:"ST-DE",name:"Nordwerk 德语站",domain:"nordwerk.example",mail:"sales@nordwerk.example",check:true,status:"已发布",language:"英语 / 中文"},
+    {id:"ST-NA",name:"Harbor 北美站",domain:"harbor.example",mail:"quotes@harbor.example",check:true,status:"已发布",language:"英语 / 中文"},
+    {id:"ST-AP",name:"Eastline 亚太站",domain:"eastline.example",mail:"inquiry@eastline.example",check:false,status:"待校验",language:"英语 / 中文"},
+    {id:"ST-EU",name:"Ridgeway 欧洲站",domain:"ridgeway.example",mail:"rfq@ridgeway.example",check:true,status:"草稿",language:"英语 / 中文"}
+  ],
+  products:[
+    {id:"PR-210",sku:"M-210",name:"模块化工业组件",category:"工业组件",spec:"铝合金 · 210 × 140 mm",unit:"套",price:35,version:1,active:true,sites:["ST-NA","ST-DE","ST-EU"],versions:[]},
+    {id:"PR-100",sku:"M-100",name:"可更换工业滤芯",category:"滤芯与耗材",spec:"100 mm · 标准接口",unit:"件",price:42,version:1,active:true,sites:["ST-NA"],versions:[]},
+    {id:"PR-240",sku:"M-240",name:"耐候组件套装",category:"工业组件",spec:"不锈钢 · IP65",unit:"套",price:49,version:1,active:true,sites:["ST-DE"],versions:[]},
+    {id:"PR-085",sku:"M-085",name:"旧款检修工具包",category:"配件",spec:"8 件组合",unit:"包",price:18,version:1,active:false,sites:["ST-NA"],versions:[]}
+  ],
+  leads:[
+    {id:"RFQ-1201",customerId:"CUS-1001",at:"2026-12-11T09:42:00+08:00",product:{id:"PR-210",sku:"M-210",name:"模块化工业组件",spec:"铝合金 · 210 × 140 mm",unit:"套",version:1},quantity:120,subject:"模块化工业组件采购",buyer:"Northstar Supply",address:"emma@northstar.example",site:"ST-NA",source:"站点邮箱",owner:"林晓",status:"待接单",time:"今天 09:42",next:"核对规格与交期",body:"Hi, we are sourcing 120 M-210 assembly kits for a January shipment. Could you confirm MOQ, lead time and FOB Ningbo terms?",events:["Harbor 北美站邮箱已受理","已分配给林晓 · 企微提醒进入队列"]},
+    {id:"RFQ-1202",subject:"OEM 包装规格与样品需求",buyer:"Westfield GmbH",address:"ops@westfield.example",site:"ST-DE",source:"站内表单",owner:"陈宇",status:"待回复",time:"今天 08:55",next:"确认打样与包装要求",body:"We need a pilot sample for 60 OEM-packaged units.",events:["Nordwerk 德语站表单受理","陈宇已接单"]},
+    {id:"RFQ-1203",subject:"补充海运报价信息",buyer:"Bluewater Trading",address:"sales@bluewater.example",site:"",source:"站点邮箱",owner:"",status:"待归站",time:"今天 08:20",next:"核对转发邮件的收件归属",body:"Please send the quotation with ocean freight included.",events:["原始收件信息存在多个站点别名 · 待人工判定"]},
+    {id:"RFQ-1198",subject:"可更换滤芯年度采购",buyer:"Maple Industrial",address:"sourcing@maple.example",site:"ST-NA",source:"站点邮箱",owner:"王宁",status:"已成交",time:"12 月 08 日",next:"交付后确认使用情况",body:"Annual order for 100 filter units.",events:["订单 SO-1198 已生成","首批交付后创建售后待办"]},
+    {id:"RFQ-1172",customerId:"CUS-1001",at:"2026-11-17T15:30:00+08:00",subject:"欧盟仓首批耐候组件",buyer:"Northstar Supply",address:"purchasing@northstar.example",site:"ST-DE",source:"站内表单",owner:"林晓",status:"已成交",time:"11 月 17 日",next:"售后已确认收货",body:"Our Hamburg warehouse needs 40 weatherproof assemblies for a pilot installation.",events:["Nordwerk 德语站已受理表单","买家确认报价后已生成订单 SO-1172"],
+      communications:[{at:"2026-11-17T18:10:00+08:00",subject:"RE: Hamburg pilot installation",from:"sales@nordwerk.example",to:"purchasing@northstar.example",body:"Luca, we can supply 40 weatherproof assemblies. I’ll send the FOB Ningbo quote separately."}]},
+    {id:"RFQ-1204",customerId:"CUS-1001",at:"2026-12-10T10:35:00+08:00",subject:"欧盟仓耐候组件补货 30 套",buyer:"Northstar Supply",address:"purchasing@northstar.example",site:"ST-DE",source:"推荐回复",owner:"林晓",status:"已回复",time:"12 月 10 日",parent:"SO-1172",next:"确认补货交期并报价",body:"The pilot worked well. Please quote 30 more sets for Hamburg.",events:["客户回复补货推荐","已关联原订单 SO-1172 和推荐记录 LC-1172"]}
+  ],
+  alerts:[
+    {id:"NT-1201",lead:"RFQ-1201",type:"新询盘",person:"林晓",status:"待发送",time:"今天 09:42"},
+    {id:"NT-1202",lead:"RFQ-1202",type:"首复超时",person:"陈宇",status:"发送失败",time:"今天 09:30"},
+    {id:"NT-1199",lead:"RFQ-1198",type:"改派",person:"王宁",status:"接口已接受",time:"12 月 08 日"}
+  ],
+  quotes:[
+    {id:"QT-1202",lead:"RFQ-1202",version:1,sku:"OEM 包装组件",qty:60,price:18,currency:"USD",terms:"FOB Ningbo · 30 天",status:"草稿"},
+    {id:"QT-1172",lead:"RFQ-1172",version:1,sku:"耐候组件套装",qty:40,price:49,currency:"USD",
+      terms:"FOB Ningbo · 12 天",status:"已确认",evidence:"客户采购单 PO-HAM-1172",at:"2026-11-18T09:15:00+08:00",sentAt:"2026-11-18T09:22:00+08:00",
+      product:{id:"PR-240",sku:"M-240",name:"耐候组件套装",spec:"不锈钢 · IP65",unit:"套",version:1}}
+  ],
+  orders:[
+    {id:"SO-1198",lead:"RFQ-1198",quote:"",amount:4200,currency:"USD",paid:4200,
+      item:{id:"PR-100",sku:"M-100",name:"可更换工业滤芯",spec:"100 mm · 标准接口",unit:"件",version:1},
+      batches:[{qty:100,status:"已交付",shipment:"MAPLE-A12",evidence:"POD-MAPLE-01"}],payment:[{amount:4200,note:"银行回单 1208"}],
+      documents:[{kind:"提单",batch:0,id:"BOL-MAPLE-01"}]},
+    {id:"SO-1172",lead:"RFQ-1172",quote:"QT-1172",at:"2026-11-19T11:00:00+08:00",amount:1960,currency:"USD",paid:1960,
+      item:{id:"PR-240",sku:"M-240",name:"耐候组件套装",spec:"不锈钢 · IP65",unit:"套",version:1},
+      batches:[{qty:40,status:"已交付",shipment:"HAM-1172",evidence:"POD-HAM-1172"}],
+      payment:[{amount:1960,note:"银行回单 HAM-1172"}],documents:[{kind:"提单",batch:0,id:"BOL-HAM-1172"}]}
+  ],
+  tasks:[
+    {id:"LC-1198",order:"SO-1198",batch:0,lead:"RFQ-1198",sku:"M-100 滤芯",status:"待反馈",result:"",recommended:"",reply:"",relead:"",suppressed:false},
+    {id:"LC-1172",order:"SO-1172",batch:0,lead:"RFQ-1172",sku:"M-240 耐候组件",status:"已转商机",at:"2026-12-03T10:00:00+08:00",
+      result:"欧盟仓确认签收 40 套，现场安装正常。",feedbackAt:"2026-12-04T18:10:00+08:00",
+      recommended:"原型号补货\nLuca, we can reserve another 30 units for Hamburg if you want to extend the pilot.",
+      sentAt:"2026-12-09T15:30:00+08:00",reply:"The pilot worked well. Please quote 30 more sets for Hamburg.",replyAt:"2026-12-10T10:30:00+08:00",relead:"RFQ-1204",suppressed:false}
+  ],
+  mapped:{"林晓":true,"陈宇":false,"王宁":true}
+};
+const clone = value => JSON.parse(JSON.stringify(value));
+const storeKey = "sentra-prototype-p0-v1";
+let state = clone(seed);
+try {
+  const saved = JSON.parse(localStorage.getItem(storeKey) || "null");
+  if (saved && Array.isArray(saved.sites) && Array.isArray(saved.tasks)) {
+    state = saved;
+    if (!Array.isArray(state.followups)) state.followups=[];
+    if (!Array.isArray(state.customers)) {
+      state.customers = clone(seed.customers);
+      for (const [field,ids] of Object.entries({leads:["RFQ-1172","RFQ-1204"],quotes:["QT-1172"],orders:["SO-1172"],tasks:["LC-1172"]})) {
+        const missing=seed[field].filter(row=>ids.includes(row.id)&&!state[field].some(item=>item.id===row.id));
+        state[field].push(...clone(missing));
+      }
+    }
+    if (!Array.isArray(state.products)) {
+      state.products = clone(seed.products);
+      state.products[0].sites.push(...state.sites.filter(site=>!seed.sites.some(item=>item.id===site.id)).map(site=>site.id));
+    }
+  }
+} catch {}
+function save() {try {localStorage.setItem(storeKey, JSON.stringify(state));} catch {}}
+const $ = id => document.getElementById(id);
+const dialog = $("dialog");
+const main = $("main");
+let page = "overview";
+let filter = "全部";
+let query = "";
+let detail = null;
+let customerPageId = "";
+let customerFilter = "全部记录";
+let customerSite = "*";
+let origin = null;
+let toastTimer;
+const esc = value => String(value ?? "").replace(/[&<>"']/g, token => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[token]));
+const arr = field => state[field];
+const get = (field, id) => arr(field).find(row => row.id === id);
+const money = (value, currency = "USD") => new Intl.NumberFormat("en-US",{style:"currency",currency,maximumFractionDigits:2}).format(value);
+const siteName = id => get("sites",id)?.name || "待归站";
+const siteProducts = site => state.products.filter(row=>row.active&&row.sites.includes(site));
+const snapshot = ({id,sku,name,spec,unit,version}) => ({id,sku,name,spec,unit,version});
+const snapshotText = item => item ? `${item.sku} · ${item.name} · v${item.version} · ${item.spec}（${item.unit}）` : "定制或目录外行";
+const uid = prefix => `${prefix}-${++state.serial}`;
+const emailKey = address => String(address||"").trim().toLowerCase();
+function linkCustomer(lead) {
+  if (get("customers",lead.customerId)) return;
+  const email=emailKey(lead.address);
+  let customer=email&&state.customers.find(row=>row.contacts.some(contact=>emailKey(contact.email)===email));
+  if (!customer) {
+    customer={id:uid("CUS"),name:lead.buyer,owner:lead.owner||"",contacts:email?[{name:"",email}]:[]};
+    state.customers.push(customer);
+  }
+  lead.customerId=customer.id;
+}
+function migrateCustomerRecords() {
+  for (const lead of state.leads) {
+    linkCustomer(lead);
+    if (!Array.isArray(lead.communications)) {
+      lead.communications=(lead.events||[]).flatMap(event=>{
+        const parts=/^从 (\S+) 发出演示回复 · ([\s\S]+)$/.exec(event);
+        return parts?[{subject:"RE: "+lead.subject,from:parts[1],to:lead.address,body:parts[2]}]:[];
+      });
+    }
+  }
+}
+const when = () => new Intl.DateTimeFormat("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false,timeZone:"Asia/Shanghai"}).format(new Date());
+const alertReady = row => get("leads",row.lead)?.owner === row.person
+  && !["已报价","已成交",...(row.type==="复购新需求"?[]:["已回复"])].includes(get("leads",row.lead)?.status)
+  && (row.type !== "未接单" || get("leads",row.lead)?.status === "待接单");
+function notify(msg) {
+  const target = $("toast");
+  target.textContent = msg;
+  target.classList.add("visible");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => target.classList.remove("visible"),3000);
+}
+function record(lead, message) {if (lead) lead.events.unshift(message);}
+function addAlert(lead,type) {
+  if (!lead.owner) return;
+  state.alerts.unshift({id:uid("NT"),lead:lead.id,type,person:lead.owner,status:"待发送",time:when()});
+}
+function b(label,action,id="",classes="",symbol="") {
+  return `<button type="button" class="btn ${classes}" data-action="${action}" data-id="${esc(id)}">${symbol?icon(symbol):""}${esc(label)}</button>`;
+}
+function l(label,action,id) {
+  return `<button type="button" class="link" data-action="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
+}
+function pill(label) {
+  const good = ["已发布","已交付","接口已接受","已成交","已发送","已验证","已确认","已转商机","已解决","已回款","在售","已放单","已连接","已启用","已备货","已验货"];
+  const bad = ["发送失败","已抑制","连接异常"];
+  const warn = ["待校验","待接单","待归站","待发送","待反馈","售后处理中","部分到账","发送待核查","待分配","暂缓"];
+  const info = ["待回复","已回复","已报价","可推荐","已回复推荐","备货中","部分交付","首次接触","已出货"];
+  const cls = good.includes(label)?"good":bad.includes(label)?"bad":warn.includes(label)?"warn":info.includes(label)?"info":"";
+  return `<span class="status ${cls}"><span class="dot"></span>${esc(label)}</span>`;
+}
+function meta(pairs) {
+  return `<dl class="meta">${pairs.map(([key,val])=>`<div><dt>${esc(key)}</dt><dd>${esc(val)}</dd></div>`).join("")}</dl>`;
+}
+function showTable(headers, rows, empty="当前没有匹配记录。") {
+  if (!rows.length) return `<p class="empty">${esc(empty)}</p>`;
+  return `<div class="tablewrap" tabindex="0" role="region" aria-label="${esc(headers[0])}列表"><table><thead><tr>${headers.map(h=>`<th scope="col">${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.map(cells=>`<tr>${cells.map(val=>`<td>${val}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+function heading(title,desc,actions="") {
+  return `<div class="pagehead"><div><h1>${title}</h1><p>${desc}</p></div><div class="actions">${actions}</div></div>`;
+}
+function panelHead(title,desc,actions="") {
+  return `<header class="panel-head"><div><h2>${title}</h2>${desc?`<p>${desc}</p>`:""}</div>${actions}</header>`;
+}
+function toolbar(labels, placeholder) {
+  return `<div class="toolbar">${labels.length?`<div class="tabs" role="group" aria-label="状态筛选">${labels.map(label=>`<button type="button" class="tab" data-action="filter" data-id="${esc(label)}" aria-pressed="${label===filter}">${esc(label)}</button>`).join("")}</div>`:""}<input id="view-query" type="search" aria-label="${esc(placeholder)}" placeholder="${esc(placeholder)}" value="${esc(query)}"></div>`;
+}
+const match = (...values) => values.join(" ").toLowerCase().includes(query.trim().toLowerCase());
+function statusMatch(status) {return filter==="全部" || filter===status;}
+function leadRows(leads) {
+  return leads.map(row=>[
+    `${l(row.subject,"lead",row.id)}<span class="sub">${esc(row.buyer)} · <span class="code">${row.id}</span></span>`,
+    `${esc(siteName(row.site))}<span class="sub">${esc(row.source)}</span>`,pill(row.status),
+    `${esc(row.owner||"主管待分配")}<span class="sub">${esc(row.time)}</span>`
+  ]);
+}
+function metric(label,value,caption,route,symbol) {
+  return `<button type="button" class="metric" data-action="go" data-id="${route}"><span class="metric-label">${label}${icon(symbol)}</span><b>${value}</b><small>${caption}</small></button>`;
+}
+function overview() {
+  const current = state.leads.find(row=>row.id==="RFQ-1201") || state.leads[0];
+  const order = state.orders.find(row=>row.lead===current.id);
+  const task = state.tasks.find(row=>row.lead===current.id);
+  const next = task ? b("继续处理售后","task",task.id) : order ? b("继续处理订单","order",order.id) : b("处理 RFQ-1201","lead",current.id);
+  const connected = state.sites.filter(row=>row.status==="已发布").length;
+  const pending = state.leads.filter(row=>!["已成交","已回复","已报价"].includes(row.status)).length;
+  const flows = [["sites","站点发布"],["inbox","询盘与回复"],["alerts","企微提醒"],["orders","报价与订单"],["care","售后与复购"]];
+  const steps = [["已受理",state.leads.length,"inbox"],["有报价",state.quotes.length,"orders"],["已成单",state.orders.length,"orders"],["复购商机",state.tasks.filter(t=>t.relead).length,"care"]];
+  const max = Math.max(1,...steps.map(item=>item[1]));
+  const issues = [
+    {label:"站点待校验",context:`${state.sites.filter(row=>!row.check).length} 个站点待检查域名与邮箱`,route:"sites",icon:"globe",tone:"warn"},
+    {label:"收件待归站",context:`${state.leads.filter(row=>row.status==="待归站").length} 封邮件待核对来源`,route:"inbox",icon:"inbox",tone:"warn"},
+    {label:"企微异常",context:`${state.alerts.filter(row=>row.status==="发送失败").length} 条提醒待检查员工映射`,route:"alerts",icon:"bell",tone:"warn"},
+    {label:"售后待反馈",context:`${state.tasks.filter(row=>row.status==="待反馈"||row.status==="售后处理中").length} 项客户问题或收货跟进`,route:"care",icon:"cycle",tone:""}
+  ];
+  return heading("经营总览","查看站点询盘、在途订单和客户复购进度。",`${b("批量建站","new-sites","","","plus")}${b("查看询盘","go","inbox","primary","arrow")}${b("重置","reset","","mobile-nav")}`) +
+    `<div class="metrics">${metric("已发布站点",connected,`共 ${state.sites.length} 个站点 · 含草稿`,"sites","globe")}${metric("待处理询盘",pending,"含待归站、待接单与待回复","inbox","inbox")}${metric("在途订单",state.orders.filter(row=>orderStatus(row)!=="已交付").length,"履约进度与回款独立跟踪","orders","box")}${metric("售后与复购",state.tasks.length,"含交付后跟进与推荐记录","care","cycle")}</div>
+    <section class="feature" aria-labelledby="flow-title"><div class="feature-head"><div><h2 id="flow-title">跑通一笔站点订单</h2><p>${esc(current.buyer)} · ${esc(current.subject)} · ${esc(current.status)}</p></div>${next}</div>
+    <div class="flow">${flows.map(([route,label])=>`<button type="button" data-action="go" data-id="${route}">${icon(routes[route].icon)}<span>${label}</span>${icon("right")}</button>`).join("")}</div></section>
+    <div class="overview-grid"><section class="panel">${panelHead("最近受理的询盘","按受理记录进入待办和会话",b("全部询盘","go","inbox","subtle","arrow"))}${showTable(["采购需求","来源站点","状态","负责人"],leadRows(state.leads.slice(0,5)))}</section>
+    <div class="stack"><section class="panel">${panelHead("需要关注","处理路由、员工映射和售后问题")}<div class="issue-list">${issues.map(issue=>`<button class="issue" type="button" data-action="go" data-id="${issue.route}"><span class="issue-icon ${issue.tone}">${icon(issue.icon)}</span><span class="issue-text"><strong>${issue.label}</strong><small>${issue.context}</small></span><span class="next">${icon("right")}</span></button>`).join("")}</div></section>
+    <section class="panel">${panelHead("业务记录一览","当前演示数据")}<div class="tracklist">${steps.map(([label,value,route])=>`<button class="track" data-action="go" data-id="${route}"><span>${label}</span><span class="trackbar" aria-hidden="true"><i style="width:${value/max*100}%"></i></span><b>${value}</b></button>`).join("")}</div></section></div></div>`;
+}
+const customerGroups=["全部记录","询盘","邮件","报价与订单","跟进","售后与复购"];
+const recordIcons={"询盘":"inbox","邮件":"inbox","报价与订单":"box","跟进":"clock","售后与复购":"cycle"};
+const customerDate=new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false,timeZone:"Asia/Shanghai"});
+function customerLeads(customerId) {
+  return state.leads.filter(row=>row.customerId===customerId);
+}
+function customerLeadOptions(customerId,quotation=false) {
+  return customerLeads(customerId).filter(lead=>!quotation||lead.site&&lead.owner&&lead.status!=="已成交");
+}
+function customerLeadLabels(leads) {
+  return leads.map(lead=>[lead.id,`${lead.id} · ${siteName(lead.site)} · ${lead.subject}`]);
+}
+function initializeMailboxes() {
+  if (Array.isArray(state.mailboxes) && Array.isArray(state.mailRoutes)) return;
+  state.mailboxes=[];
+  state.mailRoutes=[];
+  const shared={id:"MB-SHARED",name:"北美 / 欧洲公共收件箱",address:"sales-hub@trade.example",imap:"imap.trade.example",smtp:"smtp.trade.example",status:"已连接"};
+  state.mailboxes.push(shared);
+  for(const site of state.sites) {
+    if(["ST-NA","ST-DE"].includes(site.id)) {
+      state.mailRoutes.push({id:site.id,mailbox:shared.id,site:site.id,address:site.mail,sender:site.mail,active:true});
+    } else ensureSiteMail(site);
+  }
+}
+function ensureSiteMail(site) {
+  if(state.mailRoutes.some(row=>row.site===site.id)) return;
+  const id="MB-"+site.id;
+  state.mailboxes.push({id,name:site.name+"收件箱",address:site.mail,imap:"imap."+site.domain,smtp:"smtp."+site.domain,status:site.check?"已连接":"待验证"});
+  state.mailRoutes.push({id:site.id,mailbox:id,site:site.id,address:site.mail,sender:site.mail,active:true});
+}
+function senderForSite(siteId,receipt) {
+  const routes=state.mailRoutes.filter(row=>row.site===siteId&&row.active&&get("mailboxes",row.mailbox)?.status==="已连接");
+  const matched=receipt&&routes.find(row=>(!receipt.mailbox||row.mailbox===receipt.mailbox)&&receipt.addresses.includes(row.address));
+  return (matched||routes[0])?.sender;
+}
+const mailboxOptions = (selected,allowAny=false) => opts(
+  [[ "",allowAny?"由实际收件地址匹配":"请选择收件箱"],...state.mailboxes.map(item=>[item.id,item.name+" · "+item.address])],selected
+);
+function mailboxView() {
+  const connections=state.mailboxes.filter(row=>match(row.name,row.address,row.status));
+  const routes=state.mailRoutes.filter(row=>match(siteName(row.site),row.address,row.sender,get("mailboxes",row.mailbox)?.name));
+  const showLinks=filter==="全部"||filter==="收件路由";
+  const showBoxes=filter==="全部"||filter==="实体邮箱";
+  return `${showBoxes?`<section class="panel">${panelHead("实体邮箱","一个实体邮箱可以接收多个独立站别名的来信。")} ${showTable(["邮箱","连接","最近收件","操作"],connections.map(row=>[
+    `${l(row.name,"mailbox",row.id)}<span class="sub">${esc(row.address)}</span>`,pill(row.status),esc(row.lastReceived?customerDate.format(new Date(row.lastReceived)):"暂无"),b("管理邮箱","mailbox",row.id)
+  ]))}</section>`:""}${showLinks?`<section class="panel">${panelHead("收件路由","按原始收件地址确定站点，并记录该站点的发件身份。",b("新增路由","edit-route","","","plus"))}
+    ${showTable(["原始收件地址","独立站","实体邮箱","品牌发件邮箱","状态"],routes.map(row=>[
+      l(row.address,"edit-route",row.id),esc(siteName(row.site)),esc(get("mailboxes",row.mailbox)?.name),esc(row.sender),pill(row.active?"已启用":"已停用")
+    ]))}</section>`:""}`;
+}
+function mailboxForm(id) {
+  const row=get("mailboxes",id);
+  return [row?"编辑实体邮箱":"新增实体邮箱",`<p class="banner">使用演示账号配置。连接测试会更新原型中的运行状态。</p>`+form("save-mailbox",id,
+    field("邮箱名称",`<input name="name" required value="${esc(row?.name)}">`)+
+    field("实体邮箱地址",`<input type="email" name="address" required value="${esc(row?.address)}">`)+
+    field("IMAP 主机",`<input name="imap" required placeholder="imap.example.com" value="${esc(row?.imap)}">`)+
+    field("SMTP 主机",`<input name="smtp" required placeholder="smtp.example.com" value="${esc(row?.smtp)}">`),"保存邮箱配置")];
+}
+function mailboxDetail(row) {
+  const incoming=state.leads.filter(lead=>lead.receipt?.mailbox===row.id);
+  return [row.name,`${pill(row.status)}
+    ${meta([["实体邮箱",row.address],["IMAP",row.imap],["SMTP",row.smtp],["最近收件",row.lastReceived?customerDate.format(new Date(row.lastReceived)):"暂无"]])}
+    <div class="actions">${b("编辑邮箱","edit-mailbox",row.id)}${b("测试连接","test-mailbox",row.id)}
+    ${row.status!=="已停用"?b("暂停收件","pause-mailbox",row.id):""}${b("模拟收件","new-mail","MB|"+row.id,"primary")}</div>
+    ${section("已配置路由",`<div class="inline-lines">${state.mailRoutes.filter(item=>item.mailbox===row.id).map(item=>`<div class="inline-line">${l(item.address,"edit-route",item.id)}<span>${esc(siteName(item.site))}</span></div>`).join("")}</div><div class="actions">${b("为此邮箱新增路由","edit-route","MB|"+row.id)}</div>`)}
+    ${section("最近受理记录",incoming.length?`<ul class="timeline">${incoming.slice(0,8).map(lead=>`<li>${l(lead.id+" · "+lead.subject,"lead",lead.id)}${pill(lead.status)}</li>`).join("")}</ul>`:'<p class="note">暂无收到的业务邮件。</p>')}`];
+}
+function routeForm(id) {
+  const row=get("mailRoutes",id);
+  const [hint,value]=id.split("|");
+  return [row?"编辑收件路由":"新增收件路由",form("save-route",row?.id||"",
+    field("实体邮箱",`<select name="mailbox" required>${mailboxOptions(row?.mailbox||(hint==="MB"?value:""))}</select>`)+
+    field("归属独立站",`<select name="site" required>${siteOpts(row?.site||(hint==="ST"?value:""))}</select>`)+
+    field("原始收件地址 / 别名",`<input type="email" name="address" required placeholder="rfq@brand.example" value="${esc(row?.address)}">`)+
+    field("品牌发件邮箱",`<input type="email" name="sender" required placeholder="sales@brand.example" value="${esc(row?.sender)}">`)+
+    field("路由状态",`<select name="active">${opts([["on","已启用"],["off","已停用"]],row?.active===false?"off":"on")}</select>`),"保存收件路由")];
+}
+function inboundMailForm(id) {
+  const [hint,value]=id.split("|");
+  const route=get("mailRoutes",id);
+  const presets=state.mailRoutes.map(row=>[row.id,row.address+" → "+siteName(row.site)]);
+  return ["模拟收取站点邮件",`<p class="banner">路由按实体邮箱与原始收件地址匹配。多个收件人可用逗号分隔；无法唯一归站的邮件会进入待归站。</p>
+    ${form("inbound-mail","",field("买家公司",'<input name="buyer" required value="Acme Industrial">')+
+    field("发件邮箱",'<input name="address" type="email" required value="buyer@acme.example">')+
+    field("收件路由",`<select name="preset" data-mail-preset>${opts([["","直接填写收件信息"],...presets],route?.id||"")}</select>`)+
+    field("实际收件箱",`<select name="mailbox">${mailboxOptions(route?.mailbox||(hint==="MB"?value:""),true)}</select>`)+
+    field("原始收件地址",`<input name="recipients" placeholder="rfq@brand.example" value="${esc(route?.address)}">`,true)+
+    field("邮件编号",'<input name="messageId" placeholder="同一编号重试会返回原受理记录">')+
+    field("主题",'<input name="subject" required value="采购 80 套模块化组件">')+
+    field("邮件正文",'<textarea name="body" required>Can you quote 80 assembly kits for next month?</textarea>',true),"收取演示邮件")}`];
+}
+function resolveMail(data) {
+  const addresses=[...new Set(String(data.get("recipients")||"").split(/[,，;；\s]+/).map(emailKey).filter(Boolean))];
+  if(addresses.some(email=>!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))) throw Error("请检查原始收件地址格式。多个地址之间用逗号分隔。");
+  const selected=data.get("mailbox");
+  const rules=state.mailRoutes.filter(row=>addresses.includes(row.address)&&(!selected||row.mailbox===selected));
+  const eligible=rules.filter(row=>row.active&&get("mailboxes",row.mailbox)?.status==="已连接"&&get("sites",row.site)?.status==="已发布");
+  const targets=[...new Set(eligible.map(row=>row.site))];
+  const accounts=[...new Set(eligible.map(row=>row.mailbox))];
+  const matched=addresses.every(address=>eligible.some(row=>row.address===address));
+  const site=targets.length===1&&matched?targets[0]:"";
+  const reason=site?"按已验证收件地址匹配":!addresses.length?"缺少原始收件地址":targets.length>1?"多个站点同时命中":"未匹配有效路由或邮箱不可用";
+  return {site,addresses,mailbox:selected|| (accounts.length===1?accounts[0]:""),reason,
+    matches:rules.map(row=>({address:row.address,site:row.site,mailbox:row.mailbox})),at:new Date().toISOString()};
+}
+function receiptDetail(lead) {
+  const receipt=lead.receipt;
+  const copyCount=(lead.receiptCopies||[]).length;
+  return section("收件路由证据",meta([
+    ["原始收件地址",receipt.addresses.join("、")||"待补充"],
+    ["实际收件箱",get("mailboxes",receipt.mailbox)?.address||"未唯一确定"],
+    ["初次判断",receipt.reason],
+    ["初次匹配站点",receipt.site?siteName(receipt.site):"待归站"],
+    ["命中配置",receipt.matches.map(row=>row.address+" → "+siteName(row.site)).join("；")||"无"],
+    ["重复收取",`${copyCount} 次 · 继续使用原受理单`],
+    ...(receipt.review?[["人工复核",siteName(receipt.review.site)+" · "+receipt.review.owner+" · "+receipt.review.reason]]:[])
+  ]));
+}
+
+function brandMailboxes(customerId,lead) {
+  const siteIds=new Set(customerLeads(customerId).map(item=>item.site));
+  return state.sites.filter(site=>siteIds.has(site.id)&&site.check&&site.status==="已发布")
+    .map(site=>({...site,mail:senderForSite(site.id,lead?.site===site.id?lead.receipt:undefined)}))
+    .filter(site=>site.mail);
+}
+function customerReplyForm(customerId,leadId) {
+  const customer=get("customers",customerId);
+  const leads=customerLeadOptions(customerId);
+  const lead=leads.find(row=>row.id===leadId)||leads.find(row=>row.site===customerSite)||leads[0];
+  const addresses=brandMailboxes(customerId,lead);
+  if(!lead||!addresses.length||!customer.contacts.length) {
+    return ["回邮件",'<p class="banner warn">请先确认关联询盘的站点、客户邮箱及可用的站点发件邮箱。</p>'+
+      (lead?`<div class="actions">${b("打开询盘","lead",lead.id,"primary")}</div>`:"")];
+  }
+  const site=addresses.some(row=>row.id===lead.site)?lead.site:addresses[0].id;
+  return ["回邮件 · "+customer.name,form("customer-reply",customerId,
+    field("关联询盘",`<select name="lead" required>${opts(customerLeadLabels(leads),lead.id)}</select>`,true)+
+    field("独立站发件邮箱",`<select name="site" required>${opts(addresses.map(row=>[row.id,row.name+" · "+row.mail]),site)}</select>`,true)+
+    field("收件人",`<select name="recipient" required>${opts(customer.contacts.map(item=>[item.email,item.name?item.name+" · "+item.email:item.email]),lead.address)}</select>`,true)+
+    field("邮件主题",`<input name="subject" required value="${esc("RE: "+lead.subject)}">`,true)+
+    '<p class="banner field full" data-reply-context></p>'+
+    field("邮件正文",'<textarea name="body" required placeholder="输入要回复给客户的内容"></textarea>',true),"发送演示邮件")];
+}
+function updateReplyContext(node,changedField) {
+  const lead=get("leads",node.elements.lead.value);
+  const address=node.elements.site;
+  const recipient=node.elements.recipient;
+  if(changedField==="lead") {
+    if([...address.options].some(item=>item.value===lead.site)) address.value=lead.site;
+    if([...recipient.options].some(item=>item.value===lead.address)) recipient.value=lead.address;
+  }
+  const options=brandMailboxes(node.dataset.id,lead);
+  const site=options.find(item=>item.id===address.value)||options[0];
+  address.innerHTML=opts(options.map(item=>[item.id,item.name+" · "+item.mail]),site.id);
+  const sameThread=canReplyInThread(lead,site,recipient.value);
+  node.elements.subject.value=(sameThread?"RE: ":"")+lead.subject;
+  node.querySelector("[data-reply-context]").textContent=sameThread
+    ?`以 ${site.name} 的邮箱回复原联系人。发送后记入客户档案。`
+    :`将以 ${site.name} 的邮箱发起新邮件，继续关联 ${lead.id}，并保留原询盘来源。`;
+}
+function customerQuoteSelector(customerId) {
+  const customer=get("customers",customerId);
+  const leads=customerLeadOptions(customerId,true);
+  const lead=leads.find(row=>row.site===customerSite)||leads[0];
+  return ["创建报价 · "+customer.name,lead
+    ?`<p class="banner">选中的询盘决定报价的来源站点。已有报价时会打开现有版本。</p>${form("customer-quote",customerId,
+       field("选择报价关联的询盘",`<select name="lead" required>${opts(customerLeadLabels(leads),lead.id)}</select>`,true),"继续填写报价")}`
+    :'<p class="banner warn">客户暂无已分配且可报价的询盘。请先在询盘工作台完成归站和分配。</p>'+
+      `<div class="actions">${b("打开询盘工作台","go","inbox","primary")}</div>`];
+}
+const shanghaiInputDate=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+function toLocalInput(value) {
+  return shanghaiInputDate.format(new Date(value)).replace(" ","T");
+}
+function followupForm(customerId,taskId) {
+  const customer=get("customers",customerId);
+  const task=taskId?get("followups",taskId):null;
+  const leads=customerLeadOptions(customerId);
+  const chosen=task?.lead||leads.find(row=>row.site===customerSite)?.id||"";
+  return [task?"改期 · "+customer.name:"安排下次跟进 · "+customer.name,form("customer-followup",taskId||customerId,
+    field("跟进事项",`<input name="title" required maxlength="120" value="${esc(task?.title||"")}" placeholder="例如：确认样品反馈与新报价需求">`,true)+
+    field("跟进时间（北京时间）",`<input name="due" type="datetime-local" min="${toLocalInput(Date.now())}" required value="${task?toLocalInput(task.due):""}">`)+
+    field("负责人",`<select name="owner" required>${repOpts(task?.owner||customer.owner)}</select>`)+
+    field("关联询盘",`<select name="lead">${opts([["","仅关联客户"],...customerLeadLabels(leads)],chosen)}</select>`,true)+
+    field("跟进备注",`<textarea name="note" placeholder="记录客户约定或本次要确认的事项">${esc(task?.note||"")}</textarea>`,true),task?"保存改期":"保存跟进")];
+}
+function followupStatus(task) {
+  if(task.completedAt) return "已完成";
+  return Date.parse(task.due)<Date.now()?"已逾期":"待跟进";
+}
+function followupDetail(task) {
+  const customer=get("customers",task.customer);
+  const lead=get("leads",task.lead);
+  const due=customerDate.format(new Date(task.due))+" 北京时间";
+  return [task.title,`${pill(followupStatus(task))}
+    ${meta([["客户",customer.name],["负责人",task.owner],["跟进时间",due],["来源站点",lead?siteName(lead.site):"客户级跟进"]])}
+    ${task.note?section("跟进备注",shortNote(task.note)):""}
+    <div class="actions">${lead?l("打开关联询盘","lead",lead.id):""}${b("查看客户档案","customer",customer.id)}
+    ${task.completedAt?"":b("改期","edit-followup",task.id)+b("标记完成","complete-followup",task.id,"primary")}</div>`];
+}
+function showCustomerAction(group) {
+  if(!customerPageId||page!=="customers") return;
+  customerFilter=group;
+  customerSite="*";
+}
+function finishCustomerAction(group,message) {
+  showCustomerAction(group);
+  save();render();dialog.close();notify(message);
+}
+function canReplyInThread(lead,site,recipient) {
+  const sameRoute=site?.id===lead.site&&emailKey(recipient)===emailKey(lead.address);
+  const hasThread=["站点邮箱","推荐回复"].includes(lead.source)||lead.communications.some(mail=>mail.site===site?.id&&emailKey(mail.to)===emailKey(recipient));
+  return sameRoute&&hasThread;
+}
+function receiveReply(lead,site,recipient,subject,body) {
+  const sameThread=canReplyInThread(lead,site,recipient);
+  const mail={at:new Date().toISOString(),site:site.id,subject,from:site.mail,to:recipient,body,
+    mode:sameThread?"原线程回复":"新邮件"};
+  lead.communications.unshift(mail);
+  record(lead,`从 ${site.mail} 发出演示邮件 · ${subject}`);
+  if(lead.status==="待回复"&&emailKey(recipient)===emailKey(lead.address)) {
+    lead.status="已回复";
+    lead.next="准备报价或跟进买家反馈";
+  }
+}
+
+function historyFor(customerId) {
+  const leads=customerLeads(customerId);
+  const records=[];
+  function add(group,label,title,site,at,action,id,description="",mail=null,status="",siteLabel="") {
+    records.push({group,label,title,site,at,action,id,description,mail,status,siteLabel});
+  }
+  for (const lead of leads) {
+    const mailAddress=lead.receipt?.addresses.join("、")||get("sites",lead.site)?.mail||"";
+    const leadAt=lead.at||seed.leads.find(item=>item.id===lead.id)?.at;
+    add("询盘",lead.parent?"复购询盘":"询盘",lead.subject,lead.site,leadAt,"lead",lead.id,
+      `${lead.id} · ${lead.source}${inquiryLines(lead).length?" · "+summarizeLines(inquiryLines(lead)):""}${lead.parent?" · 原订单 "+lead.parent:""}`,null,lead.status);
+    if (lead.source==="站点邮箱"&&lead.body) {
+      add("邮件","收到询盘邮件",lead.subject,lead.site,leadAt,"lead",lead.id,
+        lead.receipt?`${lead.id} · ${lead.receipt.review?"人工确认归站":lead.receipt.reason}`:lead.id,
+        {from:lead.address,to:mailAddress,body:lead.body,replyLead:lead.id});
+    }
+    for (const mail of lead.communications||[]) {
+      const site=mail.site||lead.site;
+      const label=mail.mode==="新邮件"?"销售发出邮件":"销售回复邮件";
+      add("邮件",label,mail.subject,site,mail.at,"lead",lead.id,
+        site!==lead.site?`${lead.id} · 询盘来自 ${siteName(lead.site)}`:lead.id,mail);
+    }
+    for (const quote of state.quotes.filter(row=>row.lead===lead.id)) {
+      const site=quote.site||lead.site;
+      add("报价与订单","报价版本",`${quote.id} · v${quote.version}`,site,quote.sentAt||quote.at||leadAt,"quote",quote.id,
+        `${summarizeLines(quoteLines(quote))} · ${money(quoteTotal(quote),quote.currency)}`,null,quote.status);
+      if (quote.sentAt||["已发送","已确认","已替代"].includes(quote.status)) {
+        add("邮件","已发送报价邮件",`报价 ${quote.id} · v${quote.version}`,site,quote.sentAt||quote.at,"quote",quote.id,lead.id,
+          {from:quote.from||get("sites",site)?.mail,to:lead.address});
+      }
+    }
+    for (const order of state.orders.filter(row=>row.lead===lead.id)) {
+      add("报价与订单",lead.parent?"复购订单":"成交订单",order.id,order.site||lead.site,order.at||leadAt,"order",order.id,
+        `${money(order.amount,order.currency)} · 已收 ${money(order.paid,order.currency)}${lead.parent?" · 原订单 "+lead.parent:""}`,null,orderStatus(order));
+      for(const activity of order.activity) {
+        add("报价与订单",activity.label,order.id+" · "+activity.label,order.site||lead.site,activity.at,"order",order.id,activity.description);
+      }
+    }
+    for (const task of state.tasks.filter(row=>row.lead===lead.id)) {
+      const site=get("orders",task.order)?.site||lead.site;
+      const context=`原订单 ${task.order} · 第 ${task.batch+1} 批`;
+      add("售后与复购","售后记录",`售后跟进 · ${task.sku}`,site,task.feedbackAt||task.at,"task",task.id,
+        task.result?context+" · "+task.result:context,null,task.result?"已登记反馈":task.status);
+      if (task.recommended) {
+        add("邮件","定向推荐邮件",`产品推荐 · ${task.sku}`,site,task.sentAt,"task",task.id,context,
+          {from:get("sites",site)?.mail,to:lead.address,body:task.recommended});
+      }
+      if (task.reply) {
+        add("邮件","买家回复推荐",`回复产品推荐 · ${task.sku}`,site,task.replyAt,"task",task.id,context,
+          {from:lead.address,to:get("sites",site)?.mail,body:task.reply,replyLead:task.relead||lead.id});
+      }
+      if (task.recommended||task.relead) {
+        const child=get("leads",task.relead);
+        add("售后与复购","复购跟进",child?child.subject:"定向推荐 · "+task.sku,site,child?.at||task.replyAt||task.sentAt,
+          child?"lead":"task",child?.id||task.id,`${context}${child?" · 新商机 "+child.id:""}`,null,task.status);
+      }
+    }
+  }
+  for(const task of state.followups.filter(row=>row.customer===customerId)) {
+    const lead=get("leads",task.lead);
+    const due=customerDate.format(new Date(task.due));
+    add("跟进","下次跟进",task.title,lead?.site||"",task.completedAt||task.updatedAt||task.at,"followup",task.id,
+      `${due}（北京时间） · ${task.owner}${lead?" · "+lead.id:""}`,null,followupStatus(task),lead?"":"客户级跟进");
+  }
+  return records.sort((left,right)=>(Date.parse(right.at)||0)-(Date.parse(left.at)||0));
+}
+function historyRows(customerId) {
+  const matching=historyFor(customerId).filter(row=>(customerSite==="*"||row.site===customerSite)&&
+    (customerFilter==="全部记录"||row.group===customerFilter));
+  if(!matching.length)return '<p class="empty">当前筛选范围内没有相关记录。</p>';
+  return `<ol class="record-feed">${matching.map(row=>{
+    const validTime=row.at&&Number.isFinite(Date.parse(row.at));
+    const mail=row.mail?`<div class="record-mail">${esc(row.mail.from||"发件地址待核对")} → ${esc(row.mail.to||"收件地址待核对")}
+      ${row.mail.body?`<details><summary>展开邮件正文</summary><p class="note">${esc(row.mail.body)}</p></details>`:""}
+      ${row.mail.replyLead?`<div>${b("回复这封邮件","customer-reply",customerId+"|"+row.mail.replyLead,"subtle")}</div>`:""}</div>`:"";
+    return `<li class="record-item"><span class="issue-icon">${icon(recordIcons[row.group])}</span><div>
+      <div class="actions"><span class="status">${esc(row.label)}</span><span class="status customer-site">${esc(row.siteLabel||siteName(row.site))}</span>${row.status?pill(row.status):""}</div>
+      <h3>${l(row.title,row.action,row.id)}</h3><p class="record-description">${esc(row.description)}</p>${mail}</div>
+      ${validTime?`<time class="record-time" datetime="${esc(row.at)}">${customerDate.format(new Date(row.at))}</time>`:""}</li>`;
+  }).join("")}</ol>`;
+}
+function customerView(customer) {
+  const records=historyFor(customer.id);
+  const sites=[...new Set(records.filter(row=>!row.siteLabel).map(row=>row.site))];
+  const tabs=customerGroups.map(label=>`<button type="button" class="tab" data-action="customer-filter" data-id="${label}" aria-pressed="${label===customerFilter}">${label}</button>`).join("");
+  const sources=sites.map(id=>`<span class="status customer-site">${esc(siteName(id))}</span>`).join("");
+  const linked=customer.contacts.map(contact=>`<li><strong>${esc(contact.name||"联系人")}</strong> · ${esc(contact.email)}</li>`).join("");
+  return `<div class="customer-back">${b("返回客户列表","go","customers","subtle")}</div>`+
+    heading(esc(customer.name),`客户编号 ${esc(customer.id)} · 负责人 ${esc(customer.owner||"待分配")}`,
+      b("安排下次跟进","customer-followup",customer.id,"","clock")+
+      b("创建报价","customer-quote",customer.id,"","plus")+
+      b("回邮件","customer-reply",customer.id,"primary","inbox"))+
+    `<div class="customer-identity">
+      <section class="panel"><h2>联系人</h2><ul class="contact-list">${linked||"<li>暂无联系人</li>"}</ul></section>
+      <section class="panel"><h2>往来站点</h2><div class="actions">${sources||"暂无已归属的站点"}</div></section>
+    </div>
+    <section class="panel" aria-labelledby="customer-record-title"><div class="panel-head"><div><h2 id="customer-record-title">客户记录</h2></div></div>
+      <div class="customer-filter"><div class="tabs" role="group" aria-label="客户记录类型">${tabs}</div>
+      <label class="field"><span>来源站点</span><select id="customer-site" aria-label="来源站点">${opts([["*","所有站点"],...sites.map(id=>[id,siteName(id)])],customerSite)}</select></label></div>
+      <div id="customer-records">${historyRows(customer.id)}</div>
+    </section>`;
+}
+const customerButton=lead=>lead?.customerId?b("查看客户档案","customer",lead.customerId):"";
+
+function viewRows() {
+  if (page==="mailboxes") return mailboxView();
+  if (page==="sites") {
+    return showTable(["站点 / 域名","收件地址","发布状态","校验","操作"],state.sites.filter(row=>statusMatch(row.status)&&match(row.name,row.domain,row.mail)).map(row=>[
+      `${l(row.name,"site",row.id)}<span class="sub code">${esc(row.domain)}</span>`,esc(row.mail),pill(row.status),pill(row.check?"已验证":"待校验"),b("管理站点","site",row.id)
+    ]));
+  }
+  if (page==="products") return showTable(
+    ["产品 / SKU","分类","规格与单位","状态","上架站点","操作"],
+    state.products.filter(row=>statusMatch(row.active?"在售":"已停用")&&match(row.name,row.sku,row.category,row.spec)).map(row=>[
+      `${l(row.name,"product",row.id)}<span class="sub code">${esc(row.sku)} · v${row.version}</span>`,
+      esc(row.category),`${esc(row.spec)}<span class="sub">单位 ${esc(row.unit)}</span>`,pill(row.active?"在售":"已停用"),
+      esc(row.active?row.sites.slice(0,2).map(siteName).join("、")+(row.sites.length>2?` 等 ${row.sites.length} 站`:"")||"尚未上架":"暂停展示"),b("管理 SKU","product",row.id)
+    ]));
+  if (page==="customers") return showTable(
+    ["客户公司","联系人","往来站点","询盘","订单","客户负责人"],
+    state.customers.filter(row=>match(row.name,row.id,row.owner,...row.contacts.map(item=>item.email+" "+item.name))).map(row=>{
+      const leads=customerLeads(row.id);
+      const sources=[...new Set(leads.map(lead=>lead.site).filter(Boolean))];
+      const orders=state.orders.filter(order=>leads.some(lead=>lead.id===order.lead)).length;
+      return [`${l(row.name,"customer",row.id)}<span class="sub code">${row.id}</span>`,
+        `${esc(row.contacts[0]?.email||"暂无联系方式")}${row.contacts.length>1?`<span class="sub">共 ${row.contacts.length} 位联系人</span>`:""}`,
+        esc(sources.map(siteName).join("、")||"待归站"),String(leads.length),String(orders),esc(row.owner||"待分配")];
+    }),"没有找到客户。请更改公司名、邮箱或负责人筛选。");
+  if (page==="inbox") return showTable(["采购需求","来源站点","状态","负责人"],leadRows(state.leads.filter(row=>statusMatch(row.status)&&match(row.subject,row.buyer,row.id,siteName(row.site),row.owner))));
+  if (page==="alerts") return showTable(["提醒事项","CRM 记录","接收员工","投递结果","处理"],state.alerts.filter(row=>statusMatch(row.status)&&match(row.type,row.lead,row.person)).map(row=>[
+    `${esc(row.type)}<span class="sub code">${row.id} · ${esc(row.time)}</span>`,l(row.lead,"lead",row.lead),esc(row.person),pill(row.status),
+    row.status==="待发送"?b("执行演示投递","deliver-alert",row.id):row.status==="发送失败"?b("重试","deliver-alert",row.id):l("打开 CRM","lead",row.lead)
+  ]));
+  if (page==="orders") {
+    const orderTable=showTable(["订单 / 客户","来源站点","成交额","履约","回款","跟单"],state.orders.filter(row=>{
+      const lead=get("leads",row.lead);
+      const status=filter==="全部" || filter===orderStatus(row) || (filter==="待回款" && row.paid<row.amount);
+      return status&&match(row.id,lead?.buyer,siteName(lead?.site),row.item?.sku,row.followup);
+    }).map(row=>{
+      const lead=get("leads",row.lead);
+      return [
+        `${l(row.id,"order",row.id)}<span class="sub">${esc(lead?.buyer)} · ${esc(row.item?.sku||row.itemName||"历史成交")}</span>`,
+        esc(siteName(lead?.site)),money(row.amount,row.currency),pill(orderStatus(row)),
+        `${pill(row.paid>=row.amount?"已回款":row.paid?"部分到账":"待收款")}<span class="sub">待收 ${money(Math.max(0,row.amount-row.paid),row.currency)}</span>`,
+        `${esc(row.followup||"周宁")}<span class="sub">${l("订单详情","order",row.id)}</span>`
+      ];
+    }));
+    const quoteTable=showTable(["报价版本","采购需求","报价金额","进度","操作"],state.quotes.filter(row=>match(row.id,row.sku,get("leads",row.lead)?.buyer)).map(row=>[
+      `${l(row.id+" v"+row.version,"quote",row.id)}<span class="sub">${esc(row.sku)}</span>`,
+      esc(get("leads",row.lead)?.buyer),money(quoteTotal(row),row.currency),pill(row.status),b("查看报价","quote",row.id)
+    ]));
+    return filter==="报价版本"
+      ? `<section class="panel">${panelHead("报价版本","从销售报价追溯买家确认与成交订单")}${quoteTable}</section>`
+      : `<section class="panel">${panelHead("客户订单","按来源、履约与未回款查询订单")}${orderTable}</section>`;
+  }
+  return showTable(["客户 / 原订单","历史购买","负责人","处理进度","操作"],state.tasks.filter(row=>statusMatch(row.status)&&match(row.id,row.sku,row.order,get("leads",row.lead)?.buyer)).map(row=>[
+    `${l(get("leads",row.lead)?.buyer||row.id,"task",row.id)}<span class="sub code">${row.order} · 批次 ${row.batch+1}</span>`,
+    esc(row.sku),esc(get("leads",row.lead)?.owner||"待指派"),pill(row.status),b("查看跟进","task",row.id)
+  ]));
+}
+function orderStatus(row) {
+  if (row.lines.every(line=>allocatedQty(row,line.id,-1,"已交付")===line.qty)) return "已交付";
+  if (row.batches.some(batch=>batch.status==="已交付")) return "部分交付";
+  if (row.batches.some(batch=>batch.status==="已出货")) return "已出货";
+  return "待履约";
+}
+const screens={
+  sites:{desc:"批量创建站点，管理域名校验、发布版本和品牌收件地址。",labels:["全部","已发布","草稿","待校验","已停用"],search:"搜索站点、域名或邮箱",actions:()=>b("批量建站","new-sites","","primary","plus")},
+  products:{desc:"维护共享产品目录、SKU 规格和多站上架关系。",labels:["全部","在售","已停用"],search:"搜索 SKU、产品名称或分类",actions:()=>b("新增 SKU","new-product","","primary","plus")},
+  customers:{desc:"从客户档案回查各独立站的询盘、往来邮件和成交后的跟进。",labels:[],search:"搜索公司、联系人或邮箱",actions:()=>b("查看演示客户","customer","CUS-1001","primary","arrow")},
+  inbox:{desc:"统一处理站内表单与站点邮箱询盘，保持客户、来源和跟进记录。",labels:["全部","待归站","待分配","待接单","待回复","已回复","已报价","已成交"],search:"搜索询盘、客户或站点",actions:()=>b("模拟收取邮件","new-mail","","primary","plus")},
+  mailboxes:{desc:"管理实体收件箱、独立站别名、品牌发件身份和模拟收件。",labels:["全部","实体邮箱","收件路由"],search:"搜索邮箱、独立站或别名",actions:()=>b("模拟收取邮件","new-mail")+b("新增实体邮箱","edit-mailbox","","primary","plus")},
+  alerts:{desc:"自建应用向员工发送内部提醒；销售动作在 CRM 工作台完成。",labels:["全部","待发送","接口已接受","发送失败","已跳过"],search:"搜索提醒、员工或询盘编号",actions:()=>b("员工映射","mapping","","primary")},
+  orders:{desc:"跟踪报价成交、分批出货、收款和单证，交付后生成售后待办。",labels:["全部","待履约","已出货","部分交付","已交付","待回款","报价版本"],search:"搜索订单、站点、SKU 或客户",actions:()=>b("从询盘创建报价","go","inbox","primary","arrow")},
+  care:{desc:"从交付记录继续处理售后、推荐和复购需求。",labels:["全部","待反馈","售后处理中","可推荐","已发送","已回复推荐","已转商机","已抑制","暂缓"],search:"搜索客户、原订单或产品",actions:()=>b("查看交付记录","go","orders","","arrow")}
+};
+function render() {
+  $("crumb").textContent = routes[page].label;
+  $("nav").innerHTML = Object.entries(routes).map(([key,info])=>{
+    const count = key==="inbox"?state.leads.filter(row=>["待归站","待分配","待接单","待回复"].includes(row.status)).length:key==="alerts"?state.alerts.filter(row=>row.status==="发送失败").length:0;
+    return `<a href="#${key}" ${page===key?'aria-current="page"':""}>${icon(info.icon)}<span>${info.label}</span>${count?`<span class="navcount" aria-hidden="true">${count}</span>`:""}</a>`;
+  }).join("");
+  if (page==="overview") {main.innerHTML=overview();return;}
+  if (page==="customers"&&customerPageId) {main.innerHTML=customerView(get("customers",customerPageId));return;}
+  const screen=screens[page];
+  const separateListing=["orders","mailboxes"].includes(page);
+  main.innerHTML=heading(routes[page].label,screen.desc,screen.actions())+
+    `<section class="panel" aria-label="筛选条件">${toolbar(screen.labels,screen.search)}${separateListing?"":'<div id="listing"></div>'}</section>${separateListing?'<div id="listing" class="stack" style="margin-top:13px"></div>':""}`;
+  $("listing").innerHTML=viewRows();
+}
+function go(route) {
+  if (!routes[route]) return;
+  if (dialog.open) dialog.close();
+  if (location.hash===`#${route}`) {
+    page=route;filter="全部";query="";customerPageId="";render();main.focus({preventScroll:true});window.scrollTo(0,0);
+  } else location.hash=route;
+}
+function readRoute() {
+  const target=location.hash.slice(1);
+  if (target==="main") return;
+  const [route,id]=target.split("/");
+  page=routes[route]?route:"overview";
+  customerPageId=page==="customers"&&get("customers",id)?id:"";
+  customerSite="*";customerFilter="全部记录";filter="全部";query="";
+  if(dialog.open) dialog.close();
+  render();window.scrollTo(0,0);
+}
+const field = (label, body, full=false) => {
+  const input = body.replace(/^(<input|<select|<textarea)/, element => element+' aria-label="'+esc(label)+'"');
+  return `<label class="field${full?" full":""}"><span>${esc(label)}</span>${input}</label>`;
+};
+const opts = (items,value="") => items.map(item=>{
+  const [key,label]=Array.isArray(item)?item:[item,item];
+  return `<option value="${esc(key)}" ${key===value?"selected":""}>${esc(label)}</option>`;
+}).join("");
+const siteOpts = value => opts([["","请选择站点"],...state.sites.map(row=>[row.id,row.name])],value);
+const repOpts = value => opts([["","请选择负责人"],"林晓","陈宇","王宁"],value);
+function submit(label,kind) {
+  const quote=["new-quote","revise-quote"].includes(kind);
+  return `<div class="error" role="alert" data-error></div><div class="actions${quote?" trade-submit":""}"><button type="submit" class="btn primary">${label}</button>
+    ${quote?'<strong class="trade-total" data-trade-total></strong>':""}</div>`;
+}
+const form = (kind,id,body,label) => `<form data-form="${kind}" data-id="${esc(id)}"><div class="fields">${body}</div>${submit(label,kind)}</form>`;
+const section = (title,body) => `<section class="section"><h3>${title}</h3>${body}</section>`;
+const shortNote = text => `<p class="note">${esc(text)}</p>`;
+const cents = amount => Math.round(Number(amount)*100);
+const safeQty = value => Number.isSafeInteger(value)&&value>0&&value<=99999;
+function inquiryLines(lead) {
+  return lead.items||(lead.product?[{product:lead.product,qty:lead.quantity||120}]:[]);
+}
+function quoteLines(quote) {
+  return quote.lines||[{id:"L1",product:quote.product,name:quote.sku,qty:quote.qty,unit:quote.product?.unit||"件",price:quote.price}];
+}
+const quoteTotal = quote => quoteLines(quote).reduce((sum,row)=>sum+cents(row.price)*row.qty,0)/100;
+function lineLabel(row) {return row.product?.sku?`${row.product.sku} · ${row.name||row.product.name}`:row.name||"定制 / 目录外行";}
+function summarizeLines(rows) {
+  const preview=rows.slice(0,3).map(row=>lineLabel(row)+" × "+row.qty).join("；");
+  return rows.length>3?preview+" · 共 "+rows.length+" 行":preview;
+}
+function tradeLineTable(rows,currency="") {
+  return showTable(currency?["商品 / SKU","规格快照","数量","单价","小计"]:["商品 / SKU","规格快照","询价数量"],rows.map(row=>[
+    esc(lineLabel(row)),row.product?`<span class="code">v${row.product.version}</span> ${esc(row.product.spec)}`:"定制 / 目录外行",
+    esc(row.qty+" "+(row.unit||row.product?.unit||"件")),
+    ...(currency?[money(row.price,currency),money(cents(row.price)*row.qty/100,currency)]:[])
+  ]),"暂无商品明细。");
+}
+function inquiryLineEditor(site,index,line) {
+  const suffix=index>1?" "+index:"";
+  const options=siteProducts(site).map(item=>[item.id,item.sku+" · "+item.name]);
+  return `<div class="line-editor" data-trade-line>
+    <div class="line-head"><strong>询价项 ${index}</strong>${b("移除","remove-trade-line")}</div>
+    <div class="fields">${field("Product"+suffix,`<select name="productId" required>${opts([["","请选择商品"],...options],line?.product?.id||"")}</select>`)}
+    ${field("Quantity"+suffix,`<input name="qty" type="number" value="${line?.qty||1}" min="1" max="99999" required>`)}</div>
+  </div>`;
+}
+function quoteLineEditor(index,line={}) {
+  const suffix=index>1?" "+index:"";
+  const available=state.products.filter(row=>row.active);
+  const product=available.find(row=>row.id===line.product?.id);
+  const name=line.name||product?.name||line.product?.name||"";
+  return `<div class="line-editor" data-trade-line>
+    <div class="line-head"><strong>报价行 ${index}</strong>${b("移除","remove-trade-line")}</div>
+    <div class="fields">${field("目录商品"+suffix,`<select name="productId" data-quote-product>${opts([["","定制 / 目录外行"],...available.map(item=>[item.id,item.sku+" · "+item.name])],product?.id||"")}</select>`)}
+    ${field("产品或定制说明"+suffix,`<input name="sku" required value="${esc(name)}" placeholder="例如定制包装">`)}
+    <p class="line-spec field full" data-quote-preview>${esc(snapshotText(product))}</p>
+    ${field("数量"+suffix,`<input type="number" name="qty" min="1" max="99999" required value="${line.qty||1}">`)}
+    ${field("单价"+suffix,`<input type="number" name="price" min=".01" max="1000000" step=".01" required value="${line.price||product?.price||""}">`)}
+    </div><p class="line-subtotal" data-line-subtotal></p>
+  </div>`;
+}
+function tradeEditor(kind,body) {
+  const add=kind==="quote"?"新增报价行":"添加 SKU";
+  return `<div class="field full trade-editor" data-trade-editor="${kind}"><div class="trade-lines" data-trade-lines>${body}</div>
+    <div class="line-head">${b(add,"add-trade-line","","","plus")}</div></div>`;
+}
+function readInquiryLines(data,site) {
+  const ids=data.getAll("productId");
+  const quantities=data.getAll("qty");
+  const catalog=siteProducts(site);
+  if(!ids.length||ids.length>20||new Set(ids).size!==ids.length) throw Error("请选择 1–20 个不同的 SKU。相同商品请合并数量。");
+  return ids.map((id,index)=>{
+    const product=catalog.find(item=>item.id===id),qty=Number(quantities[index]);
+    if(!product||!safeQty(qty)) throw Error("请核对站点在售 SKU 和询价数量。数量应为 1–99999。");
+    return {product:snapshot(product),qty};
+  });
+}
+function readQuoteLines(data) {
+  const names=data.getAll("sku"),ids=data.getAll("productId"),quantities=data.getAll("qty"),prices=data.getAll("price");
+  if(!ids.length||ids.length>20) throw Error("请填写 1–20 条报价行。");
+  return ids.map((productId,index)=>{
+    const selected=productId?get("products",productId):null;
+    const name=selected?.name||String(names[index]||"").trim(),qty=Number(quantities[index]),price=Number(prices[index]);
+    if(productId&&!selected?.active) throw Error("报价行使用了已停用的 SKU，请重新选择。");
+    if(!name||!safeQty(qty)||!Number.isFinite(price)||price<.01||price>1000000) throw Error("请核对每行的商品说明、数量和单价。");
+    return {id:"L"+(index+1),product:selected?snapshot(selected):undefined,name,qty,unit:selected?.unit||"件",price:cents(price)/100};
+  });
+}
+function updateQuoteFigures(formNode) {
+  let total=0;
+  const currency=formNode.elements.currency.value;
+  for(const row of formNode.querySelectorAll("[data-trade-line]")) {
+    const qty=Number(row.querySelector('[name="qty"]').value);
+    const price=Number(row.querySelector('[name="price"]').value);
+    const sum=safeQty(qty)&&price>0&&Number.isFinite(price)?qty*cents(price):0;
+    total+=sum;
+    row.querySelector("[data-line-subtotal]").textContent="小计 "+money(sum/100,currency);
+  }
+  formNode.querySelector("[data-trade-total]").textContent="报价合计 "+money(total/100,currency);
+}
+function adjustTradeLines(editor) {
+  const rows=[...editor.querySelectorAll("[data-trade-line]")];
+  rows.forEach((row,index)=>{
+    row.querySelector(".line-head strong").textContent=(editor.dataset.tradeEditor==="quote"?"报价行 ":"询价项 ")+(index+1);
+    row.querySelector('[data-action="remove-trade-line"]').disabled=rows.length===1;
+    for(const label of row.querySelectorAll(".field label, label.field")) {
+      const control=label.querySelector("input,select");
+      if(!control)continue;
+      const name=control.getAttribute("aria-label").replace(/ \d+$/,"")+(index?" "+(index+1):"");
+      control.setAttribute("aria-label",name);label.querySelector("span").textContent=name;
+    }
+  });
+  const formNode=editor.closest("form");
+  const site=formNode.dataset.form==="edit-inquiry-lines"?get("leads",formNode.dataset.id)?.site:formNode.dataset.id;
+  editor.querySelector('[data-action="add-trade-line"]').disabled=rows.length>=20||
+    (editor.dataset.tradeEditor==="inquiry"&&rows.length>=siteProducts(site).length);
+  if(editor.dataset.tradeEditor==="quote") updateQuoteFigures(editor.closest("form"));
+}
+
+function siteDetail(row) {
+  const routes=state.mailRoutes.filter(route=>route.site===row.id&&route.active);
+  return [row.name,`<div class="banner">发布前检查域名、收件路由和品牌发件身份，变更只作用于本站。</div>
+    ${meta([["绑定域名",row.domain],["收件地址",routes.map(route=>route.address).join("、")||"待配置"],["语言",row.language],["发布状态",row.status]])}
+    <div class="actions">${b(row.check?"再次校验":"运行域名与邮箱校验","check-site",row.id)}
+    ${row.check&&row.status!=="已发布"?b("发布站点","publish-site",row.id,"primary"):""}
+    ${row.status==="已发布"?b("预览 / 提交表单","preview",row.id,"primary")+b("停用站点","pause-site",row.id):""}</div>
+    ${section("站点商品",`<div class="inline-lines">${siteProducts(row.id).map(item=>`<div class="inline-line">${l(item.name,"product",item.id)}<span class="code">${esc(item.sku)} · v${item.version}</span></div>`).join("")||'<p class="banner">本站暂无可售商品，请先在产品管理中上架。</p>'}</div><div class="actions">${b("打开产品管理","go","products")}${b("管理收件路由","go","mailboxes")}</div>`)}
+    ${section("最近变更",shortNote(row.note|| (row.check?"域名与收件路由已记录。":"域名解析待重新校验。"))) }`];
+}
+function productDetail(row) {
+  const assignment=form("list-product",row.id,
+    field("上架站点",`<select name="site" required>${siteOpts("")}</select>`,true),
+    "在所选站点上架");
+  return [`产品 · ${row.name}`,`${pill(row.active?"在售":"已停用")}
+    ${meta([["SKU 编码",row.sku],["目录版本",`v${row.version}`],["产品分类",row.category],["交易单位",row.unit],["规格",row.spec],["参考价",money(row.price)]])}
+    <div class="actions">${b("编辑 SKU","edit-product",row.id,"primary")}${row.active?b("停用 SKU","toggle-product",row.id,"danger"):b("恢复销售","toggle-product",row.id)}</div>
+    ${section("上架站点",`<div class="inline-lines">${row.sites.map(id=>`<div class="inline-line">${l(siteName(id),"site",id)}${b("移除上架","unlist-product",row.id+"|"+id)}</div>`).join("")||'<p class="banner">尚未上架，可选择一个站点继续。</p>'}</div>${row.active?assignment:'<p class="note">停用期间暂停站点展示与报价选品，历史凭证继续可查。</p>'}`)}
+    ${section("历史版本",row.versions.length?`<ul class="timeline">${row.versions.map(item=>`<li>${icon("clock")}<span>${esc(snapshotText(item))}</span></li>`).join("")}</ul>`:'<p class="note">当前为首次创建的规格版本。</p>')}`];
+}
+function leadDetail(row) {
+  const activeQuote=state.quotes.find(item=>item.lead===row.id&&item.status!=="已替代");
+  const linkedOrder=state.orders.find(item=>item.lead===row.id);
+  const address = senderForSite(row.site,row.receipt);
+  const assign = form("assign",row.id,field("所属站点",`<select name="site" required>${siteOpts(row.site)}</select>`)+
+    field("负责人",`<select name="owner" required>${repOpts(row.owner)}</select>`)+
+    (row.receipt?field("复核说明",'<input name="reason" placeholder="例如：核对投递地址后归属该站点">',true):""),row.owner?"更新归属":"确认归站与分配");
+  const reply = form("reply",row.id,field("回复正文",`<textarea name="body" required placeholder="输入规格、交期或下一步…"></textarea>`,true),"发送演示回复");
+  return [row.subject,`<div class="actions" style="margin-top:0">${pill(row.status)} <span class="code">${row.id}</span></div>
+    ${meta([["公司",row.buyer],["联系人邮箱",row.address],["来源站点",siteName(row.site)],["接入方式",row.source],["负责人",row.owner||"主管待分配"],["下一步",row.next]])}
+    ${row.customerId?`<div class="actions">${customerButton(row)}</div>`:""}
+    ${row.parent? `<div class="actions">${l("查看原订单 "+row.parent,"order",row.parent)}</div>`:""}
+    ${linkedOrder? `<div class="actions">${b("查看订单 "+linkedOrder.id,"order",linkedOrder.id,"primary")}</div>`:""}
+    ${section("询价商品与规格快照",tradeLineTable(inquiryLines(row))+
+      (row.site&&siteProducts(row.site).length&&!linkedOrder&&!activeQuote?`<div class="actions">${b("整理询价商品","edit-inquiry-lines",row.id)}</div>`:""))}
+    ${section("买家来信",shortNote(row.body))}
+    ${row.receipt?receiptDetail(row):""}
+    ${row.status==="待归站"||row.status==="待分配"?section("确认归属",assign):row.status!=="已成交"?`<details class="section"><summary>改派或更正归站</summary>${assign}</details>`:""}
+    ${row.status==="待接单"?`<div class="actions">${b("接单","accept",row.id,"primary")}</div>`:""}
+    ${["待回复","已回复","已报价"].includes(row.status)?section("品牌邮箱回复",`<p class="banner">发件身份 ${esc(address||"待验证")}</p>${reply}`):""}
+    ${!linkedOrder&&(activeQuote||row.status==="已回复")?`<div class="actions">${activeQuote?b("打开报价 "+activeQuote.id,"quote",activeQuote.id,"primary"):b("新建报价","new-quote",row.id,"primary","plus")}</div>`:""}
+    ${state.followups.some(task=>task.lead===row.id)?section("跟进待办",`<div class="inline-lines">${state.followups.filter(task=>task.lead===row.id).map(task=>`<div class="inline-line">${l(task.title,"followup",task.id)}${pill(followupStatus(task))}</div>`).join("")}</div>`):""}
+    ${section("业务时间线",`<ul class="timeline">${row.events.map(event=>`<li>${icon("clock")}<span>${esc(event)}</span></li>`).join("")}</ul>`)}`];
+}
+function quoteDetail(row) {
+  const lead=get("leads",row.lead);
+  const linked=state.orders.find(item=>item.quote===row.id);
+  const confirm=form("confirm-quote",row.id,field("买家确认凭证",'<input name="evidence" required placeholder="例如：客户确认邮件编号或 PO 号">',true),"登记买家确认");
+  const action=row.status==="草稿"?b("模拟发送并冻结","send-quote",row.id,"primary")+b("模拟发送超时","quote-timeout",row.id)
+    :row.status==="发送待核查"?b("确认发件记录","reconcile-quote",row.id,"primary")
+    :row.status==="已发送"?b("创建修订版本","revise-quote",row.id)
+    :row.status==="已确认"&&!linked?b("按此版本转单","convert",row.id,"primary"):"";
+  return [`报价 ${row.id} · v${row.version}`,`${pill(row.status)}
+    ${meta([["买家",lead.buyer],["来源站点",siteName(row.site||lead.site)],["报价金额",money(quoteTotal(row),row.currency)],["条款与交期",row.terms]])}
+    ${section("报价行快照",tradeLineTable(quoteLines(row),row.currency))}
+    ${row.evidence?section("确认凭证",shortNote(row.evidence)):""}
+    ${row.status==="已发送"?section("买家确认",confirm):""}
+    ${action||linked?`<div class="actions">${action}${linked?b("打开订单 "+linked.id,"order",linked.id,"primary"):""}</div>`:""}
+    ${section("关联商机",`<div class="actions">${l(lead.subject,"lead",row.lead)}${customerButton(lead)}</div>`)}`];
+}
+const dateAfter = (days,at=Date.now()) => toLocalInput(new Date(Number(at)+days*86400000)).slice(0,10);
+function initializeOrderDetails() {
+  for(const order of state.orders) {
+    if(!Array.isArray(order.lines)) {
+      const quote=get("quotes",order.quote);
+      order.lines=quote?clone(quoteLines(quote)):[{id:"L1",product:order.item,name:order.itemName||order.item?.name||"成交商品",
+        qty:order.batches.reduce((sum,batch)=>sum+batch.qty,0),unit:order.item?.unit||"件",price:0}];
+    }
+    for(const batch of order.batches) {
+      if(!Array.isArray(batch.allocations)) batch.allocations=[{line:"L1",qty:batch.qty}];
+    }
+    if(!Array.isArray(order.activity))order.activity=[];
+    if(!Array.isArray(order.receivables)) {
+      order.receivables=buildReceivables(order.amount,order.paid,order.at);
+      for(const receipt of order.payment||[]) {
+        if(!receipt.allocations)receipt.allocations=[];
+      }
+    }
+  }
+}
+function buildReceivables(amount,paid,at) {
+  const total=cents(amount), first=Math.ceil(total/2), rest=total-first, captured=cents(paid);
+  const base=at&&Number.isFinite(Date.parse(at))?Date.parse(at):Date.now();
+  return [
+    {id:"R1",label:"首款",amount:first,paid:Math.min(captured,first),due:dateAfter(3,base)},
+    ...(rest?[{id:"R2",label:"尾款",amount:rest,paid:Math.max(0,captured-first),due:dateAfter(15,base)}]:[])
+  ];
+}
+function allocatedQty(order,line,skip=-1,status="") {
+  return order.batches.reduce((sum,batch,index)=>index===skip||(status&&batch.status!==status)?sum:
+    sum+batch.allocations.filter(item=>item.line===line).reduce((count,item)=>count+item.qty,0),0);
+}
+function batchLines(order,batch) {
+  return batch.allocations.map(item=>({...order.lines.find(line=>line.id===item.line),qty:item.qty}));
+}
+function orderActivity(order,label,description) {
+  order.activity.unshift({label,description,at:new Date().toISOString()});
+  record(get("leads",order.lead),`${order.id} · ${label} · ${description}`);
+}
+function orderLineProgress(order) {
+  return showTable(["成交商品","成交数量","已分配批次","已交付","未分配"],order.lines.map(line=>[
+    `${esc(lineLabel(line))}<span class="sub">${esc(snapshotText(line.product))}</span>`,esc(line.qty+" "+line.unit),
+    String(allocatedQty(order,line.id)),String(allocatedQty(order,line.id,-1,"已交付")),String(line.qty-allocatedQty(order,line.id))
+  ]));
+}
+function batchEditor(order,index=-1) {
+  const existing=order.batches[index];
+  const available=order.lines.map(line=>({...line,remaining:line.qty-allocatedQty(order,line.id,index)}));
+  if(!existing&&!available.some(line=>line.remaining>0)) {
+    return ["计划履约批次",`<p class="banner warn">商品已经全部分配。可以编辑尚未出货的批次，将其数量移到新批次。</p><div class="actions">${b("返回订单","order",order.id)}</div>`];
+  }
+  return [existing?"编辑第 "+(index+1)+" 批":"新增履约批次",form("save-batch",order.id+"|"+index,
+    field("批次名称",`<input name="label" required value="${esc(existing?.label||"第 "+(existing?index+1:order.batches.length+1)+" 批")}">`)+
+    field("计划出货日",`<input type="date" name="due" required value="${esc(existing?.due||dateAfter(7))}">`)+
+    `<div class="field full"><div class="inline-lines">${available.map(line=>{
+      const current=existing?.allocations.find(item=>item.line===line.id)?.qty||0;
+      return field(lineLabel(line),`<input type="number" name="qty-${line.id}" min="0" max="${line.remaining}" value="${current}" required>
+        <span class="help">此批可分配 ${line.remaining} ${esc(line.unit)}</span>`);
+    }).join("")}</div></div>`,"保存批次计划")];
+}
+function shipConditions(order,index) {
+  const batch=order.batches[index];
+  if(!batch||batch.status!=="待交付") return ["当前批次已出货或交付。"];
+  const missing=[];
+  const first=Number(index)===0&&order.minPayment;
+  if(first&&cents(order.paid)<cents(order.minPayment)) missing.push(`待补到账金额 ${money((cents(order.minPayment)-cents(order.paid))/100,order.currency)}。`);
+  if(first&&!(order.documents||[]).some(doc=>doc.batch===Number(index)&&["提单","装箱单"].includes(doc.kind)))missing.push("待登记该批的提单或装箱单。");
+  return missing;
+}
+function renderBatch(order,batch,index) {
+  const task=state.tasks.find(item=>item.order===order.id&&item.batch===index), id=order.id+"|"+index;
+  const label=batch.label||"第 "+(index+1)+" 批";
+  const status=batch.status==="待交付"?(batch.inspection?"已验货":batch.preparedAt?"已备货":"待出货"):batch.status;
+  return `<article class="batch-card"><div class="line-head"><h4>${esc(label)}</h4>${pill(status)}</div>
+    <p>${esc(summarizeLines(batchLines(order,batch)))}</p>
+    <p class="help">${esc([batch.due?"计划出货 "+batch.due:"",batch.inspection?"验货记录 "+batch.inspection:"",batch.shipment?"运单 "+batch.shipment:"",batch.evidence?"交付凭证 "+batch.evidence:""].filter(Boolean).join(" · "))}</p>
+    <div class="actions">${batch.status==="待交付"?(!batch.preparedAt&&!batch.inspection?b("编辑批次","edit-batch",id):"")+(batch.preparedAt?"":b("登记备货","prepare-batch",id))+
+      (batch.inspection?"":b("登记验货","inspect-batch",id))+b("登记出货","ship-batch",id,"primary")
+      :batch.status==="已出货"?b("登记交付","deliver-batch",id,"primary"):task?b("查看售后","task",task.id):""}</div></article>`;
+}
+function receivableTable(order) {
+  return showTable(["应收项","到期日","应收","已核销","未核销"],order.receivables.map(row=>[
+    `${esc(row.label)}<span class="sub">${l("设置到期日","due-date",order.id+"|"+row.id)}</span>`,
+    esc(row.due),money(row.amount/100,order.currency),money(row.paid/100,order.currency),money((row.amount-row.paid)/100,order.currency)
+  ]));
+}
+function paymentForm(order) {
+  const due=order.receivables.filter(row=>row.paid<row.amount);
+  const outstanding=due.reduce((sum,row)=>sum+row.amount-row.paid,0);
+  if(!outstanding) return '<p class="note">本订单应收已全部核销。</p>';
+  return form("payment",order.id,
+    field("本次到账金额",`<input name="amount" type="number" min=".01" max="${(outstanding/100).toFixed(2)}" step=".01" required>`)+
+    field("回款凭证",'<input name="note" required placeholder="银行回单编号">')+
+    field("到账日期",`<input type="date" name="date" max="${dateAfter(0)}" value="${dateAfter(0)}" required>`)+
+    field("核销方式",`<select name="receivable">${opts([["auto","按到期日顺序分配"],...due.map(row=>[row.id,row.label+" · 未核销 "+money((row.amount-row.paid)/100,order.currency)])])}</select>`),
+    "确认入账");
+}
+function paymentAllocations(order,receipt) {
+  return (receipt.allocations||[]).map(item=>{
+    const plan=order.receivables.find(row=>row.id===item.id);
+    return `${plan?.label||item.id} ${money(item.amount/100,order.currency)}`;
+  }).join(" · ");
+}
+
+function orderDetail(row) {
+  const lead=get("leads",row.lead);
+  const due=Math.max(0,cents(row.amount)-cents(row.paid));
+  return [`订单 ${row.id}`,`${meta([["客户",lead.buyer],["来源站点",siteName(row.site||lead.site)],["订单金额",money(row.amount,row.currency)],["已回款",money(row.paid,row.currency)],["待回款",money(due/100,row.currency)],["交付进度",orderStatus(row)],["跟单负责人",row.followup||"周宁"],["财务负责人",row.finance||"许然"]])}
+    ${section("成交商品快照与数量进度",orderLineProgress(row))}
+    ${section("分批履约",`${row.minPayment?`<p class="banner">首批出货前需到账 ${money(row.minPayment,row.currency)} 并登记该批提单或装箱单。</p>`:""}
+    <div class="stack">${row.batches.map((batch,index)=>renderBatch(row,batch,index)).join("")||'<p class="note">还没有出货批次。可按订单商品分配数量。</p>'}</div>
+    <div class="actions">${b("新增履约批次","new-batch",row.id,"","plus")}</div>`)}
+    ${section("应收计划与回款核销",receivableTable(row)+`<div class="inline-lines">${row.payment.map(pay=>`<div class="inline-line"><div><strong>${money(pay.amount,row.currency)} · ${esc(pay.note)}</strong><p class="help">${esc([pay.date,paymentAllocations(row,pay)].filter(Boolean).join(" · ")||"历史回款")}</p></div></div>`).join("")}</div>${paymentForm(row)}`)}
+    ${section("单证",`<div class="inline-lines">${(row.documents||[]).map(doc=>`<div class="inline-line"><strong>${esc(doc.kind)} · 第 ${doc.batch+1} 批</strong><span>${esc(doc.id)}</span></div>`).join("")||'<p class="note">暂无单证记录。</p>'}</div>
+       ${row.batches.length?form("document",row.id,field("单证类型",`<select name="kind">${opts(["形式发票 PI","商业发票 CI","装箱单","提单"])}</select>`)+
+          field("对应批次",`<select name="batch">${opts(row.batches.map((batch,index)=>[String(index),`第 ${index+1} 批`]))}</select>`)+
+          field("单证编号",'<input name="documentId" required placeholder="例如 BOL-2026-001">',true),"登记单证"):""}`)}
+    ${section("订单时间线",row.activity.length?`<ul class="timeline">${row.activity.map(item=>`<li>${icon("clock")}<div><strong>${esc(item.label)}</strong><p>${esc(item.description)}</p></div><small>${customerDate.format(new Date(item.at))}</small></li>`).join("")}</ul>`:'<p class="note">此历史订单暂无新增活动。</p>')}
+    ${section("业务来源",`<div class="actions">${l("查看原询盘","lead",row.lead)}${row.quote?l("查看冻结报价","quote",row.quote):""}${customerButton(lead)}</div>`)}`];
+}
+function taskDetail(row) {
+  const lead=get("leads",row.lead);
+  const blocked=row.suppressed||row.status==="售后处理中";
+  const feedback=form("feedback",row.id,field("处理结果",`<select name="result">${opts([["ok","收货正常 / 问题已解决"],["issue","有待处理的售后问题"],["later","暂缓，下次联系"]])}</select>`)+field("下次联系日期",'<input type="date" name="due">')+field("客户反馈",'<textarea name="body" required placeholder="记录收货情况或问题…"></textarea>',true),"保存售后结果");
+  const recommend=form("recommend",row.id,field("推荐商品",`<select name="sku">${opts(["原型号补货","适配配件组合","升级型号产品"])}</select>`)+
+    field("邮件正文",'<textarea name="body" required placeholder="确认推荐理由、数量和交期…"></textarea>',true),"发送演示推荐");
+  const reply=form("recommend-reply",row.id,field("买家回复",'<textarea name="body" required placeholder="例如：我们希望增购 50 件，请报价。"></textarea>',true),"模拟买家回信");
+  return [`售后与复购 · ${lead.buyer}`,`${pill(row.status)} ${l(row.order,"order",row.order)}
+    ${meta([["已购商品",row.sku],["交付批次",`第 ${row.batch+1} 批`],["客户负责人",lead.owner],["联系邮箱",lead.address]])}
+    <div class="actions">${customerButton(lead)}</div>
+    ${blocked?`<p class="banner warn">${row.suppressed?"该联系人已暂停营销。":"售后问题须处理后才可推荐。"} 业务性售后仍可登记。</p>`:""}
+    ${row.result?section("售后记录",shortNote(row.result)):""}
+    ${["待反馈","售后处理中","暂缓","已抑制"].includes(row.status)?section("登记售后结果",feedback):""}
+    ${row.status==="可推荐"&&!blocked?section("推荐候选",`<p class="banner">依据已交付的 ${esc(row.sku)}，可尝试补货或配件组合。</p>${recommend}`):""}
+    ${row.recommended?section("推荐记录",shortNote(row.recommended)):""}
+    ${row.status==="已发送"?section("回复回流",reply):""}
+    ${row.reply?section("买家回复",shortNote(row.reply)):""}
+    ${row.status==="已回复推荐"&&!blocked?`<div class="actions">${b("确认新需求并创建复购商机","repurchase",row.id,"primary")}</div>`:""}
+    ${row.relead?`<div class="actions">${b("打开复购商机 "+row.relead,"lead",row.relead,"primary")}</div>`:""}
+    ${!row.suppressed&&!row.relead?`<div class="section">${b("记录拒绝 / 停止营销","suppress",row.id,"danger")}</div>`:""}`];
+}
+function detailBody(action,id) {
+  if (action==="site") return siteDetail(get("sites",id));
+  if (action==="product") return productDetail(get("products",id));
+  if (action==="new-product"||action==="edit-product") {
+    const row=action==="edit-product"?get("products",id):null;
+    const product=row||{sku:"",name:"",category:"",unit:"件",spec:"",price:""};
+    return [row?`编辑 ${product.sku}`:"新增 SKU",form(action,id,
+      field("SKU 编码",`<input name="sku" required value="${esc(product.sku)}" placeholder="例如 M-210">`)+
+      field("产品名称",`<input name="name" required value="${esc(product.name)}">`)+
+      field("产品分类",`<input name="category" required value="${esc(product.category)}">`)+
+      field("交易单位",`<input name="unit" required value="${esc(product.unit)}">`)+
+      field("参考单价 USD",`<input type="number" min="0" step=".01" name="price" required value="${product.price}">`)+
+      field("产品规格",`<textarea name="spec" required>${esc(product.spec)}</textarea>`,true),
+      row?"保存为新版本":"创建 SKU")];
+  }
+  if (action==="lead") return leadDetail(get("leads",id));
+  if (action==="quote") return quoteDetail(get("quotes",id));
+  if (action==="order") return orderDetail(get("orders",id));
+  if (action==="task") return taskDetail(get("tasks",id));
+  if (action==="new-sites") return ["批量建站",`<p class="banner">每行一个站点。创建结果进入草稿，可逐站校验与发布。</p>${form("new-sites","",
+    field("域名清单",'<textarea name="domains" required placeholder="atlas.example\nmeridian.example"></textarea>',true)+
+    field("站点模板",`<select name="template">${opts(["通用外贸目录","工业品选型站"])}</select>`)+field("语言",`<select name="languages">${opts(["英语 / 中文","英语"])}</select>`),"创建站点草稿")}`];
+  if (action==="preview") {
+    const site=get("sites",id);
+    const products=siteProducts(id);
+    const body=products.length?form("inbound",id,
+      field("Company",'<input name="buyer" required placeholder="Company name">')+
+      field("Email",'<input name="address" type="email" required placeholder="buyer@example.com">')+
+      tradeEditor("inquiry",inquiryLineEditor(id,1,{product:products[0],qty:120}))+
+      field("Message",'<textarea name="body" required placeholder="Please quote lead time and trade terms."></textarea>',true),"提交演示询盘")
+      :'<p class="banner warn">暂无已上架商品。请先在产品管理中选择在售 SKU 与当前站点。</p>';
+    return [`站点预览 · ${site.name}`,`<p class="banner">${esc(site.domain)} · 支持多个 SKU 一次提交询价</p>${section("Submit an inquiry",body)}`];
+  }
+  if(action==="edit-inquiry-lines") {
+    const lead=get("leads",id);
+    const items=inquiryLines(lead);
+    return [`整理询价商品 · ${id}`,`<p class="banner">按买家的原始需求整理 SKU 与数量。原始邮件继续保留。</p>`+form("edit-inquiry-lines",id,
+      tradeEditor("inquiry",(items.length?items:[null]).map((line,index)=>inquiryLineEditor(lead.site,index+1,line)).join("")),"保存询价明细")];
+  }
+  if (action==="mailbox") return mailboxDetail(get("mailboxes",id));
+  if (action==="edit-mailbox") return mailboxForm(id);
+  if (action==="edit-route") return routeForm(id);
+  if (action==="new-mail") return inboundMailForm(id);
+  if (action==="mapping") return ["企业微信员工映射",`<p class="banner">演示开关模拟员工已绑定。投递结果只写入本地记录。</p>
+     ${form("mapping","",Object.entries(state.mapped).map(([name,active])=>`<label class="field full"><span><input type="checkbox" name="mapped" value="${esc(name)}" ${active?"checked":""}> ${esc(name)}已绑定企微 UserID</span></label>`).join(""),"保存映射")}`];
+  if (action==="customer-reply") return customerReplyForm(...id.split("|"));
+  if (action==="customer-quote") return customerQuoteSelector(id);
+  if (action==="customer-followup") return followupForm(id);
+  if (action==="edit-followup") return followupForm(get("followups",id).customer,id);
+  if (action==="followup") return followupDetail(get("followups",id));
+  if (action==="new-quote"||action==="revise-quote"){
+    const old=action==="revise-quote"?get("quotes",id):null;
+    const lead=get("leads",old?.lead||id);
+    const items=old?quoteLines(old):inquiryLines(lead);
+    const lines=items.length?items:[{name:"定制采购组件",qty:120,price:35}];
+    return [old?`修订 ${old.id} · v${old.version+1}`:`创建报价 · ${lead.buyer}`,form(action,id,
+      `<p class="banner field full">${esc(lead.id+" · "+siteName(lead.site)+" · "+lead.subject)}</p>`+
+      field("币种",`<select name="currency" data-quote-currency>${opts(["USD","EUR","CNY"],old?.currency||"USD")}</select>`)+
+      field("贸易条款与交期",`<input name="terms" required value="${esc(old?.terms||"FOB Ningbo · 30 天")}">`)+
+      tradeEditor("quote",lines.map((line,index)=>quoteLineEditor(index+1,line)).join("")),"保存报价草稿")];
+  }
+  if(action==="new-batch") return batchEditor(get("orders",id));
+  if(action==="edit-batch") {
+    const [oid,index]=id.split("|");return batchEditor(get("orders",oid),Number(index));
+  }
+  if(action==="inspect-batch") return ["登记验货",form(action,id,
+    field("验货记录",'<input name="inspection" required placeholder="验货编号或结果">',true),"保存验货记录")];
+  if(action==="due-date") {
+    const [oid,rid]=id.split("|");
+    const due=get("orders",oid).receivables.find(row=>row.id===rid);
+    return ["设置"+due.label+"到期日",form(action,id,field("应收到期日",
+      `<input type="date" name="due" required value="${esc(due.due)}">`,true),"保存到期日")];
+  }
+  if(action==="ship-batch") {
+    const [oid,index]=id.split("|");const order=get("orders",oid);
+    const missing=shipConditions(order,index);
+    return [`登记出货 · 第 ${Number(index)+1} 批`,missing.length
+      ? `<p class="banner warn">${esc(missing.join(""))}</p><div class="actions">${b("返回订单处理","order",oid,"primary")}</div>`
+      : form(action,id,field("物流或运单编号",'<input name="shipment" required placeholder="例如 TRACK-2026-001">',true),"确认出货")];
+  }
+  if(action==="deliver-batch") {
+    const [oid,index]=id.split("|");const order=get("orders",oid);
+    return [`确认交付 · 第 ${Number(index)+1} 批`,`<p class="banner">确认交付会为客户负责人创建本批售后待办。</p>${form(action,id,
+      field("交付凭证",'<input name="evidence" required placeholder="签收单号或约定的交付凭证">',true),"确认交付并创建售后")}`];
+  }
+  if(action==="search") return ["搜索业务记录",'<label class="field"><span>站点、买家、询盘或订单</span><input id="record-search" type="search" placeholder="例如 Northstar 或 RFQ-1201"></label><div class="results" id="search-results"></div>'];
+  return ["重置演示数据",`<p>当前浏览器内保存的演示操作将清除，恢复初始样例。</p><div class="actions">${b("取消","close")}${b("确认重置","confirm-reset","","danger")}</div>`];
+}
+const drawerActions=["site","product","lead","quote","order","task","preview","followup"];
+function openDetail(action,id="",message="") {
+  if (!dialog.open) origin=document.activeElement;
+  detail={action,id};
+  const [title,body]=detailBody(action,id);
+  $("dialog-title").textContent=title;
+  $("dialog-body").innerHTML=(message?`<div class="banner toast-inline" role="status">${esc(message)}</div>`:"")+body;
+  dialog.classList.toggle("drawer",drawerActions.includes(action));
+  if(!dialog.open) dialog.showModal();
+  const composer=dialog.querySelector('form[data-form="customer-reply"]');
+  if(composer) updateReplyContext(composer);
+  const editor=dialog.querySelector("[data-trade-editor]");
+  if(editor) adjustTradeLines(editor);
+  dialog.scrollTop=0;
+  if(action==="search") {$("record-search").focus();searchResults("");}
+  else $("close-dialog").focus();
+}
+function changed(message,action=detail?.action,id=detail?.id) {
+  save();render();
+  if(action&&dialog.open) openDetail(action,id,message);
+  else notify(message);
+}
+function searchResults(value) {
+  const term=value.trim().toLowerCase();
+  const records=[
+    ...state.customers.map(row=>[row.name,"客户档案 · "+(row.contacts[0]?.email||row.id),"customer",row.id]),
+    ...state.sites.map(row=>[row.name,row.domain,"site",row.id]),
+    ...state.products.map(row=>[row.name,row.sku+" · "+row.category,"product",row.id]),
+    ...state.leads.map(row=>[row.subject,row.buyer+" · "+row.id,"lead",row.id]),
+    ...state.orders.map(row=>[row.id,get("leads",row.lead)?.buyer||"客户订单","order",row.id]),
+    ...state.quotes.map(row=>[row.id,row.sku,"quote",row.id])
+  ].filter(record=>record.slice(0,2).join(" ").toLowerCase().includes(term)).slice(0,9);
+  $("search-results").innerHTML=records.length?records.map(([label,context,action,id])=>`<button class="result" data-action="${action}" data-id="${id}"><span><strong>${esc(label)}</strong><br><small>${esc(context)}</small></span>${icon("right")}</button>`).join(""):'<p class="empty">没有匹配的业务记录。</p>';
+}
+function newInbound({site,source,buyer,address,subject,body,mailId,parent,product,quantity,customerId,receipt,items}) {
+  const lead={id:uid("RFQ"),site,source,buyer,address,subject,body,mailId,parent,product,quantity,customerId,receipt,items,communications:[],at:new Date().toISOString(),owner:site?"林晓":"",
+    time:when(),status:site?"待接单":"待归站",next:site?"确认采购需求与交期":"确认可信收件归属",
+    events:[site?`${siteName(site)}已受理 · 分配给林晓`:"收件路由待核对 · 进入主管队列"]};
+  linkCustomer(lead);
+  state.leads.unshift(lead);
+  addAlert(lead,"新询盘");
+  return lead;
+}
+function returnToDetail() {
+  if (origin?.isConnected) origin.focus({preventScroll:true});
+  else main.focus({preventScroll:true});
+}
+const handleForm={
+  "new-sites":(id,data)=>{
+    const domains=String(data.get("domains")).trim().toLowerCase().split(/[\s,，]+/).filter(Boolean);
+    if (!domains.length||domains.some(domain=>!/^([a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(domain))) throw Error("请输入可识别的域名，每行一个，例如 atlas.example。");
+    const newSites=[...new Set(domains)].filter(domain=>!state.sites.some(site=>site.domain===domain));
+    if(!newSites.length) throw Error("清单中的域名均已存在。");
+    const drafts=newSites.map(domain=>({id:uid("ST"),name:domain.split(".")[0]+" 站",domain,mail:"rfq@"+domain,status:"待校验",check:false,language:data.get("languages"),note:"已按「"+data.get("template")+"」创建草稿。"}));
+    state.sites.unshift(...drafts);
+    drafts.forEach(ensureSiteMail);
+    const first=state.products.find(row=>row.active);
+    if(first) first.sites.push(...drafts.map(row=>row.id));
+    filter="全部";query="";
+    changed(`已创建 ${drafts.length} 个草稿，跳过 ${domains.length-drafts.length} 个重复域名。`,"site",drafts[0].id);
+  },
+  inbound:(id,data)=>{
+    if(get("sites",id)?.status!=="已发布") throw Error("站点的发布状态已变更，请重新确认。");
+    const items=readInquiryLines(data,id);
+    const first=items[0];
+    const row=newInbound({site:id,subject:first.product.name+(items.length>1?`等 ${items.length} 项`:"")+" 询价",
+      buyer:data.get("buyer"),address:data.get("address"),body:data.get("body"),source:"站内表单",
+      product:first.product,quantity:first.qty,items});
+    filter="全部";query="";
+    changed("已受理 "+row.id,"lead",row.id);
+  },
+  "edit-inquiry-lines":(id,data)=>{
+    const row=get("leads",id);
+    if(!row.site||state.quotes.some(quote=>quote.lead===id)) throw Error("请先确认站点，已有报价的需求保留原始明细。");
+    const items=readInquiryLines(data,row.site);
+    row.items=items;row.product=items[0].product;row.quantity=items[0].qty;
+    record(row,"已整理询价 SKU · "+summarizeLines(items));
+    changed("询价商品已保存。","lead",id);
+  },
+  "save-mailbox":(id,data)=>{
+    const current=get("mailboxes",id);
+    const value={name:data.get("name").trim(),address:emailKey(data.get("address")),imap:data.get("imap").trim(),smtp:data.get("smtp").trim()};
+    if(!value.name||!value.imap||!value.smtp) throw Error("请输入邮箱名称及 IMAP / SMTP 主机。");
+    if(state.mailboxes.some(row=>row.id!==id&&row.address===value.address)) throw Error("实体邮箱已存在。共箱的独立站请添加收件路由。");
+    const changedHost=current&&["address","imap","smtp"].some(key=>current[key]!==value[key]);
+    const row=current||{id:uid("MB"),status:"待验证"};
+    Object.assign(row,value);
+    if(changedHost)row.status="待验证";
+    if(!current)state.mailboxes.unshift(row);
+    changed("邮箱配置已保存，请测试连接。","mailbox",row.id);
+  },
+  "save-route":(id,data)=>{
+    const current=get("mailRoutes",id);
+    const values={mailbox:data.get("mailbox"),site:data.get("site"),address:emailKey(data.get("address")),sender:emailKey(data.get("sender")),active:data.get("active")==="on"};
+    if(!get("mailboxes",values.mailbox)||!get("sites",values.site)) throw Error("请选择有效邮箱与独立站。");
+    if(values.active&&state.mailRoutes.some(row=>row.id!==id&&row.mailbox===values.mailbox&&row.address===values.address&&row.active)) throw Error("该地址已经在此实体邮箱生效。请修改已有路由或使用新的别名。");
+    if(current)Object.assign(current,values);
+    else state.mailRoutes.unshift({id:uid("MR"),...values});
+    changed("收件路由已保存。","mailbox",values.mailbox);
+  },
+  "inbound-mail":(id,data)=>{
+    const receipt=resolveMail(data);
+    const mailId=String(data.get("messageId")||"").trim();
+    const duplicate=mailId&&state.leads.find(row=>row.mailId===mailId);
+    if(duplicate) {
+      if(emailKey(duplicate.address)!==emailKey(data.get("address"))||duplicate.subject!==data.get("subject")||duplicate.body!==data.get("body"))throw Error("此邮件编号已用于另一封邮件，请核对原始编号。");
+      if(!duplicate.receiptCopies) duplicate.receiptCopies=[];
+      duplicate.receiptCopies.push(receipt);
+      changed("检测到重复邮件，返回原受理记录。","lead",duplicate.id);
+      return;
+    }
+    const box=get("mailboxes",receipt.mailbox);
+    if(box?.status==="已连接") box.lastReceived=receipt.at;
+    const lead=newInbound({site:receipt.site,source:"站点邮箱",buyer:data.get("buyer"),address:data.get("address"),
+      subject:data.get("subject"),body:data.get("body"),mailId,receipt});
+    record(lead,receipt.reason+(receipt.addresses.length?" · "+receipt.addresses.join("、"):""));
+    changed(receipt.site?"已从可信收件地址归站 · "+lead.id:"邮件已受理，等待人工归站 · "+lead.id,"lead",lead.id);
+  },
+  assign:(id,data)=>{
+    const row=get("leads",id),owner=data.get("owner"),site=data.get("site");
+    const ownerChanged=row.owner!==owner;
+    row.owner=owner;row.site=site;
+    if(row.receipt) row.receipt.review={site,owner,reason:data.get("reason")?.trim()||"在询盘工作台确认",at:new Date().toISOString()};
+    if(ownerChanged||["待归站","待分配"].includes(row.status)){row.status="待接单";row.next="接单并联系买家";}
+    record(row,`确认归属 ${siteName(site)} · 负责人 ${owner}`);
+    if(ownerChanged) addAlert(row,"改派");
+    changed("归站与负责人已更新。","lead",id);
+  },
+  reply:(id,data)=>{
+    const row=get("leads",id);
+    const sender=senderForSite(row.site,row.receipt);
+    if(!sender) throw Error("该站点暂无通过配置的品牌发件邮箱，请在邮箱配置中检查。");
+    receiveReply(row,{...get("sites",row.site),mail:sender},row.address,"RE: "+row.subject,data.get("body"));
+    changed("已归档演示回复。","lead",id);
+  },
+  "customer-reply":(id,data)=>{
+    const customer=get("customers",id);
+    const lead=get("leads",data.get("lead"));
+    const site=brandMailboxes(id,lead).find(item=>item.id===data.get("site"));
+    const recipient=data.get("recipient");
+    const subject=data.get("subject").trim(),body=data.get("body").trim();
+    if(!subject||!body) throw Error("请填写邮件主题和正文。");
+    if(!site||lead?.customerId!==id||!customer.contacts.some(item=>item.email===recipient)) {
+      throw Error("请重新选择该客户的有效询盘、联系人和站点邮箱。");
+    }
+    receiveReply(lead,site,recipient,subject,body);
+    finishCustomerAction("邮件","已记录来自 "+site.mail+" 的演示邮件。");
+  },
+  "customer-quote":(id,data)=>{
+    const lead=customerLeadOptions(id,true).find(row=>row.id===data.get("lead"));
+    if(!lead) throw Error("请选择该客户下可报价的询盘。");
+    const active=state.quotes.find(row=>row.lead===lead.id&&row.status!=="已替代");
+    showCustomerAction("报价与订单");render();
+    if(active) openDetail("quote",active.id,"该询盘已有报价，已打开现有版本。");
+    else openDetail("new-quote",lead.id);
+  },
+  "customer-followup":(id,data)=>{
+    const existing=get("followups",id);
+    const customerId=existing?.customer||id;
+    const leadId=data.get("lead");
+    const due=new Date(data.get("due")+"+08:00");
+    const title=data.get("title").trim();
+    const owner=data.get("owner");
+    if(!title) throw Error("请填写跟进事项。");
+    if(!Number.isFinite(due.getTime())||due.getTime()<=Date.now()) throw Error("请选择未来的北京时间。");
+    if(leadId&&get("leads",leadId)?.customerId!==customerId) throw Error("请选择该客户下的询盘。");
+    if(!owner||!Object.hasOwn(state.mapped,owner)) throw Error("请选择有效的跟进负责人。");
+    if(existing?.completedAt) throw Error("已完成的跟进可另建新任务。");
+    const values={lead:leadId,title,owner,due:due.toISOString(),note:data.get("note").trim()};
+    const now=new Date().toISOString();
+    if(existing) Object.assign(existing,values,{updatedAt:now});
+    else state.followups.unshift({id:uid("FU"),customer:customerId,at:now,...values});
+    if(leadId) record(get("leads",leadId),`已安排跟进 · ${title} · ${owner} · ${customerDate.format(due)}（北京时间）`);
+    finishCustomerAction("跟进",existing?"跟进已改期。":"下次跟进已保存。");
+  },
+  mapping:(id,data)=>{
+    const mapped=data.getAll("mapped");
+    Object.keys(state.mapped).forEach(name=>{state.mapped[name]=mapped.includes(name);});
+    save();render();dialog.close();notify("员工映射已保存。");
+  },
+  "new-product":(id,data)=>saveProduct(null,data),
+  "edit-product":(id,data)=>saveProduct(get("products",id),data),
+  "list-product":(id,data)=>{
+    const row=get("products",id),site=data.get("site");
+    if(!row.active||!get("sites",site)) throw Error("请选择可以上架的站点和在售 SKU。");
+    if(row.sites.includes(site)) throw Error("此 SKU 已在该站点上架。");
+    row.sites.push(site);
+    changed("已上架到 "+siteName(site)+"。","product",id);
+  },
+  "new-quote":(id,data)=>createQuote(id,data),
+  "revise-quote":(id,data)=>createQuote(get("quotes",id).lead,data,get("quotes",id)),
+  "confirm-quote":(id,data)=>{
+    const row=get("quotes",id);
+    row.status="已确认";row.evidence=data.get("evidence");
+    record(get("leads",row.lead),"买家确认报价 "+row.id+" v"+row.version);
+    changed("已登记买家确认依据。","quote",id);
+  },
+  "save-batch":(id,data)=>{
+    const [oid,rawIndex]=id.split("|"),index=Number(rawIndex);
+    const order=get("orders",oid),existing=order.batches[index];
+    if(existing?.status&&existing.status!=="待交付")throw Error("已出货或已交付的批次保留原记录。");
+    if(existing?.preparedAt||existing?.inspection)throw Error("已备货或验货的批次保留原计划。");
+    const allocations=order.lines.flatMap(line=>{
+      const qty=Number(data.get("qty-"+line.id)||0);
+      const max=line.qty-allocatedQty(order,line.id,index);
+      if(!Number.isSafeInteger(qty)||qty<0||qty>max)throw Error(lineLabel(line)+" 的批次数量超出可分配范围。");
+      return qty?[{line:line.id,qty}]:[];
+    });
+    if(!allocations.length)throw Error("至少给该批次分配一个商品。");
+    const label=data.get("label").trim();
+    const values={label,allocations,due:data.get("due"),qty:allocations.reduce((sum,line)=>sum+line.qty,0)};
+    if(!label)throw Error("请输入批次名称。");
+    if(existing)Object.assign(existing,values);
+    else order.batches.push({...values,status:"待交付"});
+    orderActivity(order,existing?"更新履约批次":"新增履约批次",label+" · "+summarizeLines(batchLines(order,values))+" · 计划 "+values.due);
+    changed("批次计划已保存。","order",oid);
+  },
+  "inspect-batch":(id,data)=>{
+    const [oid,index]=id.split("|"),order=get("orders",oid),batch=order.batches[index];
+    const note=data.get("inspection").trim();
+    if(batch.status!=="待交付"||batch.inspection||!note)throw Error("请给待出货且未验货的批次填写验货记录。");
+    batch.inspection=note;
+    orderActivity(order,"批次验货",`第 ${Number(index)+1} 批 · ${note}`);
+    changed("验货记录已保存。","order",oid);
+  },
+  "due-date":(id,data)=>{
+    const [oid,rid]=id.split("|"),order=get("orders",oid),row=order.receivables.find(item=>item.id===rid);
+    row.due=data.get("due");
+    orderActivity(order,"调整应收到期日",row.label+" · "+row.due);
+    changed("应收到期日已保存。","order",oid);
+  },
+  payment:(id,data)=>{
+    const row=get("orders",id),amount=cents(data.get("amount")),note=data.get("note").trim();
+    const method=data.get("receivable");
+    const unpaid=row.receivables.filter(item=>item.paid<item.amount&&(method==="auto"||item.id===method)).sort((left,right)=>left.due.localeCompare(right.due));
+    const balance=unpaid.reduce((sum,item)=>sum+item.amount-item.paid,0);
+    if(!note||!Number.isSafeInteger(amount)||amount<=0||amount>balance) throw Error("请填写凭证，到账金额须大于零并在所选应收余额以内。");
+    if(row.payment.some(item=>item.note===note)) throw Error("回款凭证已登记，请核对原回款记录。");
+    let left=amount;
+    const allocations=[];
+    for(const item of unpaid) {
+      if(!left)break;
+      const amount=Math.min(left,item.amount-item.paid);
+      item.paid+=amount;left-=amount;allocations.push({id:item.id,amount});
+    }
+    row.paid=(cents(row.paid)+amount)/100;
+    const receipt={amount:amount/100,note,date:data.get("date"),allocations};
+    row.payment.push(receipt);
+    orderActivity(row,"回款核销",money(receipt.amount,row.currency)+" · "+note+" · "+paymentAllocations(row,receipt));
+    changed("回款已入账并核销至应收计划。","order",id);
+  },
+  document:(id,data)=>{
+    const row=get("orders",id);
+    const doc={kind:data.get("kind"),batch:Number(data.get("batch")),id:String(data.get("documentId")).trim()};
+    if(!doc.id) throw Error("请输入单证编号。");
+    if(!row.documents) row.documents=[];
+    if(row.documents.some(record=>record.id===doc.id&&record.batch===doc.batch)) throw Error("本批次已登记该单证。");
+    row.documents.push(doc);
+    orderActivity(row,"单证登记",doc.kind+" "+doc.id+" · 第 "+(doc.batch+1)+" 批");
+    changed("单证已登记。","order",id);
+  },
+  "ship-batch":(id,data)=>{
+    const [oid,index]=id.split("|");
+    const row=get("orders",oid),batch=row.batches[index];
+    const missing=shipConditions(row,index);
+    if(missing.length)throw Error(missing.join(""));
+    batch.status="已出货";batch.shipment=data.get("shipment");
+    orderActivity(row,"批次出货",`第 ${Number(index)+1} 批 · ${summarizeLines(batchLines(row,batch))} · ${batch.shipment}`);
+    changed("已登记出货，收到凭证后可确认交付。","order",oid);
+  },
+  "deliver-batch":(id,data)=>{
+    const [oid,index]=id.split("|");
+    const row=get("orders",oid),batch=row.batches[index];
+    if(batch.status!=="已出货") throw Error("请先登记本批次出货。");
+    batch.status="已交付";batch.evidence=data.get("evidence");
+    const task={id:uid("LC"),order:oid,lead:row.lead,at:new Date().toISOString(),batch:Number(index),sku:summarizeLines(batchLines(row,batch))||"订单商品",status:"待反馈",result:"",recommended:"",reply:"",relead:"",suppressed:false};
+    state.tasks.unshift(task);
+    orderActivity(row,"批次交付",`第 ${Number(index)+1} 批 · ${summarizeLines(batchLines(row,batch))} · ${batch.evidence} · 售后 ${task.id}`);
+    changed("交付已确认，售后待办已生成。","task",task.id);
+  },
+  feedback:(id,data)=>{
+    const row=get("tasks",id);
+    const kind=data.get("result"),due=data.get("due");
+    if(kind==="later"&&!due) throw Error("暂缓时请填写下次联系日期。");
+    row.result=String(data.get("body"))+(due?" · 下次联系 "+due:"");
+    row.feedbackAt=new Date().toISOString();
+    row.status=kind==="issue"?"售后处理中":row.suppressed?"已抑制":kind==="later"?"暂缓":"可推荐";
+    record(get("leads",row.lead),"售后记录已更新 · "+row.status);
+    changed("售后跟进已保存。","task",id);
+  },
+  recommend:(id,data)=>{
+    const row=get("tasks",id);
+    if(row.status!=="可推荐"||row.suppressed) throw Error("当前记录不可发送推荐。");
+    row.recommended=data.get("sku")+"\n"+data.get("body");row.status="已发送";row.sentAt=new Date().toISOString();
+    record(get("leads",row.lead),"已发送演示推荐 · "+data.get("sku"));
+    changed("已记录演示推荐发送。","task",id);
+  },
+  "recommend-reply":(id,data)=>{
+    const row=get("tasks",id);
+    row.status="已回复推荐";row.reply=data.get("body");row.replyAt=new Date().toISOString();
+    record(get("leads",row.lead),"买家回复已关联原订单 "+row.order);
+    changed("回复已回流，可以确认是否属于新需求。","task",id);
+  }
+};
+function saveProduct(row,data) {
+  const sku=String(data.get("sku")).trim().toUpperCase();
+  const fields={sku,name:data.get("name").trim(),category:data.get("category").trim(),unit:data.get("unit").trim(),spec:data.get("spec").trim(),price:Number(data.get("price"))};
+  if(!sku||!fields.name||!fields.category||!fields.unit||!fields.spec) throw Error("请填写 SKU、名称、分类、单位和规格。");
+  if(state.products.some(item=>item.id!==row?.id&&(item.sku===sku||item.versions.some(version=>version.sku===sku)))) throw Error("该 SKU 编码已被其他产品或历史版本占用。");
+  if(row) {
+    row.versions.unshift(snapshot(row));
+    Object.assign(row,fields);
+    row.version+=1;
+  } else {
+    row={id:uid("PR"),...fields,active:true,version:1,sites:[],versions:[]};
+    state.products.unshift(row);
+  }
+  changed("SKU 已保存 · v"+row.version,"product",row.id);
+}
+function createQuote(leadId,data,old) {
+  const lead=get("leads",leadId);
+  if(!old&&state.quotes.some(row=>row.lead===leadId&&row.status!=="已替代")) throw Error("该商机已有报价，请打开现有版本。");
+  const lines=readQuoteLines(data),first=lines[0];
+  if(old) old.status="已替代";
+  const row={id:uid("QT"),lead:leadId,site:lead.site,at:new Date().toISOString(),version:old?old.version+1:1,
+    sku:first.name,product:first.product,qty:first.qty,price:first.price,lines,
+    currency:data.get("currency"),terms:data.get("terms"),status:"草稿"};
+  state.quotes.unshift(row);record(lead,"已保存报价草稿 "+row.id+" v"+row.version);
+  showCustomerAction("报价与订单");
+  changed("报价草稿已保存。","quote",row.id);
+}
+const effect = {
+  customer:id=>{
+    if(!get("customers",id)) return;
+    if(dialog.open) dialog.close();
+    const route=`#customers/${id}`;
+    if(location.hash===route) main.focus({preventScroll:true});
+    else location.hash=route;
+  },
+  "add-trade-line":(id,button)=>{
+    const editor=button.closest("[data-trade-editor]");
+    const formNode=editor.closest("form");
+    const list=editor.querySelector("[data-trade-lines]");
+    const index=list.children.length+1;
+    const site=formNode.dataset.form==="edit-inquiry-lines"?get("leads",formNode.dataset.id)?.site:formNode.dataset.id;
+    const used=new Set([...list.querySelectorAll('[name="productId"]')].map(control=>control.value));
+    const remaining=editor.dataset.tradeEditor==="inquiry"?siteProducts(site).find(item=>!used.has(item.id)):null;
+    if(editor.dataset.tradeEditor==="inquiry"&&!remaining) return;
+    list.insertAdjacentHTML("beforeend",editor.dataset.tradeEditor==="quote"?quoteLineEditor(index):inquiryLineEditor(site,index,{product:remaining,qty:1}));
+    adjustTradeLines(editor);
+    list.lastElementChild.querySelector("select").focus();
+  },
+  "remove-trade-line":(id,button)=>{
+    const editor=button.closest("[data-trade-editor]");
+    const row=button.closest("[data-trade-line]");
+    if(editor.querySelectorAll("[data-trade-line]").length<=1) return;
+    row.remove();adjustTradeLines(editor);
+    editor.querySelector('[data-action="add-trade-line"]').focus();
+  },
+  "customer-filter":(label,button)=>{
+    customerFilter=label;
+    document.querySelectorAll(".customer-filter .tab").forEach(tab=>tab.setAttribute("aria-pressed",String(tab===button)));
+    $("customer-records").innerHTML=historyRows(customerPageId);
+  },
+  "complete-followup":id=>{
+    const task=get("followups",id);
+    if(task.completedAt) return;
+    task.completedAt=new Date().toISOString();
+    if(task.lead) record(get("leads",task.lead),"已完成跟进 · "+task.title);
+    finishCustomerAction("跟进","已标记跟进完成。");
+  },
+  go, close:()=>dialog.close(), filter:(id,button)=>{
+    filter=id;
+    document.querySelectorAll(".tab").forEach(tab=>tab.setAttribute("aria-pressed",String(tab===button)));
+    $("listing").innerHTML=viewRows();
+  },
+  "toggle-product":id=>{
+    const row=get("products",id);
+    row.active=!row.active;
+    changed(row.active?"SKU 已恢复销售。":"SKU 已停用，历史凭证继续可查。","product",id);
+  },
+  "unlist-product":id=>{
+    const [pid,site]=id.split("|");
+    const row=get("products",pid);
+    row.sites=row.sites.filter(value=>value!==site);
+    changed("已从 "+siteName(site)+" 移除。","product",pid);
+  },
+  "prepare-batch":id=>{
+    const [oid,index]=id.split("|"),order=get("orders",oid),batch=order.batches[index];
+    if(batch.status!=="待交付"||batch.preparedAt)return;
+    batch.preparedAt=new Date().toISOString();
+    orderActivity(order,"批次备货",`第 ${Number(index)+1} 批 · ${summarizeLines(batchLines(order,batch))}`);
+    changed("批次已记录备货。","order",oid);
+  },
+  "test-mailbox":id=>{
+    const row=get("mailboxes",id);
+    row.status="已连接";
+    changed("演示连接测试完成。","mailbox",id);
+  },
+  "pause-mailbox":id=>{
+    const row=get("mailboxes",id);
+    row.status="已停用";
+    changed("该邮箱已暂停，其他实体邮箱继续接收。","mailbox",id);
+  },
+  "check-site":id=>{
+    const row=get("sites",id);row.check=true;
+    if(!senderForSite(id)) {
+      const demo=get("mailboxes","MB-"+id);
+      if(demo?.status==="待验证") demo.status="已连接";
+    }
+    if(row.status==="待校验")row.status="草稿";
+    row.note="演示校验通过：域名、收件路由和品牌发件身份已核对。";
+    changed("已通过演示校验。","site",id);
+  },
+  "publish-site":id=>{
+    const row=get("sites",id);if(!row.check)return;
+    row.status="已发布";row.note="已在演示环境发布本站版本，其他站点不受影响。";
+    changed("站点已发布，可以预览并提交表单。","site",id);
+  },
+  "pause-site":id=>{
+    const row=get("sites",id);row.status="已停用";row.note="已暂停新表单，保留历史业务记录。";
+    changed("站点已停用。","site",id);
+  },
+  accept:id=>{
+    const row=get("leads",id);if(row.status!=="待接单")return;
+    row.status="待回复";row.next="首次人工回复";
+    record(row,`${row.owner}已接单，待首次人工回复`);
+    changed("已接单，下一步是回复买家。","lead",id);
+  },
+  "deliver-alert":id=>{
+    const row=get("alerts",id);
+    if(!alertReady(row)) row.status="已跳过";
+    else row.status=state.mapped[row.person]?"接口已接受":"发送失败";
+    save();render();
+    notify(row.status==="发送失败"?"员工企微未绑定，业务任务仍在 CRM。":row.status==="已跳过"?"事项已失效或负责人已变更，提醒已跳过。":"演示接口已接受，员工可从提醒打开 CRM。");
+  },
+  "send-quote":id=>quoteSent(id),
+  "quote-timeout":id=>{
+    const row=get("quotes",id);row.status="发送待核查";
+    changed("模拟发送超时。核对发件记录后再确认发送结果。","quote",id);
+  },
+  "reconcile-quote":id=>quoteSent(id),
+  convert:id=>{
+    const quote=get("quotes",id);
+    const existing=state.orders.find(row=>row.quote===id||row.lead===quote.lead);
+    if(existing){openDetail("order",existing.id,"已存在关联主订单。");return;}
+    if(quote.status!=="已确认")return;
+    const lines=clone(quoteLines(quote)), first=lines[0];
+    const batches=lines.length===1?(first.qty>1?[Math.ceil(first.qty/2),Math.floor(first.qty/2)]:[1]).map(qty=>
+      ({qty,status:"待交付",allocations:[{line:first.id,qty}]})):[];
+    const total=quoteTotal(quote),at=new Date().toISOString();
+    const receivables=buildReceivables(total,0,at);
+    const row={id:uid("SO"),quote:id,lead:quote.lead,site:quote.site||get("leads",quote.lead)?.site,at,amount:total,currency:quote.currency,paid:0,batches,payment:[],
+      lines,receivables,activity:[],item:quote.product,itemName:quote.sku,followup:"周宁",finance:"许然",minPayment:receivables[0].amount/100,documents:[]};
+    state.orders.unshift(row);
+    const lead=get("leads",row.lead);lead.status="已成交";lead.next="跟单确认履约计划与应收";
+    record(lead,"生成订单 "+row.id+" · 来自确认版本 "+quote.id);
+    changed("已按确认版本生成订单。","order",row.id);
+  },
+  suppress:id=>{
+    const row=get("tasks",id);row.suppressed=true;
+    if(row.status!=="售后处理中")row.status="已抑制";
+    record(get("leads",row.lead),"已记录客户拒绝，停止该联系人的演示营销推荐");
+    changed("已记录拒绝，停止营销推荐。","task",id);
+  },
+  repurchase:id=>{
+    const row=get("tasks",id);
+    if(row.relead){openDetail("lead",row.relead);return;}
+    if(row.status!=="已回复推荐")return;
+    const old=get("leads",row.lead);
+    const lead=newInbound({site:old.site,source:"推荐回复",buyer:old.buyer,address:old.address,subject:"复购询价 · "+row.sku,body:row.reply,parent:row.order,product:get("orders",row.order)?.item,customerId:old.customerId});
+    lead.owner=old.owner;lead.status="已回复";lead.next="核对复购数量并报价";
+    state.alerts.filter(alert=>alert.lead===lead.id).forEach(alert=>{alert.person=lead.owner;alert.type="复购新需求";});
+    record(lead,"沿用客户身份，关联触达记录 "+row.id);
+    row.relead=lead.id;row.status="已转商机";
+    changed("已创建复购商机并关联原订单。","lead",lead.id);
+  },
+  "confirm-reset":()=>{
+    state=clone(seed);page="overview";filter="全部";query="";
+    initializeMailboxes();initializeOrderDetails();migrateCustomerRecords();save();dialog.close();
+    if(location.hash==="#overview")render(); else location.hash="overview";
+    notify("演示数据已重置。");
+  }
+};
+function quoteSent(id) {
+  const row=get("quotes",id),lead=get("leads",row.lead);
+  const sender=senderForSite(row.site||lead.site,lead.receipt);
+  if(!sender) {
+    openDetail("quote",id,"此站点暂无可用发件邮箱，请先检查邮箱配置和连接。");
+    return;
+  }
+  row.status="已发送";
+  row.sentAt=new Date().toISOString();
+  row.from=sender;
+  lead.status="已报价";lead.next="等待买家确认报价";
+  record(lead,`正式报价 ${row.id} v${row.version} 已记录演示发件证据`);
+  changed("发件记录已确认，报价版本已冻结。","quote",id);
+}
+const dialogActions = new Set(["site","product","new-product","edit-product","lead","quote","order","task","new-sites","preview","new-mail","mapping","new-quote","revise-quote","ship-batch","deliver-batch","customer-reply","customer-quote","customer-followup","edit-followup","followup","mailbox","edit-mailbox","edit-route","edit-inquiry-lines","new-batch","edit-batch","inspect-batch","due-date","search","reset"]);
+document.addEventListener("click",event=>{
+  const button=event.target.closest("[data-action]");
+  if(!button)return;
+  const {action,id=""}=button.dataset;
+  if(effect[action]) effect[action](id,button);
+  else if(dialogActions.has(action))openDetail(action,id);
+});
+document.addEventListener("submit",event=>{
+  const node=event.target;
+  const handler=handleForm[node.dataset.form];
+  if(!handler)return;
+  event.preventDefault();
+  const error=node.querySelector("[data-error]");
+  error.textContent="";
+  try {handler(node.dataset.id,new FormData(node));}
+  catch(problem){error.textContent=problem.message;}
+});
+document.addEventListener("change",event=>{
+  const node=event.target.form;
+  if(event.target.matches("[data-mail-preset]")) {
+    const route=get("mailRoutes",event.target.value);
+    node.elements.mailbox.value=route?.mailbox||"";
+    node.elements.recipients.value=route?.address||"";
+    return;
+  }
+  if(node?.dataset.form==="customer-reply"&&["lead","site","recipient"].includes(event.target.name)) {
+    updateReplyContext(node,event.target.name);
+    return;
+  }
+  if(event.target.id==="customer-site") {
+    customerSite=event.target.value;
+    $("customer-records").innerHTML=historyRows(customerPageId);
+    return;
+  }
+  if(event.target.matches("[data-quote-product]")) {
+    const line=event.target.closest("[data-trade-line]");
+    const product=get("products",event.target.value);
+    const description=line.querySelector('[name="sku"]');
+    line.querySelector("[data-quote-preview]").textContent=snapshotText(product);
+    if(product) {
+      description.value=product.name;
+      if(node.elements.currency.value==="USD") line.querySelector('[name="price"]').value=product.price||"";
+    } else description.value="";
+    updateQuoteFigures(node);
+  }
+  if(event.target.matches("[data-quote-currency]")) updateQuoteFigures(node);
+});
+document.addEventListener("input",event=>{
+  const formNode=event.target.form;
+  if(formNode&&event.target.matches('[name="qty"],[name="price"]')&&formNode.querySelector('[data-trade-editor="quote"]')) updateQuoteFigures(formNode);
+  if(event.target.id==="view-query") {
+    query=event.target.value;
+    $("listing").innerHTML=viewRows();
+  }
+  if(event.target.id==="record-search") searchResults(event.target.value);
+});
+document.addEventListener("keydown",event=>{
+  if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==="k") {
+    event.preventDefault();openDetail("search");
+  }
+});
+dialog.addEventListener("close",()=>{detail=null;returnToDetail();});
+window.addEventListener("hashchange",readRoute);
+$("brandmark").innerHTML=icon("mark");
+$("search-icon").innerHTML=icon("search");
+$("reset-icon").innerHTML=icon("cycle");
+$("close-dialog").innerHTML=icon("close");
+initializeMailboxes();initializeOrderDetails();migrateCustomerRecords();
+save();readRoute();
+</script>
+</body>
+</html>

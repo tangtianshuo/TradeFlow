@@ -14,14 +14,18 @@ import type { DataSourceOptions } from 'typeorm'
 
 import { AppController } from './app.controller'
 import { AppService } from './app.service'
+import { CryptoModule } from './common/crypto/crypto.module'
 import { HttpExceptionFilter } from './common/filters/http-exception.filter'
 import { TransformInterceptor } from './common/interceptors/transform.interceptor'
 import { AccessLogMiddleware } from './common/middleware/access-log.middleware'
 import { RequestContextMiddleware } from './common/middleware/request-context.middleware'
 import { SecurityHeadersMiddleware } from './common/middleware/security-headers.middleware'
 import { SnakeNamingStrategy } from './common/orm/snake-naming.strategy'
+import { RateLimitGuard } from './common/rate-limit/rate-limit.guard'
+import { RateLimitModule } from './common/rate-limit/rate-limit.module'
 import { SignatureGuard } from './common/signature/signature.guard'
 import { SignatureModule } from './common/signature/signature.module'
+import { StorageModule } from './common/storage/storage.module'
 import { AuditSubscriber } from './common/subscribers/audit.subscriber'
 import configuration from './config/configuration'
 import { DemoModule } from './modules/demo/demo.module'
@@ -29,6 +33,7 @@ import { JwtAuthGuard } from './modules/system/guards/jwt-auth.guard'
 import { PermissionsGuard } from './modules/system/guards/permissions.guard'
 import { OperateLogInterceptor } from './modules/system/operate-log/operate-log.interceptor'
 import { SystemModule } from './modules/system/system.module'
+import { OutboxModule } from './worker/outbox.module'
 
 @Module({
   imports: [
@@ -73,6 +78,13 @@ import { SystemModule } from './modules/system/system.module'
     }),
     // 签名机制：全局模块，提供方案注册表 / nonce 存储，并在启动期做密钥 fail-fast 校验
     SignatureModule,
+    // 滑动窗口限流：全局模块，提供计数实现（Guard 经 APP_GUARD 注册在下方 providers）
+    RateLimitModule,
+    // 凭据加密与统一存储适配：全局基础设施模块
+    CryptoModule,
+    StorageModule,
+    // 持久化 Outbox 入队能力：API 与 Worker 共享，仅在 Worker 进程启动轮询消费
+    OutboxModule,
     // 系统管理：认证 / 用户 / 角色 + 权限注册表（全局模块，导出 Guard 依赖的服务）
     SystemModule,
     // 开发示例：示例商品单表 CRUD（业务模块样板，接入权限注册表的多模块聚合）
@@ -94,6 +106,8 @@ import { SystemModule } from './modules/system/system.module'
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     // 全局权限守卫：@RequirePermissions 逐请求现查权限集合（无注解 = 仅需登录），排在认证之后
     { provide: APP_GUARD, useClass: PermissionsGuard },
+    // 全局限流守卫：@RateLimit 挂载的公开接口按路由/前缀 + IP 滑动窗口限流（无标注接口零开销放行）
+    { provide: APP_GUARD, useClass: RateLimitGuard },
     AppService,
   ],
 })

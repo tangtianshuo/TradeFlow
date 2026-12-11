@@ -1,17 +1,19 @@
 {
-  "name": "n-1",
+  "name": "tradeflow",
   "version": "0.1.0",
   "private": true,
-  "description": "n-1 —— 企业级全栈项目框架底座，面向 vibe coding first 的 AI 编程范式（Monorepo）",
+  "description": "TradeFlow —— 外贸一站式增长与经营平台（基于 n-1 框架底座，Monorepo）",
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
     "dev": "pnpm -r --parallel run dev",
     "dev:server": "pnpm --filter server run dev",
+    "dev:worker": "pnpm --filter server run dev:worker",
     "dev:web": "pnpm --filter web run dev",
+    "dev:storefront": "pnpm --filter storefront run dev",
     "build": "pnpm -r run build",
-    "test": "pnpm --filter server run test && pnpm --filter web run test",
+    "test": "pnpm --filter server run test && pnpm --filter web run test && pnpm --filter storefront run test",
     "test:e2e": "pnpm --filter server run test:e2e",
     "test:e2e:web": "pnpm --filter e2e run test",
     "check": "pnpm lint && pnpm type-check && pnpm test && pnpm test:e2e",

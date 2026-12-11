@@ -42,10 +42,10 @@ async function checkHealth() {
   <div class="page-container">
     <header class="home__header">
       <h1 class="home__title">
-        n-1
+        TradeFlow
       </h1>
       <p class="home__subtitle">
-        企业级全栈项目框架底座 · vibe coding first
+        外贸一站式增长与经营平台
       </p>
     </header>
 

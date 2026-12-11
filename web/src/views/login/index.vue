@@ -51,12 +51,12 @@ async function handleLogin(): Promise<void> {
   <div class="login-page">
     <main class="login-card">
       <header class="login-brand">
-        <span class="login-logo">n1</span>
+        <span class="login-logo">TF</span>
         <h1 class="login-title">
-          n-1
+          TradeFlow
         </h1>
         <p class="login-subtitle">
-          企业级全栈项目框架底座
+          外贸一站式增长与经营平台
         </p>
       </header>
 

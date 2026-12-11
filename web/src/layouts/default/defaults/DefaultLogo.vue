@@ -6,8 +6,8 @@
 -->
 <template>
   <div class="n1-logo">
-    <span class="n1-logo-mark">N</span>
-    <span class="n1-logo-title">n-1 管理系统</span>
+    <span class="n1-logo-mark">TF</span>
+    <span class="n1-logo-title">TradeFlow</span>
   </div>
 </template>
 

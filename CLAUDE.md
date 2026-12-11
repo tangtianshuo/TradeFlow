@@ -33,12 +33,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-n-1：企业级全栈项目框架底座，面向 **vibe coding first** 的 AI 编程范式（为 AI 编码服务的工程基座，非 AI Agent 项目）。pnpm workspace 单仓库（monorepo）：
+TradeFlow：外贸一站式增长与经营平台（基于 `n-1` 企业级全栈框架底座，遵循 `rules/branding.md` 保留 `--n1-*` 与 `N1Table` 代码层命名以利同步上游）。pnpm workspace 单仓库（monorepo）：
 
-- `server/` —— NestJS 11 + TypeORM + PostgreSQL 后端 API
-- `web/` —— Vue 3 + Pinia + Element Plus 前端 SPA
+- `server/` —— NestJS 11 + TypeORM + PostgreSQL 后端 API 与 `worker/` 独立 PG Outbox 进程
+- `web/` —— Vue 3 + Pinia + Element Plus 管理后台（`:5180`）
+- `storefront/` —— Nuxt 3 SSR 多独立站对外渲染应用（`:3100`，按 Host 动态路由）
 - `e2e/` —— Playwright 浏览器端到端测试（页面 → Vite 代理 → 后端 API 全链路验收）
-- `docs/` —— 中文开发文档
+- `docs/` —— 中文开发文档（架构基线、实施计划与基础设施设计）
 - `rules/` —— AI 工作规则（base.md 最高优先级）
 - `scripts/` —— 工程化脚本
 
@@ -49,8 +50,8 @@ n-1：企业级全栈项目框架底座，面向 **vibe coding first** 的 AI �
 | 命令 | 作用 |
 | --- | --- |
 | `pnpm install` | 安装全部依赖（自动安装 lefthook 提交钩子） |
-| `pnpm dev` | 并行启动前后端开发服务 |
-| `pnpm dev:server` / `pnpm dev:web` | 单独启动后端（watch 模式）/ 前端 |
+| `pnpm dev` | 并行启动前后端与独立站开发服务 |
+| `pnpm dev:server` / `pnpm dev:worker` / `pnpm dev:web` / `pnpm dev:storefront` | 单独启动后端（watch）/ Outbox Worker / 管理后台 / 独立站 SSR |
 | `pnpm build` | 构建前后端 |
 | `pnpm test` | 前后端单元测试（server Jest / web Vitest） |
 | `pnpm --filter server test -- app.controller` | 运行单个测试（按名称匹配测试文件） |

@@ -48,7 +48,7 @@ test.describe('布局门面', () => {
     await page.goto('/')
 
     // 顶栏品牌
-    await expect(page.getByText('n-1 管理系统')).toBeVisible()
+    await expect(page.locator('.n1-logo-title')).toHaveText('TradeFlow')
     // 侧栏菜单（role=menubar 契约）
     await expect(page.getByRole('menuitem', { name: '首页' })).toBeVisible()
     // 标签栏首页固定签 + 右侧操作
@@ -91,7 +91,7 @@ test.describe('布局门面', () => {
     await tagOf(page, '/demo/product').hover()
     await tagOf(page, '/demo/product').locator('.n1-tag-close').click()
     await expect(tagOf(page, '/demo/product')).toHaveCount(0)
-    await expect(page.getByRole('heading', { name: 'n-1' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'TradeFlow' })).toBeVisible()
   })
 })
 

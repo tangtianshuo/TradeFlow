@@ -1,14 +1,16 @@
 {
   "name": "server",
   "version": "0.1.0",
-  "description": "n-1 后端服务（NestJS 11 + TypeORM + PostgreSQL）",
+  "description": "TradeFlow 后端服务（NestJS 11 + TypeORM + PostgreSQL）",
   "private": true,
   "scripts": {
     "build": "nest build",
     "dev": "nest start --watch",
     "dev:debug": "nest start --debug --watch",
+    "dev:worker": "ts-node -r tsconfig-paths/register src/worker/main.ts",
     "start": "nest start",
     "start:prod": "node dist/main.js",
+    "start:worker": "node dist/worker/main.js",
     "lint": "eslint . --fix",
     "test": "jest",
     "test:watch": "jest --watch",

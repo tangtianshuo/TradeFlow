@@ -10,8 +10,8 @@ test.beforeEach(async ({ page }) => {
 test.describe('首页展示', () => {
   test('标题与定位副标题可见', async ({ page }) => {
     await page.goto('/')
-    await expect(page.getByRole('heading', { name: 'n-1' })).toBeVisible()
-    await expect(page.getByText('企业级全栈项目框架底座 · vibe coding first')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'TradeFlow' })).toBeVisible()
+    await expect(page.getByText('外贸一站式增长与经营平台')).toBeVisible()
   })
 
   test('Pinia 计数器示例可交互', async ({ page }) => {

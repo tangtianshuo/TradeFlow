@@ -1,0 +1,43 @@
+# TradeFlow 本地 / 海外私有化基础设施编排（PostgreSQL 16 + S3 兼容 MinIO）
+# 使用方式：docker compose -f deploy/docker-compose.infra.yml up -d
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: tradeflow-postgres
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:-tradeflow}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-tradeflow@2026}
+      POSTGRES_DB: ${DB_DATABASE:-tradeflow}
+    volumes:
+      - tradeflow_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-tradeflow} -d ${DB_DATABASE:-tradeflow}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: minio/minio:latest
+    container_name: tradeflow-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-tradeflow}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-tradeflow-minio-2026}
+    volumes:
+      - tradeflow_minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  tradeflow_pg_data:
+  tradeflow_minio_data:

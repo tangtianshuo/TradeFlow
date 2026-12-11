@@ -25,8 +25,8 @@ export default new DataSource({
   username: config.database.username,
   password: config.database.password,
   database: config.database.database,
-  // CLI 无法感知 autoLoadEntities（NestJS 特性），实体经 glob 登记 modules 目录
-  entities: [`${baseDir}/modules/**/*.entity.{ts,js}`],
+  // CLI 无法感知 autoLoadEntities（NestJS 特性），实体经 glob 登记 modules 与 worker 目录
+  entities: [`${baseDir}/modules/**/*.entity.{ts,js}`, `${baseDir}/worker/**/*.entity.{ts,js}`],
   migrations: [`${baseDir}/migrations/*{.ts,.js}`],
   namingStrategy: new SnakeNamingStrategy(),
   // 注意：CLI 永远不配 synchronize —— 迁移是唯一建表通道（ADR-005）

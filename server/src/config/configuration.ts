@@ -40,7 +40,37 @@ export default () => ({
     port: parseInt(process.env.DB_PORT ?? '5432', 10),
     username: process.env.DB_USERNAME ?? 'postgres',
     password: process.env.DB_PASSWORD ?? 'postgres',
-    database: process.env.DB_DATABASE ?? 'n_1',
+    database: process.env.DB_DATABASE ?? 'tradeflow',
     synchronize: process.env.DB_SYNC === 'true',
+  },
+  rateLimit: {
+    // 滑动窗口默认阈值与窗口长度（毫秒），各接口可通过 @RateLimit 覆写
+    limit: parseInt(process.env.RATE_LIMIT_MAX ?? '60', 10),
+    windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS ?? '60000', 10),
+  },
+  crypto: {
+    // 凭据加密主密钥（AES-256-GCM）：支持 64 位 Hex 或 32 字节 Base64；生产必须显式配置
+    masterKey: process.env.CREDENTIALS_MASTER_KEY ?? '',
+  },
+  storage: {
+    driver: (process.env.STORAGE_DRIVER ?? 'local') as 'local' | 's3',
+    localRoot: process.env.STORAGE_LOCAL_ROOT ?? './storage',
+    publicBaseUrl: process.env.STORAGE_PUBLIC_BASE_URL ?? '',
+    s3: {
+      endpoint: process.env.S3_ENDPOINT ?? '',
+      region: process.env.S3_REGION ?? 'auto',
+      bucket: process.env.S3_BUCKET ?? '',
+      accessKeyId: process.env.S3_ACCESS_KEY_ID ?? '',
+      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? '',
+      forcePathStyle: process.env.S3_FORCE_PATH_STYLE === 'true',
+    },
+  },
+  worker: {
+    pollIntervalMs: parseInt(process.env.WORKER_POLL_INTERVAL_MS ?? '2000', 10),
+    leaseMs: parseInt(process.env.WORKER_LEASE_MS ?? '60000', 10),
+    batchSize: parseInt(process.env.WORKER_BATCH_SIZE ?? '20', 10),
+    maxAttempts: parseInt(process.env.WORKER_MAX_ATTEMPTS ?? '5', 10),
+    // 恢复演练安全开关：置 true 后暂停所有对外投递任务（is_outbound=true），仅消费入站/内部任务
+    pauseOutbound: process.env.WORKER_PAUSE_OUTBOUND === 'true',
   },
 })
