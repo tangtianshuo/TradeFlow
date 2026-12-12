@@ -1,0 +1,67 @@
+# TradeFlow 本地 UAT 编排：单镜像三角色（app / worker / storefront）
+# 前置设施复用 infra 编排（PostgreSQL / S3 / Mailpit，见 docker-compose.infra.yml），
+# 数据库使用独立 UAT 库（DB_DATABASE=tradeflow_uat），与开发数据隔离，可整体销毁重建。
+# 使用方式：
+#   1. 首次生成运行配置：cp deploy/uat/server.env.example deploy/uat/server.env（按需修改）
+#   2. docker compose -f deploy/docker-compose.uat.yml up -d
+# 说明：镜像经根 Dockerfile 构建（docker build -t tradeflow:uat --build-arg VITE_SIGN_SECRET=<与 server.env 的
+# SIGNATURE_SECRET 一致> .）；签名密钥不一致表现为登录后所有写请求被拒（见 Docker打包与部署指南 §7）。
+services:
+  app:
+    image: tradeflow:uat
+    container_name: tradeflow-uat-app
+    restart: unless-stopped
+    ports:
+      # 管理后台（web 静态资源）+ API（/api 反代），仅本机监听
+      - "127.0.0.1:8080:80"
+    env_file:
+      - ./uat/server.env
+    extra_hosts:
+      # 数据库与本机同机时，DB_HOST 填 host.docker.internal
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  worker:
+    image: tradeflow:uat
+    container_name: tradeflow-uat-worker
+    restart: unless-stopped
+    # PG Outbox Worker：依赖 app 完成迁移并就绪后启动
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      TF_ROLE: worker
+    env_file:
+      - ./uat/server.env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  storefront:
+    image: tradeflow:uat
+    container_name: tradeflow-uat-storefront
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      # 独立站 SSR（Nuxt），仅本机监听；站点解析按请求 Host 匹配
+      - "127.0.0.1:3100:3100"
+    env_file:
+      - ./uat/server.env
+    environment:
+      # 角色选择：启动 storefront/.output 的 Nuxt SSR 进程（默认 app 会起 nginx + NestJS）
+      TF_ROLE: storefront
+      # nitro node-server 监听端口与绑定地址（容器内 3100）
+      PORT: "3100"
+      HOST: "0.0.0.0"
+      # SSR 服务端直连后端：compose 网络内以服务名访问（容器内 NestJS 直接监听 3000）
+      NUXT_API_INTERNAL_BASE: "http://app:3000/api"
+      # 浏览器侧 API 基址：UAT 本地无同源反代，跨 origin 直打管理后台的 /api（后端 CORS 已全局启用）
+      NUXT_PUBLIC_API_BASE: "http://localhost:8080/api"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

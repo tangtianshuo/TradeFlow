@@ -2,6 +2,8 @@
 
 n-1 提供两种可选部署方案：[发布包直部署](发布包打包与部署指南.md)与 **Docker 镜像部署**（本指南），两者平级、按目标环境选型（选型对比见[发布包打包与部署指南 §1](发布包打包与部署指南.md#1-方案选型)）。本指南是 docker 打包编译工具链与服务器部署的唯一设计依据：镜像结构、构建流程、流水线接入、服务器初始化与日常发布 / 回滚操作均以本文为准。
 
+> TradeFlow 相对 n-1 底座的扩展（三角色单镜像与本地 UAT 编排）见 §8、§9；底座原有一体化部署形态见 §1-§7（约定继续有效）。
+
 ## 1. 部署形态与网络拓扑
 
 ```mermaid
@@ -26,14 +28,17 @@ flowchart TB
 
 | 文件 | 职责 |
 | --- | --- |
-| `Dockerfile`（根） | 多阶段构建：依赖安装 → 前后端编译 → 生产依赖提取 → 运行时镜像组装 |
+| `Dockerfile`（根） | 多阶段构建：依赖安装 → 前后端 + Storefront 编译 → 生产依赖提取 → 运行时镜像组装 |
 | `.dockerignore`（根） | 排除 `.git`、`node_modules`、`dist`、`server/.env` 等，瘦身构建上下文并防止配置泄入镜像 |
 | `docker/nginx.conf` | 镜像内 nginx 站点配置：静态资源缓存、SPA 回退、`/api` 反代 |
-| `docker/entrypoint.sh` | 容器入口：等数据库 → 跑迁移 → 起 nginx → exec node（PID 1，SIGTERM 优雅关停） |
+| `docker/entrypoint.sh` | 容器入口（角色化，`TF_ROLE` 区分）：等数据库 → （app）跑迁移 → 起 nginx → exec node（PID 1，SIGTERM 优雅关停） |
 | `deploy/docker-compose.yml` | 服务器运行编排：端口映射、env_file、健康检查、重启策略（放 `/opt/n1/`） |
 | `deploy/server.env.example` | 外置运行配置模板（复制为 `server.env` 后修改，放 `/opt/n1/`） |
 | `deploy/nginx-gateway.conf.example` | 服务器全局 nginx 站点配置示例（纯转发到容器 8080） |
 | `deploy/deploy.sh` | 部署阶段执行脚本：`docker load` + `docker compose up -d` + 清理悬空层 |
+| `deploy/docker-compose.uat.yml` | 本地 UAT 编排：单镜像三角色（app / worker / storefront），见 §9 |
+| `deploy/uat/server.env.example` | 本地 UAT 运行配置模板（实例 `server.env` 不入库） |
+| `deploy/uat/up.sh` | 本地 UAT 一键启动：生成配置 → 就绪库与桶 → 拉起编排 → 冒烟输出 |
 
 ## 3. 镜像设计
 
@@ -125,3 +130,46 @@ docker save n1:latest "n1:${BUILD_NUMBER:-local}" | gzip > n1-image.tar.gz
 | 页面白屏 / 静态资源 404 | 全局 nginx 与镜像内 nginx 均约定部署在域名根路径（`/`），子路径部署需调整 Vite `base` 与两份 nginx 配置 |
 | 上传文件 413 | 两级 nginx 均已设 `client_max_body_size 20m`，超限自行上调（`deploy/nginx-gateway.conf.example` 与 `docker/nginx.conf` 同步改） |
 | 发版后页面未更新 | 浏览器缓存了旧 `index.html`；镜像内 nginx 已对该文件设 `no-cache`，强制刷新一次即可 |
+
+## 8. TradeFlow 扩展：单镜像三角色
+
+TradeFlow 在 n-1 单镜像（管理后台 + API）基础上扩展为**单镜像三角色**：镜像内同时包含三类运行产物，启动时经环境变量 `TF_ROLE` 选择进程角色，编排上按角色各起一个容器。
+
+| 角色（`TF_ROLE`） | 进程 | 职责 | 镜像内产物 |
+| --- | --- | --- | --- |
+| `app`（默认） | nginx + `node dist/main.js` | 管理后台静态资源 + API + 启动期执行迁移 | `web/dist`、`server/dist` |
+| `worker` | `node dist/worker/main.js` | PG Outbox Worker（任务轮询与投递，迁移由 app 角色负责，编排上依赖 app 健康后启动） | `server/dist/worker` |
+| `storefront` | `node storefront/.output/server/index.mjs` | 多独立站 SSR 渲染（Nuxt nitro 自包含输出，容器内监听 `PORT`） | `storefront/.output` |
+
+- 三角色共享同一份等库探测逻辑；迁移**只在 app 角色执行**（并发迁移无锁竞争），worker / storefront 由编排的 `depends_on: service_healthy` 保证在 app 迁移完成后启动。
+- 构建扩展（相对 n-1 原镜像）：`pnpm install` 增加 `--filter storefront`；新增 `pnpm --filter storefront run build`（Nuxt nitro 输出自包含，无需随 workspace 依赖进运行时）；`prod-deps` 阶段补拷 `storefront/package.json`（workspace 清单须与 lockfile importers 一致，`--ignore-scripts` 跳过容器内无 git 的 lefthook prepare）。
+- storefont 浏览器侧 API 基址经 `NUXT_PUBLIC_API_BASE` 注入：生产同域名反代时填 `/api`，跨源直连时填后端绝对地址（后端 CORS 已全局启用）；SSR 服务端直连经 `NUXT_API_INTERNAL_BASE` 注入（compose 网络内以服务名访问，如 `http://app:3000/api`）。
+
+## 9. 本地 UAT 部署与验收
+
+本地 Docker 全栈 UAT：复用 infra 编排的基础设施（PostgreSQL / RustFS S3 / Mailpit），应用侧起 app / worker / storefront 三容器，数据库使用独立 UAT 库（`tradeflow_uat`，与开发数据隔离，可整体销毁重建）。
+
+```bash
+# 0. 前置：基础设施（已启动可跳过）
+docker compose -f deploy/docker-compose.infra.yml up -d
+
+# 1. 构建镜像（VITE_SIGN_SECRET 必须与 deploy/uat/server.env 的 SIGNATURE_SECRET 一致）
+docker build -t tradeflow:uat --build-arg VITE_SIGN_SECRET=dev-sign-secret .
+
+# 2. 一键启动（生成配置 → 建库建桶 → compose up → 等待健康 → 冒烟输出）
+sh deploy/uat/up.sh
+```
+
+| 入口 | 地址 | 说明 |
+| --- | --- | --- |
+| 管理后台 + API | `http://localhost:8080` | 种子账号 `admin` / `USER_INIT_PASSWORD`（模板默认 `admin123`） |
+| Storefront SSR | `http://localhost:3100` | 按请求 Host 解析站点：`curl -H 'Host: <站点域名>' http://localhost:3100/` |
+| Mailpit 收件箱 | `http://localhost:8025` | infra 编排的本地邮件测试（SMTP :1025 / IMAP :1025） |
+
+**对 UAT 部署跑浏览器验收**（e2e 支持外部基址模式，不拉起开发服务，用例内 `/api` 相对路径自动拼接该基址）：
+
+```bash
+E2E_BASE_URL=http://localhost:8080 pnpm test:e2e:web
+```
+
+销毁重建（数据库隔离设计下可随时干净重来）：`docker compose -f deploy/docker-compose.uat.yml down -v && docker exec tradeflow-postgres psql -U tradeflow -d postgres -c "DROP DATABASE tradeflow_uat"`（S3 桶同理删除）。

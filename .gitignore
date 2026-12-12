@@ -41,3 +41,6 @@ logs/
 !.vscode/settings.json
 .DS_Store
 Thumbs.db
+
+# 本地 UAT 运行配置（自模板生成，实例不入库）
+deploy/uat/server.env
