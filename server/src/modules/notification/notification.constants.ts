@@ -1,0 +1,48 @@
+/*
+ * 作者: Void
+ * 创建: 2026-12-11
+ *
+ * 描述: 消息通知（notification）模块常量：Outbox 任务类型、状态枚举、事件类型与错误排障指引
+ */
+
+export const NOTIFICATION_OUTBOX_TASKS = {
+  WECOM_SEND: 'notification.wecom.send',
+} as const
+
+export const NOTIFICATION_WECOM_CONNECTION_KEY_DEFAULT = 'wecom:default'
+
+export const NOTIFICATION_DELIVERY_STATUS = {
+  QUEUED: 0,
+  SENT: 1,
+  SKIPPED: 2,
+  UNMAPPED: 3,
+  FAILED: 4,
+} as const
+
+export const NOTIFICATION_WECOM_HEALTH_STATUS = {
+  PENDING: 0,
+  HEALTHY: 1,
+  ERROR: 2,
+} as const
+
+export const NOTIFICATION_WECOM_VERIFY_STATUS = {
+  UNVERIFIED: 0,
+  VERIFIED: 1,
+  OUT_OF_SCOPE: 2,
+} as const
+
+export const NOTIFICATION_BIZ_TYPES = {
+  CRM_INQUIRY: 'CRM_INQUIRY',
+  CRM_OPPORTUNITY: 'CRM_OPPORTUNITY',
+  ORDER: 'ORDER',
+  SYSTEM_TEST: 'SYSTEM_TEST',
+} as const
+
+export const NOTIFICATION_EVENT_TYPES = {
+  INQUIRY_ASSIGNED: 'INQUIRY_ASSIGNED',
+  INQUIRY_REASSIGNED: 'INQUIRY_REASSIGNED',
+  SLA_ACCEPT_WARN: 'SLA_ACCEPT_WARN',
+  SLA_REPLY_OVERDUE: 'SLA_REPLY_OVERDUE',
+  ORDER_EVENT: 'ORDER_EVENT',
+  WECOM_TEST: 'WECOM_TEST',
+} as const

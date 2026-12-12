@@ -1,0 +1,149 @@
+/*
+ * 作者: Void
+ * 创建: 2026-12-11
+ *
+ * 描述: 群发逐收件人投递 Outbox 处理器（mail.esp.batch_send）：批次复核、发送前抑制二次核验、ESP 投递与计数投影
+ */
+import { Inject, Injectable, Logger } from '@nestjs/common'
+import { InjectRepository } from '@nestjs/typeorm'
+import { In } from 'typeorm'
+import type { Repository } from 'typeorm'
+
+import { CredentialsCryptoService } from '../../../common/crypto/credentials-crypto.service'
+import type { OutboxTaskEntity } from '../../../worker/entities/outbox-task.entity'
+import type { OutboxTaskHandler, OutboxTaskOutcome } from '../../../worker/worker-handler.registry'
+import { MailCampaignRecipientEntity } from '../entities/mail-campaign-recipient.entity'
+import { MailCampaignSendEntity } from '../entities/mail-campaign-send.entity'
+import { MailEspChannelEntity } from '../entities/mail-esp-channel.entity'
+import { MailSuppressionListEntity } from '../entities/mail-suppression-list.entity'
+import {
+  MAIL_CAMPAIGN_RECIPIENT_STATUS,
+  MAIL_CAMPAIGN_STATUS,
+  MAIL_OUTBOX_TASKS,
+} from '../mail.constants'
+import type { MailEspClient } from '../transport/mail-clients'
+import { MAIL_ESP_CLIENT } from '../transport/mail-clients'
+
+@Injectable()
+export class MailEspBatchSendHandler implements OutboxTaskHandler {
+  private readonly logger = new Logger(MailEspBatchSendHandler.name)
+  readonly taskType = MAIL_OUTBOX_TASKS.ESP_BATCH_SEND
+
+  constructor(
+    @InjectRepository(MailCampaignSendEntity)
+    private readonly campaignRepo: Repository<MailCampaignSendEntity>,
+    @InjectRepository(MailCampaignRecipientEntity)
+    private readonly recipientRepo: Repository<MailCampaignRecipientEntity>,
+    @InjectRepository(MailEspChannelEntity)
+    private readonly espChannelRepo: Repository<MailEspChannelEntity>,
+    @InjectRepository(MailSuppressionListEntity)
+    private readonly suppressionRepo: Repository<MailSuppressionListEntity>,
+    private readonly credentialsCryptoService: CredentialsCryptoService,
+    @Inject(MAIL_ESP_CLIENT)
+    private readonly espClient: MailEspClient,
+  ) {}
+
+  async handle(task: OutboxTaskEntity): Promise<OutboxTaskOutcome> {
+    const sendId = typeof task.payload?.sendId === 'string' ? task.payload.sendId : ''
+    const recipientId = typeof task.payload?.recipientId === 'string' ? task.payload.recipientId : ''
+    if (!sendId || !recipientId)
+      throw new Error('群发投递任务缺少 sendId 或 recipientId')
+
+    const campaign = await this.campaignRepo.findOne({ where: { id: sendId } })
+    if (!campaign) {
+      return { outcome: 'succeeded', result: { skipped: true, reason: '群发批次不存在' } }
+    }
+    // 排队窗口取消或已完成批次：跳过不再投递
+    if (campaign.status === MAIL_CAMPAIGN_STATUS.CANCELLED) {
+      return { outcome: 'succeeded', result: { skipped: true, reason: '群发批次已取消' } }
+    }
+
+    const recipient = await this.recipientRepo.findOne({ where: { id: recipientId } })
+    if (recipient?.status !== MAIL_CAMPAIGN_RECIPIENT_STATUS.PENDING) {
+      return {
+        outcome: 'succeeded',
+        result: {
+          skipped: true,
+          reason: `收件人状态复核拦截（当前状态 ${recipient?.status ?? '不存在'}）`,
+        },
+      }
+    }
+
+    const channel = await this.espChannelRepo.findOne({ where: { id: campaign.espChannelId } })
+    if (!channel?.isEnabled) {
+      throw new Error('独立群发通道不存在或已停用，无法投递')
+    }
+
+    // 发送前一刻实时抑制复核：排队期间退订或投诉的收件人自动跳过（设计文档 §3.4）
+    const suppressed = await this.suppressionRepo.findOne({ where: { email: recipient.email } })
+    if (suppressed) {
+      recipient.status = MAIL_CAMPAIGN_RECIPIENT_STATUS.SKIPPED_SUPPRESSED
+      recipient.lastEventAt = new Date()
+      await this.recipientRepo.save(recipient)
+      await this.campaignRepo.increment({ id: campaign.id }, 'suppressedCount', 1)
+      return {
+        outcome: 'succeeded',
+        result: { suppressed: true, email: recipient.email, reasonType: suppressed.reasonType },
+      }
+    }
+
+    // 首个任务触发时将批次置为投递中
+    if (campaign.status === MAIL_CAMPAIGN_STATUS.QUEUED) {
+      campaign.status = MAIL_CAMPAIGN_STATUS.SENDING
+      await this.campaignRepo.save(campaign)
+    }
+
+    const apiKeyPlain = this.credentialsCryptoService.decrypt(channel.apiKeyEncrypted)
+    const sendResult = await this.espClient.send({
+      providerCode: channel.providerCode,
+      apiKeyPlain,
+      sendingDomain: channel.sendingDomain,
+      fromEmail: channel.fromEmail,
+      replyToEmail: channel.replyToEmail,
+      toEmail: recipient.email,
+      subject: campaign.subject,
+      bodyHtml: campaign.templateHtml,
+      customId: `mail:esp:${campaign.id}:${recipient.id}`,
+    })
+
+    recipient.status = MAIL_CAMPAIGN_RECIPIENT_STATUS.SENT_TO_ESP
+    recipient.espMessageId = sendResult.espMessageId
+    recipient.lastEventAt = new Date()
+    await this.recipientRepo.save(recipient)
+    await this.campaignRepo.increment({ id: campaign.id }, 'sentCount', 1)
+
+    // 全部收件人到达终态后批次完成
+    await this.tryCompleteCampaign(campaign.id)
+
+    return {
+      outcome: 'succeeded',
+      result: {
+        sent: true,
+        sendId: campaign.id,
+        recipientId: recipient.id,
+        espMessageId: sendResult.espMessageId,
+      },
+    }
+  }
+
+  /** 无待完成收件人（待发/已交 ESP）时将投递中批次置为已完成 */
+  private async tryCompleteCampaign(campaignId: string): Promise<void> {
+    const pendingCount = await this.recipientRepo.count({
+      where: {
+        sendId: campaignId,
+        status: In([
+          MAIL_CAMPAIGN_RECIPIENT_STATUS.PENDING,
+          MAIL_CAMPAIGN_RECIPIENT_STATUS.SENT_TO_ESP,
+        ]),
+      },
+    })
+    if (pendingCount > 0)
+      return
+
+    const campaign = await this.campaignRepo.findOne({ where: { id: campaignId } })
+    if (campaign?.status === MAIL_CAMPAIGN_STATUS.SENDING) {
+      campaign.status = MAIL_CAMPAIGN_STATUS.COMPLETED
+      await this.campaignRepo.save(campaign)
+    }
+  }
+}

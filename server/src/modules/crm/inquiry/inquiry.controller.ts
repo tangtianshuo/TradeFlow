@@ -1,0 +1,148 @@
+/*
+ * 作者: Void
+ * 创建: 2026-12-11
+ *
+ * 描述: 询盘与工作台控制器：工作台、团队队列、手工登记、原子认领、改派、有效性判定与匹配裁决接口
+ */
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common'
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger'
+
+import { CurrentUser } from '../../../common/decorators/current-user.decorator'
+import type { AuthUser } from '../../../common/decorators/current-user.decorator'
+import { OperateLog } from '../../../common/decorators/operate-log.decorator'
+import type { PageResult } from '../../../common/interfaces/page-result.interface'
+import { RequirePermissions } from '../../system/permissions'
+import { CRM_PERMISSION_CODES } from '../permissions'
+import {
+  InquiryPageDto,
+  InquiryReassignDto,
+  InquiryValidityDto,
+  ManualInquiryCreateDto,
+  MatchReviewPageDto,
+  ResolveMatchReviewDto,
+} from './dto/inquiry.dto'
+import type {
+  InquiryVo,
+  MatchReviewVo,
+  TeamQueueVo,
+  WorkbenchVo,
+} from './dto/inquiry.dto'
+import { CrmInquiryService } from './inquiry.service'
+
+@ApiTags('CRM-询盘与工作台')
+@ApiBearerAuth()
+@Controller('crm')
+export class CrmInquiryController {
+  constructor(private readonly inquiryService: CrmInquiryService) {}
+
+  @ApiOperation({ summary: '我的工作台：待接单、待首复、逾期跟进与个人待办' })
+  @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_QUERY)
+  @Get('workbench')
+  async getWorkbench(@CurrentUser() user: AuthUser): Promise<WorkbenchVo> {
+    return this.inquiryService.getWorkbench(user.id)
+  }
+
+  @ApiOperation({ summary: '主管团队队列：公海、争议裁决与超时概览' })
+  @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_ASSIGN)
+  @Get('team-queue')
+  async getTeamQueue(@CurrentUser() user: AuthUser): Promise<TeamQueueVo> {
+    return this.inquiryService.getTeamQueue(user.id)
+  }
+
+  @ApiOperation({ summary: '分页检索询盘列表' })
+  @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_QUERY)
+  @Get('inquiries')
+  async getPage(
+    @Query() dto: InquiryPageDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<PageResult<InquiryVo>> {
+    return this.inquiryService.getPage(dto, user.id)
+  }
+
+  @ApiOperation({ summary: '获取询盘详情（含产品快照与附件状态）' })
+  @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_QUERY)
+  @Get('inquiries/:id')
+  async getDetail(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<InquiryVo> {
+    return this.inquiryService.getDetail(id, user.id)
+  }
+
+  @ApiOperation({ summary: '销售手工登记线下询盘' })
+  @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_CREATE)
+  @OperateLog('询盘管理', '手工登记询盘')
+  @Post('inquiries')
+  async createManualInquiry(
+    @Body() dto: ManualInquiryCreateDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<{ inquiryId: string, inquiryNo: string, assignmentStatus: number }> {
+    return this.inquiryService.createManualInquiry(dto, user.id)
+  }
+
+  @ApiOperation({ summary: '原子条件认领公海/待接单询盘' })
+  @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_CLAIM)
+  @OperateLog('询盘管理', '认领询盘')
+  @Post('inquiries/:id/claim')
+  async claimInquiry(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<InquiryVo> {
+    return this.inquiryService.claimInquiry(id, user.id)
+  }
+
+  @ApiOperation({ summary: '主管改派询盘与关联未闭待办' })
+  @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_ASSIGN)
+  @OperateLog('询盘管理', '改派询盘')
+  @Post('inquiries/:id/reassign')
+  async reassignInquiry(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: InquiryReassignDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<InquiryVo> {
+    return this.inquiryService.reassignInquiry(id, dto, user.id)
+  }
+
+  @ApiOperation({ summary: '标记询盘有效性（有效/无效/重复）' })
+  @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_UPDATE)
+  @OperateLog('询盘管理', '判定询盘有效性')
+  @Put('inquiries/:id/validity')
+  async updateValidity(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: InquiryValidityDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<InquiryVo> {
+    return this.inquiryService.updateValidity(id, dto, user.id)
+  }
+
+  @ApiOperation({ summary: '查看匹配歧义/跨站撞单审核队列' })
+  @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_ASSIGN)
+  @Get('match-reviews')
+  async listMatchReviews(
+    @Query() dto: MatchReviewPageDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<PageResult<MatchReviewVo>> {
+    return this.inquiryService.listMatchReviews(dto, user.id)
+  }
+
+  @ApiOperation({ summary: '裁决匹配歧义或跨站撞单争议' })
+  @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_ASSIGN)
+  @OperateLog('询盘管理', '裁决匹配争议')
+  @Post('match-reviews/:id/resolve')
+  async resolveMatchReview(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: ResolveMatchReviewDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<MatchReviewVo> {
+    return this.inquiryService.resolveMatchReview(id, dto, user.id)
+  }
+}
