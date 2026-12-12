@@ -1,0 +1,294 @@
+/*
+ * 作者: Void
+ * 创建: 2026-12-11
+ *
+ * 描述: 独立站站点上下文 Composable：按 Host 与 preview_token 解析站点、处理 404/301/预览头与双语切换
+ */
+
+import { setResponseHeader } from 'h3'
+import type { RouteLocationNormalized } from 'vue-router'
+
+import {
+  computed,
+  createError,
+  navigateTo,
+  useCookie,
+  useHead,
+  useRequestEvent,
+  useRequestHeaders,
+  useRoute,
+  useRouter,
+  useRuntimeConfig,
+  useState,
+} from '#imports'
+import type {
+  ApiEnvelope,
+  NavItem,
+  StorefrontLocale,
+  StorefrontNavigation,
+  StorefrontResolveResponse,
+  StorefrontSiteInfo,
+} from '~/types/storefront'
+import { unwrapApiResponse } from '~/utils/api'
+import {
+  appendPreviewTokenToPath,
+  buildPrimaryRedirectUrl,
+  extractHostFromHeaders,
+  extractPreviewToken,
+  negotiateSiteLocale,
+  normalizeSiteHost,
+} from '~/utils/site-host'
+
+const LOCALE_COOKIE_NAME = 'tf_locale'
+
+export interface StorefrontRuntimeContext {
+  host: string
+  previewToken: string | null
+  isPreview: boolean
+  releaseVersion: number | null
+  site: StorefrontSiteInfo
+  navigation: StorefrontNavigation
+  supportedLocales: StorefrontLocale[]
+}
+
+export function useStorefrontApiBase(): string {
+  const config = useRuntimeConfig()
+  const raw = import.meta.server ? config.apiInternalBase : config.public.apiBase
+  return String(raw || '/api').replace(/\/+$/, '')
+}
+
+export function useStorefrontContext() {
+  const contextState = useState<StorefrontRuntimeContext | null>('storefront-context', () => null)
+  const localeState = useState<StorefrontLocale>('storefront-locale', () => 'en')
+  const localeCookie = useCookie<string | null>(LOCALE_COOKIE_NAME, {
+    maxAge: 365 * 24 * 60 * 60,
+    sameSite: 'lax',
+    path: '/',
+  })
+  const route = useRoute()
+  const router = useRouter()
+
+  const site = computed(() => contextState.value?.site ?? null)
+  const isPreview = computed(() => contextState.value?.isPreview ?? false)
+  const previewToken = computed(() => contextState.value?.previewToken ?? null)
+  const supportedLocales = computed<StorefrontLocale[]>(
+    () => contextState.value?.supportedLocales ?? ['en', 'zh-CN'],
+  )
+
+  const navigation = computed<StorefrontNavigation>(() => {
+    const ctx = contextState.value
+    if (!ctx)
+      return { header: [], footer: [] }
+
+    const navI18n = ctx.site.navigationI18n
+    if (navI18n && typeof navI18n === 'object') {
+      const localized = navI18n[localeState.value] ?? navI18n[ctx.site.defaultLocale] ?? navI18n.en
+      if (localized)
+        return localized
+    }
+
+    return ctx.navigation
+  })
+
+  const headerNavItems = computed<NavItem[]>(() => navigation.value.header ?? [])
+  const footerNavItems = computed<NavItem[]>(() => navigation.value.footer ?? [])
+
+  const themeVars = computed<Record<string, string>>(() => {
+    const theme = site.value?.themeConfig
+    if (!theme)
+      return {}
+    const vars: Record<string, string> = {}
+    if (typeof theme.primaryColor === 'string' && theme.primaryColor.trim()) {
+      vars['--n1-color-primary'] = theme.primaryColor.trim()
+      vars['--n1-color-primary-hover'] = theme.primaryColor.trim()
+    }
+    if (typeof theme.accentColor === 'string' && theme.accentColor.trim()) {
+      vars['--n1-color-accent'] = theme.accentColor.trim()
+    }
+    if (typeof theme.fontFamily === 'string' && theme.fontFamily.trim()) {
+      vars['--n1-font-sans'] = theme.fontFamily.trim()
+    }
+    return vars
+  })
+
+  function switchLocale(nextLocale: StorefrontLocale) {
+    if (!supportedLocales.value.includes(nextLocale))
+      return
+    localeState.value = nextLocale
+    localeCookie.value = nextLocale
+    const nextQuery = { ...route.query, lang: nextLocale }
+    void router.replace({ query: nextQuery })
+  }
+
+  function resolveLink(path: string): string {
+    return appendPreviewTokenToPath(path, previewToken.value)
+  }
+
+  function applyPreviewHead() {
+    useHead({
+      htmlAttrs: {
+        lang: () => localeState.value,
+      },
+      meta: () => (
+        isPreview.value
+          ? [{ name: 'robots', content: 'noindex, nofollow' }]
+          : []
+      ),
+      link: () => {
+        const favicon = site.value?.themeConfig?.faviconUrl
+        return favicon ? [{ rel: 'icon', href: favicon }] : []
+      },
+    })
+  }
+
+  return {
+    context: contextState,
+    site,
+    locale: localeState,
+    isPreview,
+    previewToken,
+    supportedLocales,
+    navigation,
+    headerNavItems,
+    footerNavItems,
+    themeVars,
+    switchLocale,
+    resolveLink,
+    applyPreviewHead,
+  }
+}
+
+/**
+ * 解析当前请求所属站点上下文（用于全局路由中间件，SSR 与 CSR 共用）：
+ * - NOT_FOUND -> 404
+ * - REDIRECT -> 301 external redirect（保留路径与查询参数）
+ * - isPreview -> 设置 X-Robots-Tag 与 Cache-Control 响应头
+ */
+export async function resolveStorefrontForRoute(to: RouteLocationNormalized) {
+  const contextState = useState<StorefrontRuntimeContext | null>('storefront-context', () => null)
+  const localeState = useState<StorefrontLocale>('storefront-locale', () => 'en')
+  const localeCookie = useCookie<string | null>(LOCALE_COOKIE_NAME, {
+    maxAge: 365 * 24 * 60 * 60,
+    sameSite: 'lax',
+    path: '/',
+  })
+
+  const headers = import.meta.server
+    ? useRequestHeaders(['x-forwarded-host', 'host', 'accept-language'])
+    : {}
+
+  const host = import.meta.server
+    ? extractHostFromHeaders(headers)
+    : normalizeSiteHost(typeof window !== 'undefined' ? window.location.host : null)
+
+  if (!host) {
+    throw createError({ statusCode: 404, statusMessage: 'Site Not Found' })
+  }
+
+  const incomingPreviewToken = extractPreviewToken(
+    to.query as Record<string, string | string[] | undefined>,
+  )
+
+  const alreadyResolvedSameContext = contextState.value
+    && contextState.value.host === host
+    && contextState.value.previewToken === incomingPreviewToken
+
+  if (!alreadyResolvedSameContext) {
+    const apiBase = useStorefrontApiBase()
+    const query: Record<string, string> = { host }
+    if (incomingPreviewToken) {
+      query.previewToken = incomingPreviewToken
+    }
+
+    let resolved: StorefrontResolveResponse
+    try {
+      const raw = await $fetch<ApiEnvelope<StorefrontResolveResponse> | StorefrontResolveResponse>(
+        `${apiBase}/public/storefront/resolve`,
+        {
+          method: 'GET',
+          query,
+          headers: import.meta.server
+            ? {
+              'x-forwarded-host': host,
+              host,
+            }
+            : undefined,
+        },
+      )
+      resolved = unwrapApiResponse(raw)
+    }
+    catch {
+      throw createError({ statusCode: 404, statusMessage: 'Site Not Found' })
+    }
+
+    if (!resolved || resolved.status === 'NOT_FOUND') {
+      throw createError({ statusCode: 404, statusMessage: 'Site Not Found' })
+    }
+
+    if (resolved.status === 'REDIRECT' && resolved.redirectToPrimaryUrl) {
+      const targetUrl = buildPrimaryRedirectUrl(resolved.redirectToPrimaryUrl, to.fullPath)
+      return navigateTo(targetUrl, { redirectCode: 301, external: true })
+    }
+
+    if (!resolved.site) {
+      throw createError({ statusCode: 404, statusMessage: 'Site Not Found' })
+    }
+
+    const rawLocales = resolved.locales?.length
+      ? resolved.locales
+      : resolved.site.locales?.length
+        ? resolved.site.locales
+        : ['en', 'zh-CN']
+
+    const supportedLocales = Array.from(
+      new Set(rawLocales.map((item) => (item.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en') as StorefrontLocale)),
+    )
+
+    const normalizedNav = normalizeNavigation(resolved.navigation)
+
+    contextState.value = {
+      host,
+      previewToken: incomingPreviewToken,
+      isPreview: Boolean(resolved.isPreview),
+      releaseVersion: resolved.releaseVersion ?? null,
+      site: resolved.site,
+      navigation: normalizedNav,
+      supportedLocales,
+    }
+  }
+
+  const ctx = contextState.value!
+  if (ctx.isPreview && import.meta.server) {
+    const event = useRequestEvent()
+    if (event) {
+      setResponseHeader(event, 'X-Robots-Tag', 'noindex, nofollow')
+      setResponseHeader(event, 'Cache-Control', 'private, no-store')
+    }
+  }
+
+  const queryLang = typeof to.query.lang === 'string'
+    ? to.query.lang
+    : typeof to.query.locale === 'string'
+      ? to.query.locale
+      : null
+
+  localeState.value = negotiateSiteLocale({
+    queryLocale: queryLang,
+    cookieLocale: localeCookie.value,
+    siteDefaultLocale: ctx.site.defaultLocale,
+    acceptLanguage: headers['accept-language'],
+    supportedLocales: ctx.supportedLocales,
+  })
+}
+
+function normalizeNavigation(
+  raw: StorefrontResolveResponse['navigation'],
+): StorefrontNavigation {
+  if (!raw || typeof raw !== 'object')
+    return { header: [], footer: [] }
+  if ('header' in raw || 'footer' in raw) {
+    return raw as StorefrontNavigation
+  }
+  const map = raw as Record<string, StorefrontNavigation>
+  return map.en ?? map['zh-CN'] ?? Object.values(map)[0] ?? { header: [], footer: [] }
+}

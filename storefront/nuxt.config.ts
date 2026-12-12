@@ -2,12 +2,14 @@
  * 作者: Void
  * 创建: 2026-12-11
  *
- * 描述: Nuxt 3 SSR 配置文件：多独立站按请求 Host 渲染，内置服务端 API 与公开接口运行期配置
+ * 描述: Nuxt 3 SSR 配置文件：多独立站按请求 Host 渲染，内置服务端 API、公开接口配置与设计 Token 样式表
  */
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   devtools: { enabled: false },
+  telemetry: false,
   ssr: true,
+  css: ['~/assets/css/tokens.css'],
   runtimeConfig: {
     apiInternalBase: process.env.NUXT_API_INTERNAL_BASE ?? 'http://localhost:3000/api',
     public: {

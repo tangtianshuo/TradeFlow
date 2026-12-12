@@ -1,0 +1,122 @@
+:root {
+  --n1-color-primary: #1d4ed8;
+  --n1-color-primary-hover: #1e40af;
+  --n1-color-primary-soft: #eff6ff;
+  --n1-color-accent: #0f766e;
+  --n1-color-bg: #f8fafc;
+  --n1-color-surface: #ffffff;
+  --n1-color-surface-alt: #f1f5f9;
+  --n1-color-text: #0f172a;
+  --n1-color-text-muted: #475569;
+  --n1-color-text-inverse: #ffffff;
+  --n1-color-border: #e2e8f0;
+  --n1-color-success: #15803d;
+  --n1-color-success-soft: #dcfce7;
+  --n1-color-danger: #b91c1c;
+  --n1-color-danger-soft: #fee2e2;
+  --n1-color-warning: #b45309;
+  --n1-color-warning-soft: #fef3c7;
+  --n1-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --n1-radius-sm: 6px;
+  --n1-radius-md: 10px;
+  --n1-radius-lg: 16px;
+  --n1-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --n1-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
+  --n1-container-max: 1200px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--n1-color-bg);
+  color: var(--n1-color-text);
+  font-family: var(--n1-font-sans);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+img {
+  max-width: 100%;
+  display: block;
+}
+
+.n1-container {
+  width: 100%;
+  max-width: var(--n1-container-max);
+  margin: 0 auto;
+  padding: 0 20px;
+}
+
+.n1-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: var(--n1-radius-sm);
+  border: 1px solid transparent;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.n1-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.n1-btn--primary {
+  background-color: var(--n1-color-primary);
+  color: var(--n1-color-text-inverse);
+}
+
+.n1-btn--primary:hover:not(:disabled) {
+  background-color: var(--n1-color-primary-hover);
+}
+
+.n1-btn--outline {
+  background-color: var(--n1-color-surface);
+  border-color: var(--n1-color-border);
+  color: var(--n1-color-text);
+}
+
+.n1-btn--outline:hover:not(:disabled) {
+  border-color: var(--n1-color-primary);
+  color: var(--n1-color-primary);
+}
+
+.n1-btn--accent {
+  background-color: var(--n1-color-accent);
+  color: var(--n1-color-text-inverse);
+}
+
+.n1-card {
+  background-color: var(--n1-color-surface);
+  border: 1px solid var(--n1-color-border);
+  border-radius: var(--n1-radius-md);
+  box-shadow: var(--n1-shadow-sm);
+}
+
+.n1-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: var(--n1-color-primary-soft);
+  color: var(--n1-color-primary);
+}
