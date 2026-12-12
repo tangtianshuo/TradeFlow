@@ -11,6 +11,7 @@ import { Logger, ValidationPipe } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { NestFactory } from '@nestjs/core'
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger'
+import type { Express } from 'express'
 
 import { AppModule } from './app.module'
 
@@ -21,6 +22,11 @@ async function bootstrap() {
 
   // 全局路由前缀：所有接口统一挂在 /api 下
   app.setGlobalPrefix('api')
+
+  // query parser 切回 extended（Express 5 默认 simple）：axios 默认把数组参数序列化为 siteIds[]=a&siteIds[]=b，
+  // simple 解析器仅保留末值导致多选过滤丢失；extended（qs）按数组解析，标量参数行为不变
+  const expressApp = app.getHttpAdapter().getInstance() as Express
+  expressApp.set('query parser', 'extended')
 
   // 全局校验管道：启用 DTO 类型转换与白名单校验
   app.useGlobalPipes(
