@@ -28,6 +28,7 @@ export interface RoleVo {
   id: string
   name: string
   code: string
+  dataScope: number
   sort: number
   status: boolean
   remark: string | null
@@ -66,6 +67,13 @@ export class RoleCreateDto {
   @Matches(/^[a-z][a-z0-9-]*$/, { message: '角色标识须为小写字母开头的字母/数字/中划线组合' })
   code: string
 
+  @ApiPropertyOptional({ description: '数据范围：0=全部 1=按站点 2=按团队 3=仅本人', default: 3 })
+  @IsOptional()
+  @IsInt({ message: '数据范围必须为整数' })
+  @Min(0, { message: '数据范围不能小于 0' })
+  @Max(3, { message: '数据范围不能大于 3' })
+  dataScope?: number
+
   @ApiPropertyOptional({ description: '显示排序，越小越靠前' })
   @IsOptional()
   @IsInt()
@@ -94,6 +102,13 @@ export class RoleUpdateDto {
   @ApiProperty({ description: '启用状态' })
   @IsBoolean()
   status: boolean
+
+  @ApiPropertyOptional({ description: '数据范围：0=全部 1=按站点 2=按团队 3=仅本人' })
+  @IsOptional()
+  @IsInt({ message: '数据范围必须为整数' })
+  @Min(0, { message: '数据范围不能小于 0' })
+  @Max(3, { message: '数据范围不能大于 3' })
+  dataScope?: number
 
   @ApiPropertyOptional({ description: '显示排序' })
   @IsOptional()

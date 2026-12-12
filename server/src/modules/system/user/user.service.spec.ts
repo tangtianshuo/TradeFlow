@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals'
 import * as bcrypt from 'bcryptjs'
 
+import type { UserSiteScopeEntity } from '../entities/user-site-scope.entity'
 import type { UserEntity } from '../entities/user.entity'
 import { SystemErrorCode } from '../error-codes'
 import { ADMIN_USER_ID } from '../system.constants'
@@ -15,6 +16,7 @@ function makeService(options: {
   userRoles?: { userId: string, roleId: string }[]
   posts?: { id: string }[]
   userPosts?: { userId: string, postId: string }[]
+  userSiteScopes?: Partial<UserSiteScopeEntity>[]
 } = {}) {
   // 逐行浅拷贝：service 会就地修改实体字段，防跨用例污染共享常量
   const users = (options.users ?? []).map(row => ({ ...row }))
@@ -22,10 +24,13 @@ function makeService(options: {
   const userRoles = options.userRoles ?? []
   const posts = options.posts ?? []
   const userPosts = options.userPosts ?? []
+  const userSiteScopes = (options.userSiteScopes ?? []).map(row => ({ ...row }))
   const saved: Partial<UserEntity>[] = []
   const userPostInserted: { userId: string, postId: string }[] = []
   const userPostDeleted: Record<string, unknown>[] = []
   const userRoleDeleted: Record<string, unknown>[] = []
+  const siteScopeSaved: Partial<UserSiteScopeEntity>[] = []
+  const siteScopeRemoved: Partial<UserSiteScopeEntity>[] = []
 
   const userRepository = {
     findOne: ({ where }: { where: Record<string, unknown> }) =>
@@ -100,6 +105,19 @@ function makeService(options: {
       return Promise.resolve(posts.filter(post => wanted.includes(post.id)))
     },
   }
+  const userSiteScopeRepository = {
+    find: ({ where }: { where: { userId: string } }) =>
+      Promise.resolve(userSiteScopes.filter(scope => scope.userId === where.userId)),
+    create: (data: Partial<UserSiteScopeEntity>) => ({ ...data }),
+    save: (rows: Partial<UserSiteScopeEntity>[]) => {
+      siteScopeSaved.push(...rows)
+      return Promise.resolve(rows)
+    },
+    softRemove: (rows: Partial<UserSiteScopeEntity>[]) => {
+      siteScopeRemoved.push(...rows)
+      return Promise.resolve(rows)
+    },
+  }
   const service = new UserService(
     userRepository as never,
     userRoleRepository as never,
@@ -107,10 +125,19 @@ function makeService(options: {
     roleRepository as never,
     deptRepository as never,
     postRepository as never,
+    userSiteScopeRepository as never,
     { get: () => options.envValue } as never,
     { getValueByKey: () => Promise.resolve(options.configTableValue ?? null) } as never,
   )
-  return { service, saved, userPostInserted, userPostDeleted, userRoleDeleted }
+  return {
+    service,
+    saved,
+    userPostInserted,
+    userPostDeleted,
+    userRoleDeleted,
+    siteScopeSaved,
+    siteScopeRemoved,
+  }
 }
 
 describe('UserService 初始口令三级兜底链', () => {
@@ -259,5 +286,59 @@ describe('UserService 最后超管保护', () => {
     const { service, saved } = makeService(lastSuperAdmin)
     await service.update({ id: 'u-admin', nickname: '新昵称', status: true })
     expect(saved[0]).toMatchObject({ id: 'u-admin', nickname: '新昵称', status: true })
+  })
+})
+
+describe('UserService 站点范围分配', () => {
+  it('assignSiteScopes 应支持全量差集覆盖（软删移出站点、更新/新增保留站点）', async () => {
+    const { service, siteScopeRemoved, siteScopeSaved } = makeService({
+      users: [{ id: 'u1', username: 'ops', nickname: '运营', status: true }],
+      userSiteScopes: [
+        { id: 'sc-1', userId: 'u1', siteId: 'site-1', isDefault: true, remark: null },
+        { id: 'sc-2', userId: 'u1', siteId: 'site-2', isDefault: false, remark: null },
+      ],
+    })
+
+    await service.assignSiteScopes('u1', {
+      siteIds: ['site-2', 'site-3'],
+      defaultSiteId: 'site-3',
+      remark: '负责站点二与三',
+    })
+
+    expect(siteScopeRemoved.map(r => r.siteId)).toEqual(['site-1'])
+    expect(siteScopeSaved).toEqual([
+      expect.objectContaining({ siteId: 'site-2', isDefault: false, remark: '负责站点二与三' }),
+      expect.objectContaining({ userId: 'u1', siteId: 'site-3', isDefault: true, remark: '负责站点二与三' }),
+    ])
+  })
+
+  it('defaultSiteId 不在 siteIds 内应抛 SCOPE_DATA_SCOPE_INVALID', async () => {
+    const { service } = makeService({
+      users: [{ id: 'u1', username: 'ops', nickname: '运营', status: true }],
+    })
+    await expect(
+      service.assignSiteScopes('u1', { siteIds: ['site-1'], defaultSiteId: 'site-other' }),
+    ).rejects.toMatchObject({ code: SystemErrorCode.SCOPE_DATA_SCOPE_INVALID.code })
+  })
+
+  it('getSiteScopes 应返回用户授权站点列表与默认站点', async () => {
+    const { service } = makeService({
+      users: [{ id: 'u1', username: 'ops', nickname: '运营', status: true }],
+      userSiteScopes: [
+        { userId: 'u1', siteId: 'site-1', isDefault: false, remark: null },
+        { userId: 'u1', siteId: 'site-2', isDefault: true, remark: '主站' },
+      ],
+    })
+
+    await expect(service.getSiteScopes('u1')).resolves.toEqual({
+      userId: 'u1',
+      siteIds: ['site-1', 'site-2'],
+      defaultSiteId: 'site-2',
+      scopes: [
+        { siteId: 'site-1', isDefault: false, remark: null },
+        { siteId: 'site-2', isDefault: true, remark: '主站' },
+      ],
+      remark: '主站',
+    })
   })
 })

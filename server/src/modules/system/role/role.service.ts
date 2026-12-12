@@ -16,7 +16,14 @@ import { RoleEntity } from '../entities/role.entity'
 import { UserRoleEntity } from '../entities/user-role.entity'
 import { SystemErrorCode } from '../error-codes'
 import { PermissionRegistry } from '../permissions'
-import { SUPER_ADMIN_ROLE_CODE, SUPER_ADMIN_ROLE_ID } from '../system.constants'
+import {
+  BUILTIN_ROLE_CODES,
+  BUILTIN_ROLE_IDS,
+  DATA_SCOPE_ALL,
+  DATA_SCOPE_SELF,
+  SUPER_ADMIN_ROLE_CODE,
+  SUPER_ADMIN_ROLE_ID,
+} from '../system.constants'
 import type { RoleCreateDto, RoleDetailVo, RolePageDto, RoleUpdateDto, RoleVo } from './dto/role.dto'
 
 @Injectable()
@@ -63,12 +70,13 @@ export class RoleService {
     return { ...this.toVo(role), permissions: relations.map(relation => relation.permission) }
   }
 
-  /** 创建角色：code 查重；super_admin 为内置保留字拒绝创建（防止伪造同名角色获得全集判定） */
+  /** 创建角色：code 查重；内置保留编码拒绝创建（防止伪造内置角色） */
   async create(dto: RoleCreateDto): Promise<string> {
-    if (dto.code === SUPER_ADMIN_ROLE_CODE)
+    if (BUILTIN_ROLE_CODES.includes(dto.code))
       throw businessError(SystemErrorCode.ROLE_CODE_DUPLICATE.message, {
         code: SystemErrorCode.ROLE_CODE_DUPLICATE,
       })
+    this.validateDataScope(dto.dataScope)
     const duplicated = await this.roleRepository.findOne({ where: { code: dto.code } })
     if (duplicated)
       throw businessError(SystemErrorCode.ROLE_CODE_DUPLICATE.message, {
@@ -78,6 +86,7 @@ export class RoleService {
       this.roleRepository.create({
         name: dto.name,
         code: dto.code,
+        dataScope: dto.dataScope ?? DATA_SCOPE_SELF,
         sort: dto.sort ?? 0,
         remark: dto.remark ?? null,
       }),
@@ -85,21 +94,24 @@ export class RoleService {
     return role.id
   }
 
-  /** 更新角色基本信息（code 不可改；内置角色保护） */
+  /** 更新角色基本信息（code 不可改；super_admin 禁改，P0 业务角色允许调整名称/状态/dataScope） */
   async update(dto: RoleUpdateDto): Promise<void> {
     const role = await this.getExistsRole(dto.id)
-    this.validateNotBuiltinRole(role.id)
+    this.validateNotSuperAdminRole(role)
+    this.validateDataScope(dto.dataScope)
     role.name = dto.name
     role.status = dto.status
+    if (dto.dataScope !== undefined)
+      role.dataScope = dto.dataScope
     role.sort = dto.sort ?? role.sort
     role.remark = dto.remark ?? null
     await this.roleRepository.save(role)
   }
 
-  /** 删除角色：软删 + 物理清理两类关联（内置角色保护） */
+  /** 删除角色：软删 + 物理清理两类关联（全部内置角色均禁止删除） */
   async remove(id: string): Promise<void> {
     const role = await this.getExistsRole(id)
-    this.validateNotBuiltinRole(role.id)
+    this.validateNotBuiltinRole(role)
     await this.roleRepository.softRemove(role)
     await this.rolePermissionRepository.delete({ roleId: role.id })
     await this.userRoleRepository.delete({ roleId: role.id })
@@ -112,10 +124,10 @@ export class RoleService {
     return relations.map(relation => relation.permission)
   }
 
-  /** 分配权限：写入侧逐串校验注册表登记（读写不对称）；差集增量绑定（内置角色保护——super_admin 全集语义下分配无意义） */
+  /** 分配权限：写入侧逐串校验注册表登记（读写不对称）；差集增量绑定（super_admin 全集语义下禁止分配，P0 业务角色允许分配） */
   async assignPermissions(roleId: string, permissions: string[]): Promise<void> {
     const role = await this.getExistsRole(roleId)
-    this.validateNotBuiltinRole(role.id)
+    this.validateNotSuperAdminRole(role)
     // 写入侧登记校验：拒绝未在代码注册表登记的权限串入库
     const unknown = permissions.filter(code => !this.registry.contains(code))
     if (unknown.length > 0)
@@ -147,9 +159,28 @@ export class RoleService {
     return role
   }
 
-  /** 内置角色保护：更新 / 删除 / 分配权限前拒绝 */
-  private validateNotBuiltinRole(roleId: string): void {
-    if (roleId === SUPER_ADMIN_ROLE_ID)
+  /** 校验数据范围枚举值（0..3） */
+  private validateDataScope(dataScope: number | undefined): void {
+    if (dataScope === undefined)
+      return
+    if (!Number.isInteger(dataScope) || dataScope < DATA_SCOPE_ALL || dataScope > DATA_SCOPE_SELF) {
+      throw businessError(SystemErrorCode.SCOPE_DATA_SCOPE_INVALID.message, {
+        code: SystemErrorCode.SCOPE_DATA_SCOPE_INVALID,
+      })
+    }
+  }
+
+  /** 超级管理员角色保护：禁止更新与分配权限 */
+  private validateNotSuperAdminRole(role: RoleEntity): void {
+    if (role.id === SUPER_ADMIN_ROLE_ID || role.code === SUPER_ADMIN_ROLE_CODE)
+      throw businessError(SystemErrorCode.ROLE_BUILTIN_FORBIDDEN.message, {
+        code: SystemErrorCode.ROLE_BUILTIN_FORBIDDEN,
+      })
+  }
+
+  /** 内置角色保护：禁止删除全部内置角色（super_admin 与 P0 预置业务角色） */
+  private validateNotBuiltinRole(role: RoleEntity): void {
+    if (BUILTIN_ROLE_IDS.includes(role.id) || BUILTIN_ROLE_CODES.includes(role.code))
       throw businessError(SystemErrorCode.ROLE_BUILTIN_FORBIDDEN.message, {
         code: SystemErrorCode.ROLE_BUILTIN_FORBIDDEN,
       })
@@ -160,6 +191,7 @@ export class RoleService {
       id: role.id,
       name: role.name,
       code: role.code,
+      dataScope: role.dataScope ?? DATA_SCOPE_SELF,
       sort: role.sort,
       status: role.status,
       remark: role.remark,

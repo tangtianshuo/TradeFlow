@@ -19,10 +19,19 @@ import { PostEntity } from '../entities/post.entity'
 import { RoleEntity } from '../entities/role.entity'
 import { UserPostEntity } from '../entities/user-post.entity'
 import { UserRoleEntity } from '../entities/user-role.entity'
+import { UserSiteScopeEntity } from '../entities/user-site-scope.entity'
 import { UserEntity } from '../entities/user.entity'
 import { SystemErrorCode } from '../error-codes'
 import { BCRYPT_COST, CONFIG_KEY_USER_INIT_PASSWORD, SUPER_ADMIN_ROLE_CODE } from '../system.constants'
-import type { UserAssignRoleDto, UserCreateDto, UserPageDto, UserUpdateDto, UserVo } from './dto/user.dto'
+import type {
+  UserAssignRoleDto,
+  UserAssignSiteScopeDto,
+  UserCreateDto,
+  UserPageDto,
+  UserSiteScopesVo,
+  UserUpdateDto,
+  UserVo,
+} from './dto/user.dto'
 
 @Injectable()
 export class UserService {
@@ -39,6 +48,8 @@ export class UserService {
     private readonly deptRepository: Repository<DeptEntity>,
     @InjectRepository(PostEntity)
     private readonly postRepository: Repository<PostEntity>,
+    @InjectRepository(UserSiteScopeEntity)
+    private readonly userSiteScopeRepository: Repository<UserSiteScopeEntity>,
     private readonly configService: ConfigService,
     private readonly systemConfigService: SystemConfigService,
   ) {}
@@ -106,6 +117,9 @@ export class UserService {
     await this.userRepository.softRemove(user)
     await this.userRoleRepository.delete({ userId: user.id })
     await this.userPostRepository.delete({ userId: user.id })
+    const siteScopes = await this.userSiteScopeRepository.find({ where: { userId: user.id } })
+    if (siteScopes.length > 0)
+      await this.userSiteScopeRepository.softRemove(siteScopes)
   }
 
   /** 重置密码：恢复为初始口令（三级兜底链，改参数即刻生效；管理操作对全部用户放行，含内置管理员） */
@@ -143,6 +157,73 @@ export class UserService {
         toAdd.map(roleId => ({ userId: user.id, roleId })),
       )
     }
+  }
+
+  /** 查询用户已授权站点范围与默认工作站点 */
+  async getSiteScopes(userId: string): Promise<UserSiteScopesVo> {
+    await this.getExistsUser(userId)
+    const scopes = await this.userSiteScopeRepository.find({
+      where: { userId },
+      order: { createTime: 'ASC' },
+    })
+    const defaultScope = scopes.find(scope => scope.isDefault) ?? null
+    const remark = scopes.find(scope => scope.remark !== null)?.remark ?? null
+    return {
+      userId,
+      siteIds: scopes.map(scope => scope.siteId),
+      defaultSiteId: defaultScope?.siteId ?? null,
+      scopes: scopes.map(scope => ({
+        siteId: scope.siteId,
+        isDefault: scope.isDefault,
+        remark: scope.remark,
+      })),
+      remark,
+    }
+  }
+
+  /** 全量差集覆盖更新用户站点范围（移出站点软删，保留/新增站点同步默认标记与备注） */
+  async assignSiteScopes(userId: string, dto: UserAssignSiteScopeDto): Promise<void> {
+    await this.getExistsUser(userId)
+    const targetSiteIds = new Set(dto.siteIds)
+    if (dto.defaultSiteId && !targetSiteIds.has(dto.defaultSiteId)) {
+      throw businessError('默认工作站点必须包含在授权站点列表中', {
+        code: SystemErrorCode.SCOPE_DATA_SCOPE_INVALID,
+      })
+    }
+
+    const existing = await this.userSiteScopeRepository.find({ where: { userId } })
+    const existingMap = new Map(existing.map(row => [row.siteId, row]))
+
+    const toRemove = existing.filter(row => !targetSiteIds.has(row.siteId))
+    if (toRemove.length > 0)
+      await this.userSiteScopeRepository.softRemove(toRemove)
+
+    const defaultSiteId = dto.defaultSiteId ?? null
+    const toSave: UserSiteScopeEntity[] = []
+
+    for (const siteId of targetSiteIds) {
+      const isDefault = defaultSiteId === siteId
+      const current = existingMap.get(siteId)
+      if (current) {
+        current.isDefault = isDefault
+        if (dto.remark !== undefined)
+          current.remark = dto.remark ?? null
+        toSave.push(current)
+      }
+      else {
+        toSave.push(
+          this.userSiteScopeRepository.create({
+            userId,
+            siteId,
+            isDefault,
+            remark: dto.remark ?? null,
+          }),
+        )
+      }
+    }
+
+    if (toSave.length > 0)
+      await this.userSiteScopeRepository.save(toSave)
   }
 
   /**

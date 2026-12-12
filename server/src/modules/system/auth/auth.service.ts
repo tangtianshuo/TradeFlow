@@ -19,6 +19,7 @@ import { UserEntity } from '../entities/user.entity'
 import { SystemErrorCode } from '../error-codes'
 import { LoginLogService } from '../login-log/login-log.service'
 import { PermissionService } from '../permission.service'
+import { SiteScopeService } from '../scope/site-scope.service'
 import { BCRYPT_COST, LOGIN_LOG_TYPE_LOGIN, LOGIN_LOG_TYPE_LOGOUT } from '../system.constants'
 import type { PermissionInfoVo } from './dto/permission-info.dto'
 
@@ -32,6 +33,7 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly permissionService: PermissionService,
     private readonly loginLogService: LoginLogService,
+    private readonly siteScopeService: SiteScopeService,
   ) {}
 
   /** 登录：校验账号口令后签发 JWT；四条路径均埋登录日志（用户不存在与口令错误同码同文案，防账号枚举） */
@@ -82,19 +84,22 @@ export class AuthService {
     return user?.status ? user : null
   }
 
-  /** 权限信息：前端守卫登录后一次拉齐（用户 + 角色 + 权限集合） */
+  /** 权限信息：前端守卫登录后一次拉齐（用户 + 角色 + 权限集合 + 数据范围） */
   async getPermissionInfo(userId: string): Promise<PermissionInfoVo> {
     const user = await this.userRepository.findOne({ where: { id: userId } })
     if (!user)
       throw businessError(SystemErrorCode.USER_NOT_EXISTS.message, { code: SystemErrorCode.USER_NOT_EXISTS })
-    const [roles, permissions] = await Promise.all([
+    const [roles, permissions, scope] = await Promise.all([
       this.permissionService.getUserRoleCodes(userId),
       this.permissionService.getUserPermissionCodes(userId),
+      this.siteScopeService.getScopeContext(userId),
     ])
     return {
       user: { id: user.id, username: user.username, nickname: user.nickname },
       roles,
       permissions,
+      dataScope: scope.effectiveScope,
+      allowedSiteIds: scope.allowedSiteIds,
     }
   }
 

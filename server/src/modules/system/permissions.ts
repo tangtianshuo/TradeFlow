@@ -16,6 +16,7 @@ export const SYSTEM_PERMISSION_CODES = {
   USER_UPDATE: 'system:user:update',
   USER_DELETE: 'system:user:delete',
   USER_RESET_PASSWORD: 'system:user:reset-password',
+  USER_ASSIGN_SITE_SCOPE: 'system:user:assign-site-scope',
   ROLE_QUERY: 'system:role:query',
   ROLE_CREATE: 'system:role:create',
   ROLE_UPDATE: 'system:role:update',
@@ -41,6 +42,10 @@ export const SYSTEM_PERMISSION_CODES = {
   OPERATE_LOG_DELETE: 'system:operate-log:delete',
   LOGIN_LOG_QUERY: 'system:login-log:query',
   LOGIN_LOG_DELETE: 'system:login-log:delete',
+  STORAGE_DOWNLOAD: 'system:storage:download',
+  OUTBOX_QUERY: 'system:outbox:query',
+  OUTBOX_REPLAY: 'system:outbox:replay',
+  OUTBOX_CANCEL: 'system:outbox:cancel',
 } as const
 
 /** 权限点元数据（code + 中文名，中文名供角色分配界面展示） */
@@ -61,6 +66,7 @@ export const SYSTEM_PERMISSIONS: readonly PermissionPoint[] = [
   { code: SYSTEM_PERMISSION_CODES.USER_UPDATE, label: '用户修改' },
   { code: SYSTEM_PERMISSION_CODES.USER_DELETE, label: '用户删除' },
   { code: SYSTEM_PERMISSION_CODES.USER_RESET_PASSWORD, label: '重置密码' },
+  { code: SYSTEM_PERMISSION_CODES.USER_ASSIGN_SITE_SCOPE, label: '分配站点范围' },
   { code: SYSTEM_PERMISSION_CODES.ROLE_QUERY, label: '角色查询' },
   { code: SYSTEM_PERMISSION_CODES.ROLE_CREATE, label: '角色新增' },
   { code: SYSTEM_PERMISSION_CODES.ROLE_UPDATE, label: '角色修改' },
@@ -86,6 +92,10 @@ export const SYSTEM_PERMISSIONS: readonly PermissionPoint[] = [
   { code: SYSTEM_PERMISSION_CODES.OPERATE_LOG_DELETE, label: '操作日志删除' },
   { code: SYSTEM_PERMISSION_CODES.LOGIN_LOG_QUERY, label: '登录日志查询' },
   { code: SYSTEM_PERMISSION_CODES.LOGIN_LOG_DELETE, label: '登录日志删除' },
+  { code: SYSTEM_PERMISSION_CODES.STORAGE_DOWNLOAD, label: '私有文件下载' },
+  { code: SYSTEM_PERMISSION_CODES.OUTBOX_QUERY, label: '异步任务查询' },
+  { code: SYSTEM_PERMISSION_CODES.OUTBOX_REPLAY, label: '异步任务重放' },
+  { code: SYSTEM_PERMISSION_CODES.OUTBOX_CANCEL, label: '异步任务取消' },
 ]
 
 /**

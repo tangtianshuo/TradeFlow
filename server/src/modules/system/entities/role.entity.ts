@@ -7,6 +7,7 @@
 import { Column, Entity, Index } from 'typeorm'
 
 import { BaseEntity } from '../../../common/orm/base.entity'
+import { DATA_SCOPE_SELF } from '../system.constants'
 
 @Entity('system_roles')
 // 部分唯一索引：软删历史行不占位，删除角色后同标识角色可重建
@@ -19,6 +20,10 @@ export class RoleEntity extends BaseEntity {
   /** 角色标识，全表唯一；super_admin 为内置保留字（权限全集语义见权限设计 §4.2） */
   @Column({ type: 'varchar', length: 50 })
   code: string
+
+  /** 数据范围：0=全部 1=按授权站点 2=按团队 3=仅本人 */
+  @Column({ type: 'smallint', default: DATA_SCOPE_SELF })
+  dataScope: number
 
   /** 显示排序，越小越靠前 */
   @Column({ type: 'int', default: 0 })

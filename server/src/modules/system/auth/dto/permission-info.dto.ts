@@ -5,6 +5,8 @@
  * 描述: 权限信息出参契约：登录后由前端守卫一次拉齐用户、角色与权限集合（无 menus——ADR-001 菜单不落库）
  */
 
+import type { DataScope } from '../../system.constants'
+
 /** 用户基本信息 */
 export interface PermissionInfoUserVo {
   id: string
@@ -20,4 +22,8 @@ export interface PermissionInfoVo {
   roles: string[]
   /** 权限串集合（super_admin 全集已在后端收敛，前端无特判） */
   permissions: string[]
+  /** 有效数据范围（0=全部 1=按站点 2=按团队 3=仅本人） */
+  dataScope: DataScope
+  /** 授权站点范围（'ALL' 或站点 ID 列表） */
+  allowedSiteIds: string[] | 'ALL'
 }

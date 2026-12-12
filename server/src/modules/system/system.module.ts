@@ -32,11 +32,14 @@ import { RolePermissionEntity } from './entities/role-permission.entity'
 import { RoleEntity } from './entities/role.entity'
 import { UserPostEntity } from './entities/user-post.entity'
 import { UserRoleEntity } from './entities/user-role.entity'
+import { UserSiteScopeEntity } from './entities/user-site-scope.entity'
 import { UserEntity } from './entities/user.entity'
 import { LoginLogController } from './login-log/login-log.controller'
 import { LoginLogService } from './login-log/login-log.service'
 import { OperateLogController } from './operate-log/operate-log.controller'
 import { OperateLogService } from './operate-log/operate-log.service'
+import { OutboxOpsController } from './outbox/outbox-ops.controller'
+import { OutboxOpsService } from './outbox/outbox-ops.service'
 import { PermissionController } from './permission/permission.controller'
 import { PermissionService } from './permission.service'
 import { PermissionRegistry } from './permissions'
@@ -44,7 +47,10 @@ import { PostController } from './post/post.controller'
 import { PostService } from './post/post.service'
 import { RoleController } from './role/role.controller'
 import { RoleService } from './role/role.service'
-import { UserController } from './user/user.controller'
+import { SiteScopeService } from './scope/site-scope.service'
+import { StorageAccessPolicyRegistry } from './storage/storage-access-policy.registry'
+import { StorageController } from './storage/storage.controller'
+import { UserController, UserSiteScopeController } from './user/user.controller'
 import { UserService } from './user/user.service'
 import { AsyncTaskQueue } from '../../common/async/async-task-queue'
 import { DEFAULT_JWT_SECRET } from '../../config/configuration'
@@ -65,6 +71,7 @@ import { DEFAULT_JWT_SECRET } from '../../config/configuration'
       ConfigEntity,
       OperateLogEntity,
       LoginLogEntity,
+      UserSiteScopeEntity,
     ]),
     // JWT 签发与验签：global: true 使 JwtService 在任意模块可注入（JwtAuthGuard 经 APP_GUARD 在根模块解析依赖）
     JwtModule.registerAsync({
@@ -82,6 +89,7 @@ import { DEFAULT_JWT_SECRET } from '../../config/configuration'
   controllers: [
     AuthController,
     UserController,
+    UserSiteScopeController,
     RoleController,
     DictController,
     DeptController,
@@ -90,6 +98,8 @@ import { DEFAULT_JWT_SECRET } from '../../config/configuration'
     PermissionController,
     OperateLogController,
     LoginLogController,
+    StorageController,
+    OutboxOpsController,
   ],
   providers: [
     AuthService,
@@ -101,13 +111,24 @@ import { DEFAULT_JWT_SECRET } from '../../config/configuration'
     SystemConfigService,
     PermissionService,
     PermissionRegistry,
+    SiteScopeService,
+    StorageAccessPolicyRegistry,
+    OutboxOpsService,
     // 异步任务队列：日志异步入库的消费通道（@Global 导出，供认证服务与根作用域的操作日志拦截器注入）
     AsyncTaskQueue,
     OperateLogService,
     LoginLogService,
   ],
-  // 导出供全局 Guard / 拦截器（APP_GUARD / APP_INTERCEPTOR 在根模块实例化）解析依赖，形态同 SignatureModule 先例
-  exports: [AuthService, PermissionService, PermissionRegistry, AsyncTaskQueue, OperateLogService],
+  // 导出供全局 Guard / 拦截器（APP_GUARD / APP_INTERCEPTOR 在根模块实例化）及业务模块（SiteScopeService / StorageAccessPolicyRegistry）解析依赖
+  exports: [
+    AuthService,
+    PermissionService,
+    PermissionRegistry,
+    AsyncTaskQueue,
+    OperateLogService,
+    SiteScopeService,
+    StorageAccessPolicyRegistry,
+  ],
 })
 export class SystemModule implements OnModuleInit {
   private readonly logger = new Logger(SystemModule.name)

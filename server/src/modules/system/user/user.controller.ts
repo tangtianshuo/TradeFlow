@@ -15,12 +15,13 @@ import { RequirePermissions } from '../permissions'
 // design:paramtypes 退化为 Object，ValidationPipe 的 whitelist 将拒绝全部字段）
 import {
   UserAssignRoleDto,
+  UserAssignSiteScopeDto,
   UserCreateDto,
   UserPageDto,
   UserResetPasswordDto,
   UserUpdateDto,
 } from './dto/user.dto'
-import type { UserVo } from './dto/user.dto'
+import type { UserSiteScopesVo, UserVo } from './dto/user.dto'
 import { UserService } from './user.service'
 
 @ApiTags('系统用户')
@@ -80,5 +81,47 @@ export class UserController {
   @Get(':id/role-ids')
   async getRoleIds(@Param('id') id: string): Promise<string[]> {
     return this.userService.getRoleIds(id)
+  }
+
+  @ApiOperation({ summary: '查询用户授权站点范围' })
+  @RequirePermissions(SYSTEM_PERMISSION_CODES.USER_QUERY, SYSTEM_PERMISSION_CODES.USER_ASSIGN_SITE_SCOPE)
+  @Get(':id/site-scopes')
+  async getSiteScopes(@Param('id') id: string): Promise<UserSiteScopesVo> {
+    return this.userService.getSiteScopes(id)
+  }
+
+  @ApiOperation({ summary: '分配用户授权站点范围（全量差集覆盖）' })
+  @OperateLog('用户管理', '分配站点范围')
+  @RequirePermissions(SYSTEM_PERMISSION_CODES.USER_ASSIGN_SITE_SCOPE)
+  @Put(':id/site-scopes')
+  async assignSiteScopes(
+    @Param('id') id: string,
+    @Body() dto: UserAssignSiteScopeDto,
+  ): Promise<void> {
+    await this.userService.assignSiteScopes(id, dto)
+  }
+}
+
+@ApiTags('系统用户')
+@Controller('system/users')
+export class UserSiteScopeController {
+  constructor(private readonly userService: UserService) {}
+
+  @ApiOperation({ summary: '查询用户授权站点范围' })
+  @RequirePermissions(SYSTEM_PERMISSION_CODES.USER_QUERY, SYSTEM_PERMISSION_CODES.USER_ASSIGN_SITE_SCOPE)
+  @Get(':id/site-scopes')
+  async getSiteScopes(@Param('id') id: string): Promise<UserSiteScopesVo> {
+    return this.userService.getSiteScopes(id)
+  }
+
+  @ApiOperation({ summary: '分配用户授权站点范围（全量差集覆盖）' })
+  @OperateLog('用户管理', '分配站点范围')
+  @RequirePermissions(SYSTEM_PERMISSION_CODES.USER_ASSIGN_SITE_SCOPE)
+  @Put(':id/site-scopes')
+  async assignSiteScopes(
+    @Param('id') id: string,
+    @Body() dto: UserAssignSiteScopeDto,
+  ): Promise<void> {
+    await this.userService.assignSiteScopes(id, dto)
   }
 }

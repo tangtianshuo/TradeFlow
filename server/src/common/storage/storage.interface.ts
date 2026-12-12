@@ -27,6 +27,13 @@ export interface StorageService {
   exists(key: string): Promise<boolean>
   /** 获取公开对象的访问 URL；私有对象必须经后端鉴权接口获取，调用此方法直接抛错 */
   getPublicUrl(key: string): string
+  /** 为已鉴权的请求生成短时签名下载 URL（不支持签名直链的驱动返回 null，由后端流式下载） */
+  getSignedDownloadUrl?(
+    key: string,
+    expiresInSeconds?: number,
+    filename?: string,
+    disposition?: 'inline' | 'attachment',
+  ): Promise<string | null>
 }
 
 /**

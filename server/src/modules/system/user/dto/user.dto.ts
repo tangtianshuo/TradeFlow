@@ -21,6 +21,22 @@ import {
 
 import { PageParamDto } from '../../../../common/dto/page.dto'
 
+/** 用户站点范围明细出参 */
+export interface UserSiteScopeItemVo {
+  siteId: string
+  isDefault: boolean
+  remark: string | null
+}
+
+/** 用户站点范围出参 */
+export interface UserSiteScopesVo {
+  userId: string
+  siteIds: string[]
+  defaultSiteId: string | null
+  scopes: UserSiteScopeItemVo[]
+  remark: string | null
+}
+
 /** 用户列表出参（不回传口令散列；部门 / 岗位为批量补全的冗余展示字段） */
 export interface UserVo {
   id: string
@@ -138,4 +154,24 @@ export class UserAssignRoleDto {
   @ArrayMaxSize(100)
   @IsUUID(undefined, { each: true })
   roleIds: string[]
+}
+
+export class UserAssignSiteScopeDto {
+  @ApiProperty({ description: '授权站点 ID 全集（差集覆盖）', type: [String] })
+  @IsArray({ message: '站点 ID 列表必须为数组' })
+  @ArrayUnique({ message: '站点 ID 不得重复' })
+  @ArrayMaxSize(200, { message: '单次最多分配 200 个站点' })
+  @IsUUID(undefined, { each: true, message: '站点 ID 必须为合法 UUID' })
+  siteIds: string[]
+
+  @ApiPropertyOptional({ description: '默认工作站点 ID（须包含在 siteIds 中）' })
+  @IsOptional()
+  @IsUUID(undefined, { message: '默认站点 ID 必须为合法 UUID' })
+  defaultSiteId?: string | null
+
+  @ApiPropertyOptional({ description: '授权备注' })
+  @IsOptional()
+  @IsString({ message: '授权备注必须为字符串' })
+  @MaxLength(255, { message: '授权备注长度不能超过 255' })
+  remark?: string
 }

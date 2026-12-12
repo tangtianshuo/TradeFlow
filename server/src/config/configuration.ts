@@ -73,4 +73,8 @@ export default () => ({
     // 恢复演练安全开关：置 true 后暂停所有对外投递任务（is_outbound=true），仅消费入站/内部任务
     pauseOutbound: process.env.WORKER_PAUSE_OUTBOUND === 'true',
   },
+  mail: {
+    // ESP 授权群发通用 REST 网关基础地址（如 https://esp-gw.example.com），未配置时群发投递拒绝执行
+    espApiBaseUrl: process.env.MAIL_ESP_API_BASE_URL ?? '',
+  },
 })

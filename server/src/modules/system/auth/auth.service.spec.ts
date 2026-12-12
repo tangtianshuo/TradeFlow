@@ -34,14 +34,26 @@ function makeService(options: { user?: Partial<UserEntity> | null }) {
     getUserRoleCodes: jest.fn(() => Promise.resolve(['super_admin'])),
     getUserPermissionCodes: jest.fn(() => Promise.resolve(['system:user:query'])),
   }
+  const siteScopeService = {
+    getScopeContext: jest.fn(() => Promise.resolve({
+      userId: options.user?.id ?? 'u1',
+      isAllScope: true,
+      hasValidScope: true,
+      effectiveScope: 0,
+      allowedSiteIds: 'ALL',
+      teamUserIds: 'ALL',
+      hasExplicitSiteRestriction: false,
+    })),
+  }
   const loginLogService = makeLoginLogService()
   const service = new AuthService(
     userRepository as never,
     jwtService as never,
     permissionService as never,
     loginLogService as never,
+    siteScopeService as never,
   )
-  return { service, userRepository, jwtService, permissionService, loginLogService, saved }
+  return { service, userRepository, jwtService, permissionService, siteScopeService, loginLogService, saved }
 }
 
 const adminUser = {
@@ -86,12 +98,14 @@ describe('AuthService', () => {
     await expect(service.getActiveUserById(adminUser.id)).resolves.toBeNull()
   })
 
-  it('getPermissionInfo 应一次拉齐用户、角色与权限集合', async () => {
+  it('getPermissionInfo 应一次拉齐用户、角色、权限集合与数据范围', async () => {
     const { service } = makeService({ user: adminUser })
     await expect(service.getPermissionInfo(adminUser.id)).resolves.toEqual({
       user: { id: adminUser.id, username: 'admin', nickname: '系统管理员' },
       roles: ['super_admin'],
       permissions: ['system:user:query'],
+      dataScope: 0,
+      allowedSiteIds: 'ALL',
     })
   })
 
@@ -205,6 +219,7 @@ describe('AuthService 登录日志埋点', () => {
       { signAsync: jest.fn(() => Promise.resolve('signed-token')) } as never,
       {} as never,
       loginLogService as never,
+      {} as never,
     )
     await expect(service.login('admin', 'admin123', client)).resolves.toEqual({ token: 'signed-token' })
   })

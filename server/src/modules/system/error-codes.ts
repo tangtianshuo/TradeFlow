@@ -9,8 +9,9 @@ import { ErrorCode } from '../../common/errors/error-code'
 /**
  * system 模块（模块段 001）分域错误码。
  *
- * 子域划分：000 认证 / 001 用户 / 002 角色 / 003 字典 / 004 参数 / 005 部门 / 006 岗位；
- * 操作 / 登录日志域只读 + 删除幂等，无业务失败不登记（007+ 预留）。
+ * 子域划分：000 认证 / 001 用户 / 002 角色 / 003 字典 / 004 参数 / 005 部门 / 006 岗位 /
+ * 007 数据范围 / 008 存储下载 / 009 Outbox 运维；
+ * 操作 / 登录日志域只读 + 删除幂等，无业务失败不登记。
  * 鉴权框架错误（401 / 403）走 GlobalErrorCode 通用段（Nest 内置异常自动映射），此处仅登记业务失败。
  */
 export const SystemErrorCode = {
@@ -73,4 +74,28 @@ export const SystemErrorCode = {
   POST_NOT_EXISTS: new ErrorCode(100600000, '岗位不存在'),
   /** 岗位标识已存在 */
   POST_CODE_DUPLICATE: new ErrorCode(100600001, '岗位标识已存在'),
+
+  // ===== 子域 007：数据范围 =====
+  /** 无效的数据范围配置 */
+  SCOPE_DATA_SCOPE_INVALID: new ErrorCode(100700000, '无效的数据范围配置'),
+  /** 无权访问该站点数据 */
+  SCOPE_SITE_FORBIDDEN: new ErrorCode(100700001, '无权访问该站点数据'),
+  /** 无权访问该业务记录 */
+  SCOPE_RECORD_FORBIDDEN: new ErrorCode(100700002, '无权访问该业务记录'),
+
+  // ===== 子域 008：存储下载 =====
+  /** 非法的文件存储路径 */
+  STORAGE_KEY_INVALID: new ErrorCode(100800000, '非法的文件存储路径'),
+  /** 请求的文件不存在 */
+  STORAGE_OBJECT_NOT_FOUND: new ErrorCode(100800001, '请求的文件不存在'),
+  /** 无权下载该私有文件 */
+  STORAGE_ACCESS_DENIED: new ErrorCode(100800002, '无权下载该私有文件'),
+
+  // ===== 子域 009：Outbox 运维 =====
+  /** 异步任务不存在 */
+  OUTBOX_TASK_NOT_EXISTS: new ErrorCode(100900000, '异步任务不存在'),
+  /** 当前任务状态不允许此操作 */
+  OUTBOX_TASK_STATUS_INVALID: new ErrorCode(100900001, '当前任务状态不允许此操作'),
+  /** 取消任务必须填写原因 */
+  OUTBOX_CANCEL_REASON_REQUIRED: new ErrorCode(100900002, '取消任务必须填写原因'),
 } as const

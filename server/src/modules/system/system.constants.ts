@@ -17,6 +17,69 @@ export const SUPER_ADMIN_ROLE_ID = '00000000-0000-4000-8000-000000000002'
 /** 内置超级管理员角色标识：权限全集 = 注册表 allCodes()，前端无特判（全集在后端读取侧收敛） */
 export const SUPER_ADMIN_ROLE_CODE = 'super_admin'
 
+// ===== PL-02 数据范围枚举与 P0 预置业务角色常量（与手写迁移同源） =====
+
+/** 数据范围：全企业数据（跨站、跨团队） */
+export const DATA_SCOPE_ALL = 0
+
+/** 数据范围：按授权站点范围（system_user_site_scope） */
+export const DATA_SCOPE_SITE = 1
+
+/** 数据范围：按团队范围（所属部门及全部子部门树） */
+export const DATA_SCOPE_TEAM = 2
+
+/** 数据范围：仅本人负责或本人创建（最小权限默认值） */
+export const DATA_SCOPE_SELF = 3
+
+/** 有效数据范围字面量联合类型 */
+export type DataScope = 0 | 1 | 2 | 3
+
+/** P0 预置业务角色：老板 / 经营负责人 */
+export const ROLE_BOSS_ID = '00000000-0000-4000-8000-000000000071'
+export const ROLE_BOSS_CODE = 'boss'
+
+/** P0 预置业务角色：站群运营 */
+export const ROLE_SITE_OPS_ID = '00000000-0000-4000-8000-000000000072'
+export const ROLE_SITE_OPS_CODE = 'site_ops'
+
+/** P0 预置业务角色：销售主管 */
+export const ROLE_SALES_MANAGER_ID = '00000000-0000-4000-8000-000000000073'
+export const ROLE_SALES_MANAGER_CODE = 'sales_manager'
+
+/** P0 预置业务角色：业务员 / 客户负责人 */
+export const ROLE_SALES_REP_ID = '00000000-0000-4000-8000-000000000074'
+export const ROLE_SALES_REP_CODE = 'sales_rep'
+
+/** P0 预置业务角色：订单跟单 */
+export const ROLE_MERCHANDISER_ID = '00000000-0000-4000-8000-000000000075'
+export const ROLE_MERCHANDISER_CODE = 'merchandiser'
+
+/** P0 预置业务角色：财务 */
+export const ROLE_FINANCE_ID = '00000000-0000-4000-8000-000000000076'
+export const ROLE_FINANCE_CODE = 'finance'
+
+/** 全部内置角色编码集合（禁止创建同名角色、禁止修改编码与物理/逻辑删除） */
+export const BUILTIN_ROLE_CODES: readonly string[] = [
+  SUPER_ADMIN_ROLE_CODE,
+  ROLE_BOSS_CODE,
+  ROLE_SITE_OPS_CODE,
+  ROLE_SALES_MANAGER_CODE,
+  ROLE_SALES_REP_CODE,
+  ROLE_MERCHANDISER_CODE,
+  ROLE_FINANCE_CODE,
+]
+
+/** 全部内置角色固定 ID 集合 */
+export const BUILTIN_ROLE_IDS: readonly string[] = [
+  SUPER_ADMIN_ROLE_ID,
+  ROLE_BOSS_ID,
+  ROLE_SITE_OPS_ID,
+  ROLE_SALES_MANAGER_ID,
+  ROLE_SALES_REP_ID,
+  ROLE_MERCHANDISER_ID,
+  ROLE_FINANCE_ID,
+]
+
 // ===== 批次五种子数据 id（SystemExtensionSeed 迁移静态写入，与代码约定同源） =====
 
 /** 根部门 id（种子：n-1 科技有限公司，parent 为 null） */
