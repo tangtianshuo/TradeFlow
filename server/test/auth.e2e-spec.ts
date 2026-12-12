@@ -10,13 +10,15 @@ import { dataSourceStub } from './support/data-source-stub'
 import { AsyncTaskQueue } from '../src/common/async/async-task-queue'
 import type { ApiResponse } from '../src/common/interfaces/api-response.interface'
 import type { PermissionInfoVo } from '../src/modules/system/auth/dto/permission-info.dto'
+import { DeptEntity } from '../src/modules/system/entities/dept.entity'
 import { LoginLogEntity } from '../src/modules/system/entities/login-log.entity'
 import { RolePermissionEntity } from '../src/modules/system/entities/role-permission.entity'
 import { RoleEntity } from '../src/modules/system/entities/role.entity'
 import { UserRoleEntity } from '../src/modules/system/entities/user-role.entity'
+import { UserSiteScopeEntity } from '../src/modules/system/entities/user-site-scope.entity'
 import { UserEntity } from '../src/modules/system/entities/user.entity'
 import { SystemErrorCode } from '../src/modules/system/error-codes'
-import { SYSTEM_PERMISSION_CODES } from '../src/modules/system/permissions'
+import { PermissionRegistry, SYSTEM_PERMISSION_CODES } from '../src/modules/system/permissions'
 import { LOGIN_LOG_TYPE_LOGIN, LOGIN_LOG_TYPE_LOGOUT } from '../src/modules/system/system.constants'
 
 // 环境变量须在 TestingModule 构建前设置（configuration 工厂在模块初始化时执行；
@@ -116,6 +118,10 @@ describe('Auth (e2e)', () => {
       .useValue(makeRolePermissionRepository())
       .overrideProvider(getRepositoryToken(LoginLogEntity))
       .useValue(makeLoginLogRepository())
+      .overrideProvider(getRepositoryToken(DeptEntity))
+      .useValue({ find: () => Promise.resolve([]) })
+      .overrideProvider(getRepositoryToken(UserSiteScopeEntity))
+      .useValue({ find: () => Promise.resolve([]) })
       .compile()
 
     app = moduleFixture.createNestApplication({ rawBody: true })
@@ -216,11 +222,17 @@ describe('Auth (e2e)', () => {
           nickname: '系统管理员',
         })
         expect(body.data?.roles).toEqual(['super_admin'])
-        // super_admin 收敛：返回注册表全集（批次五扩至 30、批次六 demo 接入后 34 个权限串）
+        // super_admin 收敛：返回注册表全集（各业务模块接入权限点后自动纳入，无需修改本用例）
         expect(body.data?.permissions).toContain(SYSTEM_PERMISSION_CODES.USER_QUERY)
         expect(body.data?.permissions).toContain(SYSTEM_PERMISSION_CODES.DICT_QUERY)
+        expect(body.data?.permissions).toContain(SYSTEM_PERMISSION_CODES.OUTBOX_QUERY)
         expect(body.data?.permissions).toContain('demo:product:query')
-        expect(body.data?.permissions?.length).toBe(34)
+        expect(body.data?.permissions).toContain('pim:product:query')
+        expect(body.data?.permissions).toContain('cms:site:query')
+        expect(body.data?.permissions).toContain('growth:campaign:query')
+        expect(body.data?.permissions?.length).toBe(app.get(PermissionRegistry).allCodes().length)
+        expect(body.data?.dataScope).toBe(0)
+        expect(body.data?.allowedSiteIds).toBe('ALL')
       })
   })
 

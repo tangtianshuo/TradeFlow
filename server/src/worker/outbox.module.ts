@@ -14,6 +14,6 @@ import { OutboxService } from './outbox.service'
 @Module({
   imports: [TypeOrmModule.forFeature([OutboxTaskEntity])],
   providers: [OutboxService],
-  exports: [OutboxService],
+  exports: [OutboxService, TypeOrmModule],
 })
 export class OutboxModule {}

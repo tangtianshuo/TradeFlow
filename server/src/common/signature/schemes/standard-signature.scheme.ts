@@ -64,7 +64,7 @@ export class StandardSignatureScheme implements SignatureScheme {
     if (this.nonceStore.tryConsume(nonce, ctx.expireMs * 2))
       throw new Error('nonce 重放')
 
-    // 4. body 段判定 + 签名串构造 + 比对
+    // 4. body 段判定 + 签名串构造 + 比对（method 为 Express 原生大写，前端 signRequest 亦按大写参与签名）
     const body = this.resolveBody(request, ctx.rawBody)
     const signString = buildSignString(request.method, request.path, body, timestamp, nonce)
     const expected = hmacSha256Hex(signString, ctx.secret)

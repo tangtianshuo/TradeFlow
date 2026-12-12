@@ -28,7 +28,15 @@ import { SignatureModule } from './common/signature/signature.module'
 import { StorageModule } from './common/storage/storage.module'
 import { AuditSubscriber } from './common/subscribers/audit.subscriber'
 import configuration from './config/configuration'
+import { AnalyticsModule } from './modules/analytics/analytics.module'
+import { CmsModule } from './modules/cms/cms.module'
+import { CrmModule } from './modules/crm/crm.module'
 import { DemoModule } from './modules/demo/demo.module'
+import { GrowthModule } from './modules/growth/growth.module'
+import { MailModule } from './modules/mail/mail.module'
+import { NotificationModule } from './modules/notification/notification.module'
+import { OrderModule } from './modules/order/order.module'
+import { PimModule } from './modules/pim/pim.module'
 import { JwtAuthGuard } from './modules/system/guards/jwt-auth.guard'
 import { PermissionsGuard } from './modules/system/guards/permissions.guard'
 import { OperateLogInterceptor } from './modules/system/operate-log/operate-log.interceptor'
@@ -87,6 +95,18 @@ import { OutboxModule } from './worker/outbox.module'
     OutboxModule,
     // 系统管理：认证 / 用户 / 角色 + 权限注册表（全局模块，导出 Guard 依赖的服务）
     SystemModule,
+    // 商品中心 / 站群管理 / 增长运营（Stage 1）
+    PimModule,
+    CmsModule,
+    GrowthModule,
+    // 客户与销售（询盘 / 分单路由 / 生命周期）、站点邮箱与消息通知（Stage 2）
+    CrmModule,
+    MailModule,
+    NotificationModule,
+    // 报价 / 订单 / 履约 / 资金毛利（Stage 3）：含 CRM 交付查询端口自注册
+    OrderModule,
+    // 经营看板（Stage 4）：跨模块只读聚合与每日快照
+    AnalyticsModule,
     // 开发示例：示例商品单表 CRUD（业务模块样板，接入权限注册表的多模块聚合）
     DemoModule,
   ],

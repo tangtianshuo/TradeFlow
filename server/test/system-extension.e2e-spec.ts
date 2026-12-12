@@ -23,9 +23,11 @@ import { RolePermissionEntity } from '../src/modules/system/entities/role-permis
 import { RoleEntity } from '../src/modules/system/entities/role.entity'
 import { UserPostEntity } from '../src/modules/system/entities/user-post.entity'
 import { UserRoleEntity } from '../src/modules/system/entities/user-role.entity'
+import { UserSiteScopeEntity } from '../src/modules/system/entities/user-site-scope.entity'
 import { UserEntity } from '../src/modules/system/entities/user.entity'
 import { SystemErrorCode } from '../src/modules/system/error-codes'
 import type { PermissionPoint } from '../src/modules/system/permissions'
+import { PermissionRegistry } from '../src/modules/system/permissions'
 import {
   CONFIG_INIT_PASSWORD_ID,
   DEPT_DEV_ID,
@@ -37,6 +39,7 @@ import {
   POST_SE_ID,
 } from '../src/modules/system/system.constants'
 import type { UserVo } from '../src/modules/system/user/dto/user.dto'
+import { OutboxTaskEntity } from '../src/worker/entities/outbox-task.entity'
 
 // 环境变量须在 TestingModule 构建前设置（Jest 按测试文件分进程运行，与其他套件互不影响）
 process.env.SIGNATURE_ENABLED = 'false'
@@ -88,6 +91,7 @@ const configs: Partial<ConfigEntity>[] = [
 const operateLogs: Partial<OperateLogEntity>[] = []
 const loginLogs: Partial<LoginLogEntity>[] = []
 const userPostInserted: { userId: string, postId: string }[] = []
+const userSiteScopes: Partial<UserSiteScopeEntity>[] = []
 
 /** 行匹配 where 等值条件 */
 function matches(row: Record<string, unknown>, where: Record<string, unknown> | undefined): boolean {
@@ -225,6 +229,65 @@ describe('SystemExtension (e2e)', () => {
           return Promise.resolve({})
         },
       })
+      .overrideProvider(getRepositoryToken(UserSiteScopeEntity))
+      .useValue({
+        find: ({ where }: { where: { userId: string } }) =>
+          Promise.resolve(userSiteScopes.filter(scope => scope.userId === where.userId)),
+        create: (data: Partial<UserSiteScopeEntity>) => ({ ...data }),
+        save: (rows: Partial<UserSiteScopeEntity>[]) => {
+          for (const row of rows) {
+            const idx = userSiteScopes.findIndex(s => s.userId === row.userId && s.siteId === row.siteId)
+            if (idx >= 0)
+              userSiteScopes[idx] = row
+            else
+              userSiteScopes.push(row)
+          }
+          return Promise.resolve(rows)
+        },
+        softRemove: (rows: Partial<UserSiteScopeEntity>[]) => {
+          for (const row of rows) {
+            const idx = userSiteScopes.findIndex(s => s.userId === row.userId && s.siteId === row.siteId)
+            if (idx >= 0)
+              userSiteScopes.splice(idx, 1)
+          }
+          return Promise.resolve(rows)
+        },
+      })
+      .overrideProvider(getRepositoryToken(OutboxTaskEntity))
+      .useValue({
+        createQueryBuilder: () => ({
+          select: () => ({
+            addSelect: () => ({
+              addSelect: () => ({
+                addSelect: () => ({
+                  addSelect: () => ({
+                    addSelect: () => ({
+                      addSelect: () => ({
+                        addSelect: () => ({
+                          setParameters: () => ({
+                            getRawOne: () => Promise.resolve({
+                              pending: '1',
+                              processing: '0',
+                              unknown: '0',
+                              dead: '2',
+                              succeeded24h: '5',
+                              cancelled24h: '0',
+                              oldestPendingAt: null,
+                              oldestExceptionAt: null,
+                            }),
+                          }),
+                        }),
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+            }),
+          }),
+        }),
+        findAndCount: () => Promise.resolve([[], 0]),
+        findOne: () => Promise.resolve(null),
+      })
       .compile()
 
     app = moduleFixture.createNestApplication({ rawBody: true })
@@ -300,7 +363,8 @@ describe('SystemExtension (e2e)', () => {
       })
   })
 
-  it('权限点清单应返回注册表全集（30 项，角色分配弹窗数据源）', () => {
+  it('权限点清单应返回注册表全集（角色分配弹窗数据源）', () => {
+    const registry = app.get(PermissionRegistry)
     return request(server)
       .get('/api/system/permission/list')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -308,8 +372,10 @@ describe('SystemExtension (e2e)', () => {
       .expect((res) => {
         const body = res.body as ApiResponse<PermissionPoint[]>
         expect(body.code).toBe(0)
-        expect(body.data?.length).toBe(34)
+        // 与注册表全集动态对齐：新增业务模块接入权限点后无需修改本用例
+        expect(body.data?.length).toBe(registry.allCodes().length)
         expect(body.data?.map(point => point.code)).toContain('system:dict:query')
+        expect(body.data?.map(point => point.code)).toContain('system:outbox:query')
         expect(body.data?.every(point => typeof point.label === 'string' && point.label.length > 0)).toBe(true)
       })
   })
@@ -424,5 +490,61 @@ describe('SystemExtension (e2e)', () => {
       admin!.status = true
       userRoles.splice(userRoles.findIndex(relation => relation.userId === PLAIN_USER_ID), 1)
     }
+  })
+
+  it('站点范围分配与查询闭环（GET/PUT /api/system/users/:id/site-scopes）', async () => {
+    const siteA = '00000000-0000-4000-8000-000000000801'
+    const siteB = '00000000-0000-4000-8000-000000000802'
+
+    await request(server)
+      .put(`/api/system/users/${ADMIN_ID}/site-scopes`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ siteIds: [siteA, siteB], defaultSiteId: siteB, remark: '运营授权' })
+      .expect(200)
+
+    await request(server)
+      .get(`/api/system/users/${ADMIN_ID}/site-scopes`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200)
+      .expect((res) => {
+        const body = res.body as ApiResponse<{ siteIds: string[], defaultSiteId: string | null }>
+        expect(body.code).toBe(0)
+        expect(body.data?.siteIds).toEqual([siteA, siteB])
+        expect(body.data?.defaultSiteId).toBe(siteB)
+      })
+  })
+
+  it('私有文件下载未注册路径应 fail-closed 返回 403', async () => {
+    await request(server)
+      .get('/api/system/storage/download')
+      .query({ key: 'private/unregistered/domain/1/test.pdf' })
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(403)
+      .expect((res) => {
+        expect((res.body as ApiResponse).code).toBe(SystemErrorCode.STORAGE_ACCESS_DENIED.code)
+      })
+  })
+
+  it('Outbox 运维接口应返回状态与任务列表', async () => {
+    await request(server)
+      .get('/api/system/outbox/status')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200)
+      .expect((res) => {
+        const body = res.body as ApiResponse<{ pauseOutbound: boolean, counts: { dead: number } }>
+        expect(body.code).toBe(0)
+        expect(body.data?.counts.dead).toBe(2)
+      })
+
+    await request(server)
+      .get('/api/system/outbox/tasks')
+      .query({ pageNo: 1, pageSize: 10 })
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200)
+      .expect((res) => {
+        const body = res.body as ApiResponse<PageResult<unknown>>
+        expect(body.code).toBe(0)
+        expect(body.data?.total).toBe(0)
+      })
   })
 })

@@ -4,7 +4,7 @@
  *
  * 描述: 独立 Worker 根模块与进程模块：共享配置、数据库、加密、存储与 Outbox 能力，不开启 HTTP 监听
  */
-import { Logger, Module } from '@nestjs/common'
+import { Logger, Module, OnModuleInit } from '@nestjs/common'
 import { ConfigModule, ConfigService } from '@nestjs/config'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import type { DataSourceOptions } from 'typeorm'
@@ -17,13 +17,69 @@ import { SnakeNamingStrategy } from '../common/orm/snake-naming.strategy'
 import { StorageModule } from '../common/storage/storage.module'
 import { AuditSubscriber } from '../common/subscribers/audit.subscriber'
 import configuration from '../config/configuration'
+import { CmsModule } from '../modules/cms/cms.module'
+import { CmsSitePublishHandler } from '../modules/cms/publish/site-publish.handler'
+import { CmsDomainVerifyHandler } from '../modules/cms/site/domain-verify.handler'
+import { CrmModule } from '../modules/crm/crm.module'
+import { CrmDeliveryAfterSalesHandler } from '../modules/crm/lifecycle/delivery-after-sales.handler'
+import { CrmRecommendationDispatchHandler } from '../modules/crm/lifecycle/recommendation-dispatch.handler'
+import { CrmRecommendationScanDueHandler } from '../modules/crm/lifecycle/recommendation-scan-due.handler'
+import { CrmAttachmentScanHandler } from '../modules/crm/routing/attachment-scan.handler'
+import { CrmSlaCheckHandler } from '../modules/crm/routing/sla-check.handler'
+import { GrowthAiGenerateHandler } from '../modules/growth/ai/ai-generate.handler'
+import { GrowthModule } from '../modules/growth/growth.module'
+import { GrowthGscSyncHandler } from '../modules/growth/gsc/gsc-sync.handler'
+import { MailEspBatchSendHandler } from '../modules/mail/delivery/esp-batch-send.handler'
+import { MailSmtpSendHandler } from '../modules/mail/delivery/smtp-send.handler'
+import { MailImapSyncHandler } from '../modules/mail/inbound/imap-sync.handler'
+import { MailModule } from '../modules/mail/mail.module'
+import { NotificationModule } from '../modules/notification/notification.module'
+import { NotificationWecomSendHandler } from '../modules/notification/wecom-send.handler'
+import { PimMediaFetchHandler } from '../modules/pim/media/media-fetch.handler'
+import { PimModule } from '../modules/pim/pim.module'
+import { SystemModule } from '../modules/system/system.module'
 
 @Module({
-  imports: [OutboxModule],
+  imports: [OutboxModule, PimModule, CmsModule, GrowthModule, CrmModule, NotificationModule, MailModule],
   providers: [WorkerHandlerRegistry, WorkerRunner],
   exports: [WorkerHandlerRegistry, WorkerRunner],
 })
-export class WorkerModule {}
+export class WorkerModule implements OnModuleInit {
+  constructor(
+    private readonly registry: WorkerHandlerRegistry,
+    private readonly pimMediaFetchHandler: PimMediaFetchHandler,
+    private readonly cmsDomainVerifyHandler: CmsDomainVerifyHandler,
+    private readonly cmsSitePublishHandler: CmsSitePublishHandler,
+    private readonly growthAiGenerateHandler: GrowthAiGenerateHandler,
+    private readonly growthGscSyncHandler: GrowthGscSyncHandler,
+    private readonly crmAttachmentScanHandler: CrmAttachmentScanHandler,
+    private readonly crmSlaCheckHandler: CrmSlaCheckHandler,
+    private readonly crmDeliveryAfterSalesHandler: CrmDeliveryAfterSalesHandler,
+    private readonly crmRecommendationDispatchHandler: CrmRecommendationDispatchHandler,
+    private readonly crmRecommendationScanDueHandler: CrmRecommendationScanDueHandler,
+    private readonly notificationWecomSendHandler: NotificationWecomSendHandler,
+    private readonly mailImapSyncHandler: MailImapSyncHandler,
+    private readonly mailSmtpSendHandler: MailSmtpSendHandler,
+    private readonly mailEspBatchSendHandler: MailEspBatchSendHandler,
+  ) {}
+
+  onModuleInit(): void {
+    this.registry.register(this.pimMediaFetchHandler)
+    this.registry.register(this.cmsDomainVerifyHandler)
+    this.registry.register(this.cmsSitePublishHandler)
+    this.registry.register(this.growthAiGenerateHandler)
+    this.registry.register(this.growthGscSyncHandler)
+    this.registry.register(this.crmAttachmentScanHandler)
+    this.registry.register(this.crmSlaCheckHandler)
+    this.registry.register(this.crmDeliveryAfterSalesHandler)
+    this.registry.register(this.crmRecommendationDispatchHandler)
+    this.registry.register(this.crmRecommendationScanDueHandler)
+    this.registry.register(this.notificationWecomSendHandler)
+    this.registry.register(this.mailImapSyncHandler)
+    this.registry.register(this.mailSmtpSendHandler)
+    this.registry.register(this.mailEspBatchSendHandler)
+  }
+}
 
 @Module({
   imports: [
@@ -56,6 +112,7 @@ export class WorkerModule {}
     }),
     CryptoModule,
     StorageModule,
+    SystemModule,
     WorkerModule,
   ],
 })
