@@ -1,6 +1,8 @@
 // Playwright 浏览器端到端测试配置：条件双 webServer（前端 5180 + 后端 3000）。
 // 后端是否自动拉起由 detect-backend.mjs 同步探测决定（3000 已有服务则复用、数据库可达才拉起）；
 // 无库环境不注册后端 webServer，全链路用例交由 tests/后端连通性.spec.ts 的探测自动跳过。
+// 外部已部署实例（如本地 Docker UAT）：设 E2E_BASE_URL（如 http://localhost:8080）后直接对其跑用例，
+// 不拉起开发服务；用例内 request 相对路径（/api/...）自动拼接 baseURL，经该源反代访问后端。
 // 浏览器复用本机已安装的 Chrome / Edge（channel 方式，无需下载 chromium）：
 //   默认 chrome；E2E_BROWSER=msedge 切换 Edge；E2E_BROWSER=chromium 使用 Playwright 自带内核
 //   （该模式需先执行 pnpm --filter e2e exec playwright install chromium）
@@ -13,9 +15,12 @@ import { defineConfig, devices } from '@playwright/test'
 // 浏览器通道：chrome / msedge 复用系统浏览器；chromium 为 Playwright 自带内核
 const channel = process.env.E2E_BROWSER || 'chrome'
 
-// 后端可拉起性探测：Playwright 1.63 配置不支持异步导出，经子进程同步取得探测结果
-const backendAvailable
-  = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'detect-backend.mjs')], {
+// 外部部署基址：设置后跳过本地 webServer 拉起与后端探测（对已部署实例验收）
+const externalBaseUrl = (process.env.E2E_BASE_URL ?? '').trim().replace(/\/+$/, '')
+
+// 后端可拉起性探测：Playwright 1.63 配置不支持异步导出，经子进程同步取得探测结果（外部基址模式视为就绪）
+const backendAvailable = Boolean(externalBaseUrl)
+  || spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'detect-backend.mjs')], {
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 10_000,
     }).stdout?.toString().trim() === 'true'
@@ -30,14 +35,18 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   reporter: [['list']],
   use: {
-    baseURL: 'http://localhost:5180',
+    // 外部基址模式指向已部署实例；默认本地开发前端（经 Vite 代理访问后端 API）
+    baseURL: externalBaseUrl || 'http://localhost:5180',
     trace: 'on-first-retry',
   },
   projects: [
     // Chrome 与 Edge 同为 Chromium 内核，共用 Desktop Chrome 设备描述
     { name: channel, use: { ...devices['Desktop Chrome'], channel } },
   ],
-  webServer: backendAvailable
+  // 外部基址模式不拉起任何开发服务（待验收实例已就绪）
+  webServer: externalBaseUrl
+    ? undefined
+    : backendAvailable
     ? [
         {
           // 后端一次性启动（非 watch）；健康探测 /api/health，本地已启动则直接复用

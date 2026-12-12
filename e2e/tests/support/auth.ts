@@ -30,7 +30,7 @@ export async function mockAuthState(page: Page, permissions: string[] = ['demo:p
  * 供依赖真实后端的布局 / 全链路用例建立登录态；登录页 UI 交互由登录链路用例专门覆盖
  */
 export async function loginViaApi(page: Page, request: APIRequestContext): Promise<void> {
-  const response = await request.post('http://localhost:3000/api/system/auth/login', {
+  const response = await request.post(`/api/system/auth/login`, {
     data: { username: 'admin', password: 'admin123' },
   })
   expect(response.ok(), '种子账号 admin/admin123 登录应成功（需先执行迁移种子）').toBe(true)

@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test'
 import { loginViaUi } from './support/auth'
 
 test.beforeEach(async ({ request }) => {
-  const health = await request.get('http://localhost:3000/api/health').catch(() => null)
+  const health = await request.get(`/api/health`).catch(() => null)
   test.skip(!health?.ok(), '后端服务未启动或数据库未就绪（需先配置 server/.env 并启动 pnpm dev:server）')
 })
 
