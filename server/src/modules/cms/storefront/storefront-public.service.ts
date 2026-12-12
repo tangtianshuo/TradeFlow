@@ -1,0 +1,614 @@
+/*
+ * 作者: Void
+ * 创建: 2026-12-11
+ *
+ * 描述: Storefront 公开解析与 SEO 服务：Host 路由解析、别名 301 重定向、预览态绕过缓存与 Sitemap/Robots 生成
+ */
+import { Injectable } from '@nestjs/common'
+import { InjectRepository } from '@nestjs/typeorm'
+import { In } from 'typeorm'
+import type { Repository } from 'typeorm'
+
+import { businessError } from '../../../common/exceptions/business-error'
+import type { PageResult } from '../../../common/interfaces/page-result.interface'
+import { PimProductEntity } from '../../pim/entities/pim-product.entity'
+import { PimSiteProductEntity } from '../../pim/entities/pim-site-product.entity'
+import { PimSkuEntity } from '../../pim/entities/pim-sku.entity'
+import { PIM_PRODUCT_STATUS, PIM_SKU_STATUS } from '../../pim/pim.constants'
+import { CMS_SITE_STATUS } from '../cms.constants'
+import type { SnapshotPage } from '../cms.constants'
+import {
+  buildCanonicalUrl,
+  buildHreflangLinks,
+  buildRedirectPrimaryUrl,
+  escapeXml,
+  normalizeHost,
+  normalizePageSlug,
+} from '../cms.utils'
+import { CmsPageBlockEntity } from '../entities/cms-page-block.entity'
+import { CmsPageEntity } from '../entities/cms-page.entity'
+import { CmsPublishReleaseEntity } from '../entities/cms-publish-release.entity'
+import { CmsSiteDomainEntity } from '../entities/cms-site-domain.entity'
+import { CmsSiteEntity } from '../entities/cms-site.entity'
+import { CmsErrorCode } from '../error-codes'
+import { CmsPublishService } from '../publish/publish.service'
+import type {
+  StorefrontPageVo,
+  StorefrontPagesQueryDto,
+  StorefrontProductDetailQueryDto,
+  StorefrontProductsQueryDto,
+  StorefrontPublicProductVo,
+  StorefrontResolveVo,
+} from './dto/storefront.dto'
+
+@Injectable()
+export class StorefrontPublicService {
+  constructor(
+    @InjectRepository(CmsSiteEntity)
+    private readonly siteRepository: Repository<CmsSiteEntity>,
+    @InjectRepository(CmsSiteDomainEntity)
+    private readonly domainRepository: Repository<CmsSiteDomainEntity>,
+    @InjectRepository(CmsPageEntity)
+    private readonly pageRepository: Repository<CmsPageEntity>,
+    @InjectRepository(CmsPageBlockEntity)
+    private readonly blockRepository: Repository<CmsPageBlockEntity>,
+    @InjectRepository(CmsPublishReleaseEntity)
+    private readonly releaseRepository: Repository<CmsPublishReleaseEntity>,
+    @InjectRepository(PimSiteProductEntity)
+    private readonly siteProductRepository: Repository<PimSiteProductEntity>,
+    @InjectRepository(PimProductEntity)
+    private readonly productRepository: Repository<PimProductEntity>,
+    @InjectRepository(PimSkuEntity)
+    private readonly skuRepository: Repository<PimSkuEntity>,
+    private readonly publishService: CmsPublishService,
+  ) {}
+
+  /**
+   * 按 Host（及可选 previewToken）解析独立站上下文：
+   * - 未知/停用/草稿无有效令牌返回 NOT_FOUND
+   * - 别名域返回 REDIRECT（301 跳转主域并保留路径与查询参数）
+   * - 有效预览令牌绕过快照返回草稿并标记 isPreview=true, noindex=true
+   */
+  async resolve(
+    rawHost: string,
+    options: {
+      previewToken?: string
+      path?: string
+      queryParams?: Record<string, string | string[] | undefined>
+    } = {},
+  ): Promise<StorefrontResolveVo> {
+    if (!rawHost?.trim())
+      return this.notFoundResponse('DOMAIN_NOT_FOUND')
+
+    let normalizedHost: string
+    try {
+      normalizedHost = normalizeHost(rawHost)
+    }
+    catch {
+      return this.notFoundResponse('DOMAIN_NOT_FOUND')
+    }
+
+    const domain = await this.domainRepository.findOne({ where: { host: normalizedHost } })
+    if (!domain)
+      return this.notFoundResponse('DOMAIN_NOT_FOUND')
+
+    const site = await this.siteRepository.findOne({ where: { id: domain.siteId } })
+    if (!site || site.status === CMS_SITE_STATUS.DISABLED)
+      return this.notFoundResponse('SITE_DISABLED')
+
+    const previewToken = options.previewToken?.trim()
+    let isPreview = false
+    if (previewToken) {
+      const valid = await this.publishService.validatePreviewToken(site.id, previewToken)
+      if (!valid)
+        return this.notFoundResponse('PREVIEW_TOKEN_INVALID')
+      isPreview = true
+    }
+    else if (site.status !== CMS_SITE_STATUS.ACTIVE) {
+      return this.notFoundResponse('SITE_NOT_PUBLISHED')
+    }
+
+    // 命中别名域名时，跳转至主域（保留路径与追踪参数）
+    if (!domain.isPrimary) {
+      const primaryDomain = await this.domainRepository.findOne({
+        where: { siteId: site.id, isPrimary: true },
+      })
+      if (!primaryDomain)
+        return this.notFoundResponse('PRIMARY_DOMAIN_MISSING')
+
+      const redirectUrl = buildRedirectPrimaryUrl(
+        primaryDomain.host,
+        options.path ?? '/',
+        options.queryParams ?? {},
+      )
+      return {
+        status: 'REDIRECT',
+        action: 'REDIRECT',
+        isPreview,
+        noindex: isPreview,
+        primaryHost: primaryDomain.host,
+        redirectToPrimaryUrl: redirectUrl,
+      }
+    }
+
+    if (isPreview) {
+      return {
+        status: 'OK',
+        action: 'RENDER',
+        isPreview: true,
+        noindex: true,
+        primaryHost: domain.host,
+        releaseVersion: null,
+        site: {
+          id: site.id,
+          code: site.code,
+          name: site.name,
+          locales: site.locales ?? ['en'],
+          defaultLocale: site.defaultLocale,
+          themeConfig: site.themeConfig ?? {},
+          contactConfig: site.contactConfig ?? {},
+          navigationI18n: site.navigationI18n ?? {},
+          seoDefaultsI18n: site.seoDefaultsI18n ?? {},
+        },
+      }
+    }
+
+    if (!site.publishedReleaseId)
+      return this.notFoundResponse('SITE_NOT_PUBLISHED')
+
+    const release = await this.releaseRepository.findOne({
+      where: { id: site.publishedReleaseId, siteId: site.id },
+    })
+    if (!release?.snapshotPayload)
+      return this.notFoundResponse('RELEASE_NOT_FOUND')
+
+    const snapshot = release.snapshotPayload
+    const path = normalizePageSlug(options.path ?? '/')
+    const cacheKey = `${site.id}:${domain.host}:${snapshot.site.defaultLocale}:${path}:v${release.versionNo}`
+
+    return {
+      status: 'OK',
+      action: 'RENDER',
+      isPreview: false,
+      noindex: false,
+      primaryHost: domain.host,
+      releaseVersion: release.versionNo,
+      cacheKey,
+      site: {
+        id: snapshot.site.id,
+        code: snapshot.site.code,
+        name: snapshot.site.name,
+        locales: snapshot.site.locales,
+        defaultLocale: snapshot.site.defaultLocale,
+        themeConfig: snapshot.site.themeConfig,
+        contactConfig: snapshot.site.contactConfig,
+        navigationI18n: snapshot.site.navigationI18n,
+        seoDefaultsI18n: snapshot.site.seoDefaultsI18n,
+      },
+    }
+  }
+
+  /** 获取站点页面内容、区块、canonical 与 hreflang */
+  async getPage(dto: StorefrontPagesQueryDto): Promise<StorefrontPageVo> {
+    const site = await this.assertPublicSiteAccessible(dto.siteId, dto.previewToken)
+    const isPreview = Boolean(dto.previewToken?.trim())
+    const targetSlug = normalizePageSlug(dto.slug ?? '/')
+
+    if (isPreview) {
+      const primaryDomain = await this.domainRepository.findOne({
+        where: { siteId: site.id, isPrimary: true },
+      })
+      const primaryHost = primaryDomain?.host ?? `${site.code}.local`
+      const locales = site.locales ?? [site.defaultLocale]
+      const locale = dto.locale && locales.includes(dto.locale) ? dto.locale : site.defaultLocale
+
+      const page = await this.pageRepository.findOne({
+        where: { siteId: site.id, slug: targetSlug, isEnabled: true },
+      })
+      if (!page) {
+        throw businessError(CmsErrorCode.PAGE_NOT_EXISTS.message, {
+          status: 404,
+          code: CmsErrorCode.PAGE_NOT_EXISTS,
+        })
+      }
+
+      const blocks = await this.blockRepository.find({
+        where: { pageId: page.id, isVisible: true },
+        order: { sort: 'ASC', createTime: 'ASC' },
+      })
+
+      return {
+        siteId: site.id,
+        locale,
+        defaultLocale: site.defaultLocale,
+        slug: page.slug,
+        pageType: page.pageType,
+        title: page.titleI18n?.[locale] ?? page.titleI18n?.[site.defaultLocale] ?? site.name,
+        titleI18n: page.titleI18n ?? {},
+        seoI18n: page.seoI18n ?? {},
+        blocks: blocks.map(b => ({
+          id: b.id,
+          blockKey: b.blockKey,
+          blockType: b.blockType,
+          config: b.config ?? {},
+          contentI18n: b.contentI18n ?? {},
+          sort: b.sort,
+          isVisible: b.isVisible,
+        })),
+        canonical: buildCanonicalUrl(primaryHost, page.slug, locale, site.defaultLocale),
+        hreflang: buildHreflangLinks(primaryHost, page.slug, locales, site.defaultLocale),
+        isPreview: true,
+        noindex: true,
+        releaseVersion: null,
+      }
+    }
+
+    const release = await this.getActiveRelease(site)
+    const snapshot = release.snapshotPayload
+    const locales = snapshot.site.locales ?? [snapshot.site.defaultLocale]
+    const defaultLocale = snapshot.site.defaultLocale
+    const locale = dto.locale && locales.includes(dto.locale) ? dto.locale : defaultLocale
+    const primaryHost = snapshot.primaryHost
+
+    const snapshotPage: SnapshotPage | undefined = snapshot.pages.find(
+      p => normalizePageSlug(p.slug) === targetSlug,
+    )
+    if (!snapshotPage) {
+      throw businessError(CmsErrorCode.PAGE_NOT_EXISTS.message, {
+        status: 404,
+        code: CmsErrorCode.PAGE_NOT_EXISTS,
+      })
+    }
+
+    return {
+      siteId: site.id,
+      locale,
+      defaultLocale,
+      slug: snapshotPage.slug,
+      pageType: snapshotPage.pageType,
+      title: snapshotPage.titleI18n?.[locale] ?? snapshotPage.titleI18n?.[defaultLocale] ?? snapshot.site.name,
+      titleI18n: snapshotPage.titleI18n ?? {},
+      seoI18n: snapshotPage.seoI18n ?? {},
+      blocks: snapshotPage.blocks ?? [],
+      canonical: buildCanonicalUrl(primaryHost, snapshotPage.slug, locale, defaultLocale),
+      hreflang: buildHreflangLinks(primaryHost, snapshotPage.slug, locales, defaultLocale),
+      isPreview: false,
+      noindex: false,
+      releaseVersion: release.versionNo,
+    }
+  }
+
+  /** 分页获取站点已上架且含有效（非停用）SKU 的公开产品列表 */
+  async getProducts(dto: StorefrontProductsQueryDto): Promise<PageResult<StorefrontPublicProductVo>> {
+    await this.assertPublicSiteAccessible(dto.siteId, dto.previewToken)
+
+    const siteProducts = await this.siteProductRepository.find({
+      where: { siteId: dto.siteId, isPublished: true },
+      order: { sort: 'ASC', createTime: 'DESC' },
+    })
+
+    if (siteProducts.length === 0)
+      return { list: [], total: 0 }
+
+    const productIds = [...new Set(siteProducts.map(sp => sp.productId))]
+    const [products, skus] = await Promise.all([
+      this.productRepository.find({ where: { id: In(productIds) } }),
+      this.skuRepository.find({ where: { productId: In(productIds) } }),
+    ])
+
+    const productById = new Map(products.map(p => [p.id, p]))
+    const skusByProduct = new Map<string, PimSkuEntity[]>()
+    for (const sku of skus) {
+      if (sku.status === PIM_SKU_STATUS.DISABLED)
+        continue
+      const list = skusByProduct.get(sku.productId) ?? []
+      list.push(sku)
+      skusByProduct.set(sku.productId, list)
+    }
+
+    const keyword = dto.keyword?.trim().toLowerCase()
+    const visibleItems: StorefrontPublicProductVo[] = []
+
+    for (const sp of siteProducts) {
+      const product = productById.get(sp.productId)
+      if (!product || product.status === PIM_PRODUCT_STATUS.DISABLED)
+        continue
+
+      const activeSkus = skusByProduct.get(product.id) ?? []
+      if (activeSkus.length === 0)
+        continue
+
+      const titleI18n = sp.overrideTitleI18n ?? product.nameI18n ?? {}
+      const slug = sp.siteSlug ?? product.spuCode
+
+      if (keyword) {
+        const hitSpu = product.spuCode.toLowerCase().includes(keyword)
+        const hitSlug = slug.toLowerCase().includes(keyword)
+        const hitTitle = Object.values(titleI18n).some(v => v.toLowerCase().includes(keyword))
+        if (!hitSpu && !hitSlug && !hitTitle)
+          continue
+      }
+
+      visibleItems.push(this.toPublicProductVo(sp, product, activeSkus))
+    }
+
+    const start = (dto.pageNo - 1) * dto.pageSize
+    return {
+      list: visibleItems.slice(start, start + dto.pageSize),
+      total: visibleItems.length,
+    }
+  }
+
+  /** 按 slug 获取站点单产品公开详情与可选 SKU 规格表 */
+  async getProductBySlug(
+    slug: string,
+    dto: StorefrontProductDetailQueryDto,
+  ): Promise<StorefrontPublicProductVo> {
+    const site = await this.assertPublicSiteAccessible(dto.siteId, dto.previewToken)
+    const trimmedSlug = slug.trim()
+
+    let siteProduct = await this.siteProductRepository.findOne({
+      where: { siteId: dto.siteId, siteSlug: trimmedSlug, isPublished: true },
+    })
+
+    let product: PimProductEntity | null = null
+    if (siteProduct) {
+      product = await this.productRepository.findOne({ where: { id: siteProduct.productId } })
+    }
+    else {
+      // 若未设置自定义 siteSlug，尝试按 spuCode 匹配
+      const bySpu = await this.productRepository.findOne({ where: { spuCode: trimmedSlug } })
+      if (bySpu) {
+        siteProduct = await this.siteProductRepository.findOne({
+          where: { siteId: dto.siteId, productId: bySpu.id, isPublished: true },
+        })
+        if (siteProduct)
+          product = bySpu
+      }
+    }
+
+    if (!siteProduct || !product || product.status === PIM_PRODUCT_STATUS.DISABLED) {
+      throw businessError('站点商品不存在', { status: 404 })
+    }
+
+    const skus = await this.skuRepository.find({ where: { productId: product.id } })
+    const validSkus = skus.filter(s => s.status !== PIM_SKU_STATUS.DISABLED)
+    if (validSkus.length === 0)
+      throw businessError('站点商品暂无可用规格', { status: 404 })
+
+    const primaryDomain = await this.domainRepository.findOne({
+      where: { siteId: site.id, isPrimary: true },
+    })
+    const primaryHost = primaryDomain?.host ?? `${site.code}.local`
+    const locales = site.locales ?? [site.defaultLocale]
+    const locale = dto.locale && locales.includes(dto.locale) ? dto.locale : site.defaultLocale
+    const productPath = `/products/${encodeURIComponent(siteProduct.siteSlug ?? product.spuCode)}`
+
+    return {
+      ...this.toPublicProductVo(siteProduct, product, validSkus),
+      canonical: buildCanonicalUrl(primaryHost, productPath, locale, site.defaultLocale),
+      hreflang: buildHreflangLinks(primaryHost, productPath, locales, site.defaultLocale),
+    }
+  }
+
+  /** 生成按主域隔离的多语言 Sitemap XML（草稿/停用返回 found=false） */
+  async buildSitemapXml(rawHost: string): Promise<{ found: boolean, xml: string }> {
+    let normalizedHost: string
+    try {
+      normalizedHost = normalizeHost(rawHost)
+    }
+    catch {
+      return { found: false, xml: '' }
+    }
+
+    const domain = await this.domainRepository.findOne({ where: { host: normalizedHost } })
+    if (!domain)
+      return { found: false, xml: '' }
+
+    const site = await this.siteRepository.findOne({ where: { id: domain.siteId } })
+    if (site?.status !== CMS_SITE_STATUS.ACTIVE || !site.publishedReleaseId)
+      return { found: false, xml: '' }
+
+    const primaryDomain = domain.isPrimary
+      ? domain
+      : await this.domainRepository.findOne({ where: { siteId: site.id, isPrimary: true } })
+    if (!primaryDomain)
+      return { found: false, xml: '' }
+
+    const release = await this.releaseRepository.findOne({
+      where: { id: site.publishedReleaseId, siteId: site.id },
+    })
+    if (!release?.snapshotPayload)
+      return { found: false, xml: '' }
+
+    const snapshot = release.snapshotPayload
+    const primaryHost = primaryDomain.host
+    const locales = snapshot.site.locales ?? [snapshot.site.defaultLocale]
+    const defaultLocale = snapshot.site.defaultLocale
+
+    const urlEntries: { slug: string, lastmod: string }[] = snapshot.pages.map(page => ({
+      slug: page.slug,
+      lastmod: page.updatedAt || snapshot.generatedAt,
+    }))
+
+    const siteProducts = await this.siteProductRepository.find({
+      where: { siteId: site.id, isPublished: true },
+      order: { sort: 'ASC' },
+    })
+    if (siteProducts.length > 0) {
+      const productIds = [...new Set(siteProducts.map(sp => sp.productId))]
+      const [products, skus] = await Promise.all([
+        this.productRepository.find({ where: { id: In(productIds) } }),
+        this.skuRepository.find({ where: { productId: In(productIds) } }),
+      ])
+      const productMap = new Map(products.map(p => [p.id, p]))
+      const validSkuProductIds = new Set(
+        skus.filter(s => s.status !== PIM_SKU_STATUS.DISABLED).map(s => s.productId),
+      )
+
+      for (const sp of siteProducts) {
+        const product = productMap.get(sp.productId)
+        if (!product || product.status === PIM_PRODUCT_STATUS.DISABLED)
+          continue
+        if (!validSkuProductIds.has(product.id))
+          continue
+        const productSlug = sp.siteSlug ?? product.spuCode
+        urlEntries.push({
+          slug: `/products/${encodeURIComponent(productSlug)}`,
+          lastmod: (sp.updateTime ?? new Date()).toISOString(),
+        })
+      }
+    }
+
+    const urlNodes = urlEntries.map((entry) => {
+      const loc = buildCanonicalUrl(primaryHost, entry.slug, defaultLocale, defaultLocale)
+      const alternates = buildHreflangLinks(primaryHost, entry.slug, locales, defaultLocale)
+        .map(
+          link =>
+            `    <xhtml:link rel="alternate" hreflang="${escapeXml(link.locale)}" href="${escapeXml(link.url)}" />`,
+        )
+        .join('\n')
+
+      return [
+        '  <url>',
+        `    <loc>${escapeXml(loc)}</loc>`,
+        `    <lastmod>${escapeXml(entry.lastmod)}</lastmod>`,
+        alternates,
+        '  </url>',
+      ].join('\n')
+    })
+
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
+      ...urlNodes,
+      '</urlset>',
+      '',
+    ].join('\n')
+
+    return { found: true, xml }
+  }
+
+  /** 生成站点 Robots.txt：启用站点允许抓取并指向 Sitemap；草稿/停用/预览态强制 Disallow: / */
+  async buildRobotsTxt(rawHost: string, previewToken?: string): Promise<string> {
+    if (previewToken?.trim()) {
+      return 'User-agent: *\nDisallow: /\n'
+    }
+
+    let normalizedHost: string
+    try {
+      normalizedHost = normalizeHost(rawHost)
+    }
+    catch {
+      return 'User-agent: *\nDisallow: /\n'
+    }
+
+    const domain = await this.domainRepository.findOne({ where: { host: normalizedHost } })
+    if (!domain)
+      return 'User-agent: *\nDisallow: /\n'
+
+    const site = await this.siteRepository.findOne({ where: { id: domain.siteId } })
+    if (site?.status !== CMS_SITE_STATUS.ACTIVE || !site.publishedReleaseId)
+      return 'User-agent: *\nDisallow: /\n'
+
+    const primaryDomain = domain.isPrimary
+      ? domain
+      : await this.domainRepository.findOne({ where: { siteId: site.id, isPrimary: true } })
+    if (!primaryDomain)
+      return 'User-agent: *\nDisallow: /\n'
+
+    return [
+      'User-agent: *',
+      'Allow: /',
+      '',
+      `Sitemap: https://${primaryDomain.host}/sitemap.xml`,
+      '',
+    ].join('\n')
+  }
+
+  private async assertPublicSiteAccessible(siteId: string, previewToken?: string): Promise<CmsSiteEntity> {
+    const site = await this.siteRepository.findOne({ where: { id: siteId } })
+    if (!site || site.status === CMS_SITE_STATUS.DISABLED)
+      throw businessError(CmsErrorCode.SITE_DISABLED_FORBIDDEN.message, { status: 404, code: CmsErrorCode.SITE_DISABLED_FORBIDDEN })
+
+    const trimmedToken = previewToken?.trim()
+    if (trimmedToken) {
+      const valid = await this.publishService.validatePreviewToken(site.id, trimmedToken)
+      if (!valid) {
+        throw businessError(CmsErrorCode.PREVIEW_TOKEN_INVALID.message, {
+          status: 403,
+          code: CmsErrorCode.PREVIEW_TOKEN_INVALID,
+        })
+      }
+      return site
+    }
+
+    if (site.status !== CMS_SITE_STATUS.ACTIVE) {
+      throw businessError(CmsErrorCode.SITE_NOT_EXISTS.message, {
+        status: 404,
+        code: CmsErrorCode.SITE_NOT_EXISTS,
+      })
+    }
+
+    return site
+  }
+
+  private async getActiveRelease(site: CmsSiteEntity): Promise<CmsPublishReleaseEntity> {
+    if (!site.publishedReleaseId) {
+      throw businessError(CmsErrorCode.RELEASE_NOT_EXISTS.message, {
+        status: 404,
+        code: CmsErrorCode.RELEASE_NOT_EXISTS,
+      })
+    }
+    const release = await this.releaseRepository.findOne({
+      where: { id: site.publishedReleaseId, siteId: site.id },
+    })
+    if (!release) {
+      throw businessError(CmsErrorCode.RELEASE_NOT_EXISTS.message, {
+        status: 404,
+        code: CmsErrorCode.RELEASE_NOT_EXISTS,
+      })
+    }
+    return release
+  }
+
+  private toPublicProductVo(
+    sp: PimSiteProductEntity,
+    product: PimProductEntity,
+    skus: PimSkuEntity[],
+  ): StorefrontPublicProductVo {
+    return {
+      id: sp.id,
+      productId: product.id,
+      spuCode: product.spuCode,
+      siteSlug: sp.siteSlug ?? product.spuCode,
+      brandName: product.brandName,
+      coverImageKey: product.coverImageKey,
+      titleI18n: sp.overrideTitleI18n ?? product.nameI18n ?? {},
+      summaryI18n: sp.overrideSummaryI18n ?? product.summaryI18n ?? {},
+      descriptionI18n: sp.overrideDescriptionI18n ?? product.descriptionI18n ?? {},
+      seoI18n: sp.overrideSeoI18n ?? null,
+      skus: skus.map(sku => ({
+        id: sku.id,
+        skuCode: sku.skuCode,
+        nameI18n: sku.nameI18n ?? {},
+        unit: sku.unit,
+        moq: sku.moq,
+        referencePrice: sku.referencePrice,
+        currency: sku.currency,
+        specs: sku.specs ?? {},
+        images: sku.images ?? [],
+      })),
+    }
+  }
+
+  private notFoundResponse(reason: string): StorefrontResolveVo {
+    return {
+      status: 'NOT_FOUND',
+      action: 'NOT_FOUND',
+      isPreview: false,
+      noindex: true,
+      reason,
+    }
+  }
+}
