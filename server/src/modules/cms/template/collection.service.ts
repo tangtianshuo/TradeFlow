@@ -142,7 +142,7 @@ export class CmsCollectionService {
     if (typeof rule.keyword === 'string' && rule.keyword.trim()) {
       const kw = `%${rule.keyword.trim()}%`
       qb.andWhere(
-        '(product.spuCode ILIKE :kw OR product.brandName ILIKE :kw OR product.nameI18n::text ILIKE :kw)',
+        '(product.spuCode ILIKE :kw OR product.brandName ILIKE :kw OR "product"."name_i18n"::text ILIKE :kw)',
         { kw },
       )
     }

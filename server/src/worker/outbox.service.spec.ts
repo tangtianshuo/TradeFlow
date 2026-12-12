@@ -160,6 +160,55 @@ describe('OutboxService', () => {
     expect(claimed[0].connectionKey).toBe('mailbox:1')
   })
 
+  it('claimBatch 应解包 TypeORM 对 UPDATE 语句的 [rows, affected] 复合返回（无到期任务时不得产出幽灵任务）', async () => {
+    // 真实驱动形态：UPDATE 命中 0 行时返回 [[], 0]；误当行集映射会产出 2 个全空「幽灵任务」
+    dataSource.query.mockResolvedValue([[], 0] as unknown as Record<string, unknown>[])
+
+    const claimed = await service.claimBatch({
+      workerId: 'worker-1',
+      limit: 10,
+      leaseMs: 60_000,
+    })
+
+    expect(claimed).toHaveLength(0)
+  })
+
+  it('claimBatch 认领到任务时应丢弃复合返回中的 affected 计数段，仅返回真实行集', async () => {
+    const rawRow = {
+      id: 't-real',
+      creator: null,
+      create_time: '2026-12-11T00:00:00Z',
+      updater: null,
+      update_time: '2026-12-11T00:00:00Z',
+      deleted_at: null,
+      task_type: 'cms.domain.verify',
+      idempotency_key: 'dom-1',
+      connection_key: null,
+      is_outbound: false,
+      payload: { domainId: 'd-1' },
+      status: OutboxTaskStatus.PROCESSING,
+      attempts: 0,
+      max_attempts: 5,
+      next_run_at: '2026-12-11T00:00:00Z',
+      lease_owner: 'worker-1',
+      lease_until: '2026-12-11T00:01:00Z',
+      last_error: null,
+      result: null,
+      resolved_at: null,
+    }
+    dataSource.query.mockResolvedValue([[rawRow], 1] as unknown as Record<string, unknown>[])
+
+    const claimed = await service.claimBatch({
+      workerId: 'worker-1',
+      limit: 10,
+      leaseMs: 60_000,
+    })
+
+    expect(claimed).toHaveLength(1)
+    expect(claimed[0].id).toBe('t-real')
+    expect(claimed[0].taskType).toBe('cms.domain.verify')
+  })
+
   it('markFailed 未达最大次数应回退 PENDING 并计算退避，耗尽应进 DEAD', async () => {
     repo.createQueryBuilder.mockReturnValue(updateQb)
     repo.findOneBy.mockResolvedValueOnce(

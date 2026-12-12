@@ -144,7 +144,7 @@ export class OutboxService {
       RETURNING target.*
     `
 
-    const rows = await this.dataSource.query<Record<string, unknown>[]>(sql, [
+    const result = await this.dataSource.query<unknown>(sql, [
       OutboxTaskStatus.PENDING,
       OutboxTaskStatus.PROCESSING,
       now,
@@ -152,6 +152,16 @@ export class OutboxService {
       options.workerId,
       leaseUntil,
     ])
+
+    // TypeORM 的 dataSource.query 对 UPDATE 语句返回 [rows, affected] 复合结构而非纯行数组，
+    // 须取首段才是 RETURNING 行集；误将复合结构当行集映射会产出全字段为空的幽灵任务
+    const rows: Record<string, unknown>[]
+      = Array.isArray(result) && result.length === 2
+        && Array.isArray(result[0]) && typeof result[1] === 'number'
+        ? (result[0] as Record<string, unknown>[])
+        : Array.isArray(result)
+          ? (result as Record<string, unknown>[])
+          : []
 
     return rows.map(row => this.mapRawRow(row))
   }

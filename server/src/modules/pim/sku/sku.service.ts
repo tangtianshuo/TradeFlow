@@ -79,7 +79,7 @@ export class PimSkuService {
       qb.andWhere(
         `(
           sku.skuCode ILIKE :kw
-          OR sku.nameI18n::text ILIKE :kw
+          OR "sku"."name_i18n"::text ILIKE :kw
           OR EXISTS (
             SELECT 1 FROM pim_sku_code_alias alias
             WHERE alias.sku_id = sku.id

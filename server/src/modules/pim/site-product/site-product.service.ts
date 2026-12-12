@@ -80,7 +80,7 @@ export class PimSiteProductService {
     const keyword = dto.keyword?.trim()
     if (keyword) {
       qb.andWhere(
-        '(sp.siteSlug ILIKE :kw OR product.spuCode ILIKE :kw OR product.nameI18n::text ILIKE :kw)',
+        '(sp."site_slug" ILIKE :kw OR product.spuCode ILIKE :kw OR "product"."name_i18n"::text ILIKE :kw)',
         { kw: `%${keyword}%` },
       )
     }
