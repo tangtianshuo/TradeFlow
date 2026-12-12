@@ -24,6 +24,16 @@
           :disabled="!!form.id"
         />
       </el-form-item>
+      <el-form-item label="数据范围" prop="dataScope">
+        <el-select v-model="form.dataScope" placeholder="请选择数据范围" style="width: 100%">
+          <el-option
+            v-for="item in ROLE_DATA_SCOPE_OPTIONS"
+            :key="item.value"
+            :label="`${item.label}（${item.description}）`"
+            :value="item.value"
+          />
+        </el-select>
+      </el-form-item>
       <el-form-item label="显示排序" prop="sort">
         <el-input-number v-model="form.sort" :min="0" :max="9999" />
       </el-form-item>
@@ -55,7 +65,7 @@
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { reactive, ref } from 'vue'
 
-import { createRole, updateRole } from '@/api/system/role'
+import { ROLE_DATA_SCOPE, ROLE_DATA_SCOPE_OPTIONS, createRole, updateRole } from '@/api/system/role'
 import type { RoleVO } from '@/api/system/role'
 
 const emit = defineEmits<{ saved: [] }>()
@@ -68,6 +78,7 @@ const form = reactive({
   id: undefined as string | undefined,
   name: '',
   code: '',
+  dataScope: ROLE_DATA_SCOPE.SELF as number,
   sort: 0,
   remark: '',
   status: true,
@@ -79,6 +90,7 @@ const rules: FormRules = {
     { required: true, message: '请输入角色标识', trigger: 'blur' },
     { pattern: /^[a-z][a-z0-9-]*$/, message: '小写字母开头，可含数字 / 连字符', trigger: 'blur' },
   ],
+  dataScope: [{ required: true, message: '请选择数据范围', trigger: 'change' }],
 }
 
 /** 打开弹窗：编辑态由行数据填充 */
@@ -88,6 +100,7 @@ function open(role?: RoleVO): void {
     form.id = role.id
     form.name = role.name
     form.code = role.code
+    form.dataScope = role.dataScope ?? ROLE_DATA_SCOPE.SELF
     form.sort = role.sort
     form.remark = role.remark ?? ''
     form.status = role.status
@@ -99,6 +112,7 @@ function resetForm(): void {
   form.id = undefined
   form.name = ''
   form.code = ''
+  form.dataScope = ROLE_DATA_SCOPE.SELF
   form.sort = 0
   form.remark = ''
   form.status = true
@@ -115,6 +129,7 @@ async function handleSubmit(): Promise<void> {
       await updateRole({
         id: form.id,
         name: form.name,
+        dataScope: form.dataScope,
         status: form.status,
         sort: form.sort,
         remark: form.remark || undefined,
@@ -125,6 +140,7 @@ async function handleSubmit(): Promise<void> {
       await createRole({
         name: form.name,
         code: form.code,
+        dataScope: form.dataScope,
         sort: form.sort,
         remark: form.remark || undefined,
       })

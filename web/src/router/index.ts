@@ -10,8 +10,11 @@ import type { RouteRecordRaw } from 'vue-router'
 
 import DefaultLayout from '@/layouts/default/index.vue'
 
+import { cmsRoutes } from './modules/cms'
 import { demoRoutes } from './modules/demo'
+import { growthRoutes } from './modules/growth'
 import { homeRoutes } from './modules/home'
+import { pimRoutes } from './modules/pim'
 import { profileRoutes } from './modules/profile'
 import { systemRoutes } from './modules/system'
 
@@ -37,6 +40,9 @@ declare module 'vue-router' {
 /** 布局内业务路由（侧栏菜单由该树按权限过滤生成；新增业务模块在 router/modules/ 建文件后于此合并） */
 export const layoutChildren: RouteRecordRaw[] = [
   ...homeRoutes,
+  ...pimRoutes,
+  ...cmsRoutes,
+  ...growthRoutes,
   ...systemRoutes,
   ...demoRoutes,
   ...profileRoutes,

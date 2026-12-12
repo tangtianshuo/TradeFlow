@@ -107,6 +107,7 @@ function colAttrs(col: N1TableColumn): Record<string, unknown> {
   // 注意：操作列不可注入列级 showOverflow: false——vxe 的 isAllOverflow 是「全部列都开溢出」的
   // 聚合（任一列 false 即全局关闭，table.js computeIsBodyRenderOptimize），会连带关闭 body 渲染
   // 优化模式，fixed 列「主区置空 + 克隆区渲染」分工翻转为双份全渲染（克隆行携带全部列文本）。
+  // 双份全渲染会让「按文本 filter 行」的定位器命中两份 DOM（strict mode 冲突），故保持默认。
   // col--ellipsis 三件套（nowrap / ellipsis / hidden）对 RowActions 的 flex 容器无实际影响：
   // root 自带 overflow hidden 裁剪，收纳生效后内容不溢出也就不触发 tooltip
   return attrs

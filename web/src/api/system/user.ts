@@ -78,3 +78,39 @@ export async function getUserRoleIds(id: string): Promise<string[]> {
 export async function assignUserRoles(id: string, roleIds: string[]): Promise<void> {
   await http.put<null>('/system/user/assign-role', { id, roleIds })
 }
+
+/** 用户站点范围条目 */
+export interface UserSiteScopeItem {
+  siteId: string
+  isDefault: boolean
+  remark?: string | null
+}
+
+/** 用户站点范围查询结果 */
+export interface UserSiteScopesVO {
+  siteIds: string[]
+  defaultSiteId: string | null
+  scopes?: UserSiteScopeItem[]
+  remark?: string | null
+}
+
+/** 更新用户站点范围请求体 */
+export interface AssignUserSiteScopesData {
+  siteIds: string[]
+  defaultSiteId?: string | null
+  remark?: string
+}
+
+/** 查询用户已授权站点范围 */
+export async function getUserSiteScopesApi(userId: string): Promise<UserSiteScopesVO> {
+  const { data } = await http.get<UserSiteScopesVO>(`/system/users/${userId}/site-scopes`)
+  return data!
+}
+
+/** 覆盖更新用户授权站点范围 */
+export async function assignUserSiteScopesApi(
+  userId: string,
+  data: AssignUserSiteScopesData,
+): Promise<void> {
+  await http.put<null>(`/system/users/${userId}/site-scopes`, data)
+}

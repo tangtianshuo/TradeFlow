@@ -16,6 +16,18 @@ describe('权限点分组', () => {
     expect(groups[1].points[0].label).toBe('字典查询')
   })
 
+  it('应包含 Stage 0 新增的 storage 与 outbox 域中文映射', () => {
+    const groups = groupPermissions([
+      { code: 'system:storage:download', label: '私有文件下载' },
+      { code: 'system:outbox:query', label: '异步任务查询' },
+    ])
+
+    expect(groups.map(group => ({ domain: group.domain, label: group.label }))).toEqual([
+      { domain: 'storage', label: '文件存储' },
+      { domain: 'outbox', label: '异步任务' },
+    ])
+  })
+
   it('未登记的域应原样展示域标识（新域接入不炸）', () => {
     const groups = groupPermissions([{ code: 'system:notice:query', label: '公告查询' }])
 

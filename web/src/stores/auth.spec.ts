@@ -88,4 +88,52 @@ describe('认证状态机', () => {
     expect(auth.hasPermission('system:user:query')).toBe(true)
     expect(auth.hasPermission('system:role:query')).toBe(false)
   })
+
+  it('范围感知：loadPermissionInfo 同步写入 dataScope 与 allowedSiteIds 并提供 getter 判定', async () => {
+    localStorage.setItem('N1_TOKEN', 't')
+    getPermissionInfoApiMock.mockResolvedValueOnce(ok({
+      user: { id: 'u2', username: 'ops', nickname: '站群运营' },
+      roles: ['site_ops'],
+      permissions: ['system:user:query'],
+      dataScope: 1,
+      allowedSiteIds: ['site-1', 'site-2'],
+    }))
+
+    const auth = useAuthStore()
+    await auth.loadPermissionInfo()
+
+    expect(auth.dataScope).toBe(1)
+    expect(auth.allowedSiteIds).toEqual(['site-1', 'site-2'])
+    expect(auth.isAllDataScope).toBe(false)
+    expect(auth.siteScopeIds).toEqual(['site-1', 'site-2'])
+    expect(auth.hasSiteAccess('site-1')).toBe(true)
+    expect(auth.hasSiteAccess('site-3')).toBe(false)
+    expect(auth.hasSiteAccess('')).toBe(false)
+  })
+
+  it('范围感知：全企业范围（dataScope=0 / ALL）放行任意站点且登出后清空', async () => {
+    localStorage.setItem('N1_TOKEN', 't')
+    getPermissionInfoApiMock.mockResolvedValueOnce(ok({
+      user: { id: 'u1', username: 'boss', nickname: '负责人' },
+      roles: ['boss'],
+      permissions: [],
+      dataScope: 0,
+      allowedSiteIds: 'ALL',
+    }))
+    logoutApiMock.mockResolvedValueOnce(ok(null))
+
+    const auth = useAuthStore()
+    await auth.loadPermissionInfo()
+
+    expect(auth.isAllDataScope).toBe(true)
+    expect(auth.siteScopeIds).toEqual([])
+    expect(auth.hasSiteAccess('any-site')).toBe(true)
+
+    await auth.logout()
+
+    expect(auth.dataScope).toBeUndefined()
+    expect(auth.allowedSiteIds).toBeUndefined()
+    expect(auth.isAllDataScope).toBe(false)
+    expect(auth.hasSiteAccess('any-site')).toBe(false)
+  })
 })

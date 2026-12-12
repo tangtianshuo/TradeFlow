@@ -29,11 +29,25 @@ export const useAuthStore = defineStore('auth', () => {
   /** 权限点集合（super_admin 已被后端收敛为注册表全集） */
   const permissions = ref<string[]>([])
 
+  /** 有效数据范围（0=全部、1=按授权站点、2=按团队、3=仅本人） */
+  const dataScope = ref<number | undefined>(undefined)
+
+  /** 允许访问的站点 ID 集合（全企业范围为 'ALL'，其余为 UUID 数组） */
+  const allowedSiteIds = ref<string[] | 'ALL' | undefined>(undefined)
+
   /** 权限信息是否已在本会话拉取（守卫据此决定是否调 get-permission-info） */
   const isLoaded = ref(false)
 
   /** 是否已登录（以持有 token 为准） */
   const isLoggedIn = computed(() => token.value !== '')
+
+  /** 是否具备全企业数据范围（dataScope=0 或 allowedSiteIds='ALL'） */
+  const isAllDataScope = computed(() => dataScope.value === 0 || allowedSiteIds.value === 'ALL')
+
+  /** 授权站点 ID 列表（非列表形态返回空数组） */
+  const siteScopeIds = computed<string[]>(() =>
+    Array.isArray(allowedSiteIds.value) ? allowedSiteIds.value : [],
+  )
 
   /** 登录：成功后落 token（权限信息由守卫在首次导航时拉取，不在登录请求里耦合） */
   async function login(username: string, password: string): Promise<void> {
@@ -48,6 +62,8 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = data.user
     roles.value = data.roles
     permissions.value = data.permissions
+    dataScope.value = data.dataScope
+    allowedSiteIds.value = data.allowedSiteIds
     isLoaded.value = true
   }
 
@@ -68,6 +84,8 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null
     roles.value = []
     permissions.value = []
+    dataScope.value = undefined
+    allowedSiteIds.value = undefined
     isLoaded.value = false
     removeToken()
   }
@@ -80,17 +98,33 @@ export const useAuthStore = defineStore('auth', () => {
     return permissions.value.includes(required)
   }
 
+  /** 站点范围判定：全企业范围放行；站点列表校验包含关系；缺失范围上下文按 fail-closed 拒绝 */
+  function hasSiteAccess(siteId: string): boolean {
+    if (!siteId) {
+      return false
+    }
+    if (isAllDataScope.value) {
+      return true
+    }
+    return Array.isArray(allowedSiteIds.value) && allowedSiteIds.value.includes(siteId)
+  }
+
   return {
     token,
     user,
     roles,
     permissions,
+    dataScope,
+    allowedSiteIds,
     isLoaded,
     isLoggedIn,
+    isAllDataScope,
+    siteScopeIds,
     login,
     loadPermissionInfo,
     logout,
     resetLocalState,
     hasPermission,
+    hasSiteAccess,
   }
 })

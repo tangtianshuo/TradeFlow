@@ -85,6 +85,14 @@
             分配角色
           </el-button>
           <el-button
+            v-hasPermi="'system:user:assign-site-scope'"
+            link
+            type="primary"
+            @click="openSiteScope(row)"
+          >
+            站点范围
+          </el-button>
+          <el-button
             v-hasPermi="'system:user:delete'"
             link
             type="danger"
@@ -109,6 +117,7 @@
 
     <UserSaveDialog ref="saveDialogRef" @saved="loadTable" />
     <UserRoleDialog ref="roleDialogRef" />
+    <SiteScopeDialog ref="siteScopeDialogRef" />
   </div>
 </template>
 
@@ -125,6 +134,7 @@ import DictTag from '@/components/DictTag/index.vue'
 import N1Table from '@/components/N1Table/index.vue'
 import type { N1TableColumn } from '@/components/N1Table/types'
 import { dateTimeFormatter } from '@/utils/format'
+import SiteScopeDialog from '@/views/system/user/components/SiteScopeDialog.vue'
 import UserRoleDialog from '@/views/system/user/components/UserRoleDialog.vue'
 import UserSaveDialog from '@/views/system/user/components/UserSaveDialog.vue'
 
@@ -171,6 +181,7 @@ const deptTreeOptions = computed<TreeOption[]>(() => {
 
 const saveDialogRef = ref<InstanceType<typeof UserSaveDialog>>()
 const roleDialogRef = ref<InstanceType<typeof UserRoleDialog>>()
+const siteScopeDialogRef = ref<InstanceType<typeof SiteScopeDialog>>()
 
 onMounted(() => {
   loadTable()
@@ -236,6 +247,10 @@ function openUpdate(user: UserVO): void {
 
 function openAssignRole(user: UserVO): void {
   roleDialogRef.value?.open(user)
+}
+
+function openSiteScope(user: UserVO): void {
+  siteScopeDialogRef.value?.open(user)
 }
 
 /** 重置密码：确认后直调（恢复初始口令，无需输入框） */

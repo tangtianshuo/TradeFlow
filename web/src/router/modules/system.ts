@@ -61,6 +61,12 @@ export const systemRoutes: RouteRecordRaw[] = [
         component: () => import('@/views/system/login-log/index.vue'),
         meta: { title: '登录日志', icon: 'login-log', permission: 'system:login-log:query', keepAlive: true },
       },
+      {
+        path: 'outbox',
+        name: 'SystemOutbox',
+        component: () => import('@/views/system/outbox/index.vue'),
+        meta: { title: '异步任务队列', icon: 'outbox', permission: 'system:outbox:query', keepAlive: true },
+      },
     ],
   },
 ]

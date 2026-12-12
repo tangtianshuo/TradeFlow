@@ -20,11 +20,15 @@ export interface AuthUserInfo {
   nickname: string
 }
 
-/** 权限信息（登录后一次拉齐：用户 + 角色 + 权限集合） */
+/** 权限信息（登录后一次拉齐：用户 + 角色 + 权限集合 + 可选数据范围上下文） */
 export interface PermissionInfo {
   user: AuthUserInfo
   roles: string[]
   permissions: string[]
+  /** 有效数据范围：0=全部、1=按授权站点、2=按团队、3=仅本人 */
+  dataScope?: number
+  /** 已授权站点 ID 列表，全企业范围时为 'ALL' */
+  allowedSiteIds?: string[] | 'ALL'
 }
 
 /** 登录：成功返回 JWT（无状态，有效期与刷新策略见 ADR-003） */

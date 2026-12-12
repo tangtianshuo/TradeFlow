@@ -43,6 +43,11 @@
 
     <el-card class="table-card">
       <N1Table :columns="columns" :data="tableData" :loading="loading">
+        <template #dataScope="{ row }">
+          <el-tag :type="getDataScopeMeta(row.dataScope).tagType" size="small">
+            {{ getDataScopeMeta(row.dataScope).label }}
+          </el-tag>
+        </template>
         <template #status="{ row }">
           <DictTag type="common_status" :value="row.status" />
         </template>
@@ -99,7 +104,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { onMounted, reactive, ref } from 'vue'
 
 import type { RoleVO } from '@/api/system/role'
-import { deleteRole, getRolePage } from '@/api/system/role'
+import { deleteRole, getDataScopeMeta, getRolePage } from '@/api/system/role'
 import DictSelect from '@/components/DictSelect/index.vue'
 import DictTag from '@/components/DictTag/index.vue'
 import N1Table from '@/components/N1Table/index.vue'
@@ -115,6 +120,7 @@ defineOptions({ name: 'SystemRole' })
 const columns: N1TableColumn[] = [
   { field: 'name', title: '角色名称', minWidth: 140 },
   { field: 'code', title: '角色标识', minWidth: 140 },
+  { field: 'dataScope', title: '数据范围', width: 120, slot: 'dataScope' },
   { field: 'sort', title: '排序', width: 80 },
   { field: 'status', title: '状态', width: 80, slot: 'status' },
   { field: 'remark', title: '备注', minWidth: 140 },

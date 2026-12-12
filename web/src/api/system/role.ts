@@ -12,16 +12,57 @@ export interface RoleVO {
   id: string
   name: string
   code: string
+  /** 数据范围：0=全部数据、1=按授权站点、2=按团队、3=仅本人 */
+  dataScope: number
   sort: number
   status: boolean
   remark: string | null
   createTime: number
 }
 
+/** 角色数据范围常量 */
+export const ROLE_DATA_SCOPE = {
+  ALL: 0,
+  SITE: 1,
+  TEAM: 2,
+  SELF: 3,
+} as const
+
+export interface RoleDataScopeOption {
+  value: number
+  label: string
+  description: string
+  tagType: 'danger' | 'warning' | 'success' | 'info'
+}
+
+export const ROLE_DATA_SCOPE_OPTIONS: readonly RoleDataScopeOption[] = [
+  { value: ROLE_DATA_SCOPE.ALL, label: '全部数据', description: '全企业跨站、跨团队数据', tagType: 'danger' },
+  { value: ROLE_DATA_SCOPE.SITE, label: '按授权站点', description: '仅限用户已授权站点数据', tagType: 'warning' },
+  { value: ROLE_DATA_SCOPE.TEAM, label: '按团队', description: '本部门及全部子部门数据', tagType: 'success' },
+  { value: ROLE_DATA_SCOPE.SELF, label: '仅本人', description: '仅本人负责或创建的数据', tagType: 'info' },
+]
+
+const DATA_SCOPE_MAP = new Map<number, RoleDataScopeOption>(
+  ROLE_DATA_SCOPE_OPTIONS.map(item => [item.value, item]),
+)
+
+/** 解析数据范围展示元数据（未知值兜底） */
+export function getDataScopeMeta(dataScope: number | undefined): {
+  label: string
+  tagType: 'danger' | 'warning' | 'success' | 'info'
+} {
+  const matched = dataScope !== undefined ? DATA_SCOPE_MAP.get(dataScope) : undefined
+  if (matched) {
+    return { label: matched.label, tagType: matched.tagType }
+  }
+  return { label: dataScope === undefined ? '-' : `未知(${dataScope})`, tagType: 'info' }
+}
+
 /** 角色创建请求（code 创建后不可改；super_admin 为保留字） */
 export interface RoleCreateData {
   name: string
   code: string
+  dataScope: number
   sort?: number
   remark?: string
 }
@@ -30,6 +71,7 @@ export interface RoleCreateData {
 export interface RoleUpdateData {
   id: string
   name: string
+  dataScope: number
   status: boolean
   sort?: number
   remark?: string
