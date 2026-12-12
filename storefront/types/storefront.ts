@@ -127,10 +127,17 @@ export interface StorefrontPageInfo {
   seoI18n?: Record<string, StorefrontSeoMeta>
 }
 
+/** 页面详情响应：与后端 /api/public/storefront/pages 平铺返回结构对齐（无 page 嵌套层） */
 export interface StorefrontPageResponse {
-  page: StorefrontPageInfo
+  siteId: string
+  locale: string
+  defaultLocale: string
+  slug: string
+  pageType?: number
+  title?: string
+  titleI18n?: I18nMap
+  seoI18n?: Record<string, StorefrontSeoMeta>
   blocks: StorefrontPageBlock[]
-  seo?: StorefrontSeoMeta
   canonical?: string
   hreflang?: HreflangLink[]
   isPreview?: boolean

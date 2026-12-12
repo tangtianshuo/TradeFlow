@@ -42,15 +42,14 @@ const { data: pageData, error } = await useAsyncData(
   { watch: [locale] },
 )
 
-if (error.value || !pageData.value?.page) {
+if (error.value || !pageData.value?.slug) {
   throw createError({ statusCode: 404, statusMessage: 'Page Not Found' })
 }
 
 const resolvedSeo = computed(() => {
   const res = pageData.value
-  const pageSeo = res?.page?.seoI18n?.[locale.value] ?? res?.page?.seo
+  const pageSeo = res?.seoI18n?.[locale.value] ?? res?.seoI18n?.[res?.defaultLocale ?? 'en']
   return {
-    ...res?.seo,
     ...pageSeo,
   }
 })
@@ -60,7 +59,7 @@ const pageTitle = computed(() => {
   const seoTitle = resolvedSeo.value.title
   if (seoTitle)
     return seoTitle
-  const baseTitle = pickI18nText(res?.page?.titleI18n, locale.value, res?.page?.title || '')
+  const baseTitle = pickI18nText(res?.titleI18n, locale.value, res?.title || '')
   const suffix = site.value?.seoDefaultsI18n?.[locale.value]?.titleSuffix || site.value?.name || ''
   return baseTitle && suffix ? `${baseTitle} - ${suffix}` : baseTitle || suffix || 'TradeFlow'
 })
