@@ -42,6 +42,9 @@ export const ANALYTICS_DRILLDOWN_ROUTE_NAMES = {
   OPPORTUNITY: 'CrmAccount',
   AFTER_SALES: 'CrmLifecycle',
   REPURCHASE: 'CrmLifecycle',
+  FINANCE_ORDER: 'OrderSales',
+  FINANCE_RECEIVABLE_OVERDUE: 'OrderSales',
+  FINANCE_REFUND: 'OrderSales',
 } as const
 
 /** TLS 证书状态下中文标签（2=即将到期，3=异常） */

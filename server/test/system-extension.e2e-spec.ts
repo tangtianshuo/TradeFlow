@@ -6,7 +6,7 @@ import type { Server } from 'node:http'
 import request from 'supertest'
 
 import { AppModule } from '../src/app.module'
-import { dataSourceStub } from './support/data-source-stub'
+import { createDataSourceStub } from './support/data-source-stub'
 import { AsyncTaskQueue } from '../src/common/async/async-task-queue'
 import type { ApiResponse } from '../src/common/interfaces/api-response.interface'
 import type { PageResult } from '../src/common/interfaces/page-result.interface'
@@ -92,6 +92,29 @@ const operateLogs: Partial<OperateLogEntity>[] = []
 const loginLogs: Partial<LoginLogEntity>[] = []
 const userPostInserted: { userId: string, postId: string }[] = []
 const userSiteScopes: Partial<UserSiteScopeEntity>[] = []
+const userSiteScopeRepoMock = {
+  find: ({ where }: { where: { userId: string } }) =>
+    Promise.resolve(userSiteScopes.filter(scope => scope.userId === where.userId)),
+  create: (data: Partial<UserSiteScopeEntity>) => ({ ...data }),
+  save: (rows: Partial<UserSiteScopeEntity>[]) => {
+    for (const row of rows) {
+      const idx = userSiteScopes.findIndex(s => s.userId === row.userId && s.siteId === row.siteId)
+      if (idx >= 0)
+        userSiteScopes[idx] = row
+      else
+        userSiteScopes.push(row)
+    }
+    return Promise.resolve(rows)
+  },
+  softRemove: (rows: Partial<UserSiteScopeEntity>[]) => {
+    for (const row of rows) {
+      const idx = userSiteScopes.findIndex(s => s.userId === row.userId && s.siteId === row.siteId)
+      if (idx >= 0)
+        userSiteScopes.splice(idx, 1)
+    }
+    return Promise.resolve(rows)
+  },
+}
 
 /** 行匹配 where 等值条件 */
 function matches(row: Record<string, unknown>, where: Record<string, unknown> | undefined): boolean {
@@ -115,7 +138,9 @@ describe('SystemExtension (e2e)', () => {
       imports: [AppModule],
     })
       .overrideProvider(getDataSourceToken())
-      .useValue(dataSourceStub)
+      .useValue(createDataSourceStub(new Map<abstract new (...args: never[]) => unknown, object>([
+        [UserSiteScopeEntity, userSiteScopeRepoMock],
+      ])))
       .overrideProvider(getRepositoryToken(UserEntity))
       .useValue({
         findOne: ({ where }: { where: Record<string, unknown> }) =>
@@ -230,29 +255,7 @@ describe('SystemExtension (e2e)', () => {
         },
       })
       .overrideProvider(getRepositoryToken(UserSiteScopeEntity))
-      .useValue({
-        find: ({ where }: { where: { userId: string } }) =>
-          Promise.resolve(userSiteScopes.filter(scope => scope.userId === where.userId)),
-        create: (data: Partial<UserSiteScopeEntity>) => ({ ...data }),
-        save: (rows: Partial<UserSiteScopeEntity>[]) => {
-          for (const row of rows) {
-            const idx = userSiteScopes.findIndex(s => s.userId === row.userId && s.siteId === row.siteId)
-            if (idx >= 0)
-              userSiteScopes[idx] = row
-            else
-              userSiteScopes.push(row)
-          }
-          return Promise.resolve(rows)
-        },
-        softRemove: (rows: Partial<UserSiteScopeEntity>[]) => {
-          for (const row of rows) {
-            const idx = userSiteScopes.findIndex(s => s.userId === row.userId && s.siteId === row.siteId)
-            if (idx >= 0)
-              userSiteScopes.splice(idx, 1)
-          }
-          return Promise.resolve(rows)
-        },
-      })
+      .useValue(userSiteScopeRepoMock)
       .overrideProvider(getRepositoryToken(OutboxTaskEntity))
       .useValue({
         createQueryBuilder: () => ({

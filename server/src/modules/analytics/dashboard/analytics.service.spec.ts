@@ -106,6 +106,7 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
   let gscRepo: RepoMock
   let siteScopeService: { getScopeContext: jest.Mock<SiteScopeService['getScopeContext']> }
   let permissionService: { getUserPermissionCodes: jest.Mock<PermissionService['getUserPermissionCodes']> }
+  let orderRepoMocks: { createQueryBuilder: jest.Mock }[]
 
   beforeEach(() => {
     siteRepo = createRepoMock(createQb({ rawOne: { published: '3', pending: '1' } }))
@@ -131,6 +132,13 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       ]),
     }
 
+    orderRepoMocks = [
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+    ]
     service = new AnalyticsDashboardService(
       siteRepo as unknown as Repository<CmsSiteEntity>,
       domainRepo as unknown as Repository<CmsSiteDomainEntity>,
@@ -145,6 +153,11 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       repurchaseRepo as unknown as Repository<CrmRepurchaseAttributionEntity>,
       todoRepo as unknown as Repository<CrmTodoEntity>,
       gscRepo as unknown as Repository<GrowthGscPageMetricEntity>,
+      orderRepoMocks[0] as never,
+      orderRepoMocks[1] as never,
+      orderRepoMocks[2] as never,
+      orderRepoMocks[3] as never,
+      orderRepoMocks[4] as never,
       siteScopeService as unknown as SiteScopeService,
       permissionService as unknown as PermissionService,
     )
@@ -287,6 +300,13 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       createQb({ rawOne: { verified: '10', medianSec: '3600.5', p95Sec: '28800', overdue: '3', unreplied: '5' } }),
       createQb({ rawMany: [] }),
     )
+    orderRepoMocks = [
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+    ]
     service = new AnalyticsDashboardService(
       siteRepo as unknown as Repository<CmsSiteEntity>,
       domainRepo as unknown as Repository<CmsSiteDomainEntity>,
@@ -301,6 +321,11 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       repurchaseRepo as unknown as Repository<CrmRepurchaseAttributionEntity>,
       todoRepo as unknown as Repository<CrmTodoEntity>,
       gscRepo as unknown as Repository<GrowthGscPageMetricEntity>,
+      orderRepoMocks[0] as never,
+      orderRepoMocks[1] as never,
+      orderRepoMocks[2] as never,
+      orderRepoMocks[3] as never,
+      orderRepoMocks[4] as never,
       siteScopeService as unknown as SiteScopeService,
       permissionService as unknown as PermissionService,
     )
@@ -330,6 +355,13 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
         ],
       }),
     )
+    orderRepoMocks = [
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+    ]
     service = new AnalyticsDashboardService(
       siteRepo as unknown as Repository<CmsSiteEntity>,
       domainRepo as unknown as Repository<CmsSiteDomainEntity>,
@@ -344,6 +376,11 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       repurchaseRepo as unknown as Repository<CrmRepurchaseAttributionEntity>,
       todoRepo as unknown as Repository<CrmTodoEntity>,
       gscRepo as unknown as Repository<GrowthGscPageMetricEntity>,
+      orderRepoMocks[0] as never,
+      orderRepoMocks[1] as never,
+      orderRepoMocks[2] as never,
+      orderRepoMocks[3] as never,
+      orderRepoMocks[4] as never,
       siteScopeService as unknown as SiteScopeService,
       permissionService as unknown as PermissionService,
     )
@@ -357,54 +394,22 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
   })
 
   // ===== 履约与资金毛利 =====
-
-  it('成交订单数应取自商机推进成交活动日志', async () => {
-    const vo = await service.getFinance({ startDate: '2026-12-01', endDate: '2026-12-11' }, USER_ID)
-    expect(vo.orderCount).toBe(0)
-    expect(vo.baseCurrency).toBe('CNY')
-
-    activityLogRepo = createRepoMock(createQb({ rawOne: { orderCount: '7' } }))
-    service = new AnalyticsDashboardService(
-      siteRepo as unknown as Repository<CmsSiteEntity>,
-      domainRepo as unknown as Repository<CmsSiteDomainEntity>,
-      inquiryRepo as unknown as Repository<CrmInquiryEntity>,
-      oppRepo as unknown as Repository<CrmOpportunityEntity>,
-      accountRepo as unknown as Repository<CrmAccountEntity>,
-      activityLogRepo as unknown as Repository<CrmActivityLogEntity>,
-      reviewRepo as unknown as Repository<CrmMatchReviewEntity>,
-      afterSalesTaskRepo as unknown as Repository<CrmAfterSalesTaskEntity>,
-      afterSalesIssueRepo as unknown as Repository<CrmAfterSalesIssueEntity>,
-      recTaskRepo as unknown as Repository<CrmRecommendationTaskEntity>,
-      repurchaseRepo as unknown as Repository<CrmRepurchaseAttributionEntity>,
-      todoRepo as unknown as Repository<CrmTodoEntity>,
-      gscRepo as unknown as Repository<GrowthGscPageMetricEntity>,
-      siteScopeService as unknown as SiteScopeService,
-      permissionService as unknown as PermissionService,
-    )
-
-    const withData = await service.getFinance({ startDate: '2026-12-01', endDate: '2026-12-11' }, USER_ID)
-    expect(withData.orderCount).toBe(7)
-    // order 模块接入前金额指标保持 0，不以商机估算额冒算
-    expect(withData.totalOrderBaseAmount).toBe(0)
-  })
+  // 旧口径用例已随订单域事实源接入移除：成交订单数不再取商机成交日志，
+  // 成本毛利不再固定零值，改由「财务面板应聚合订单域真实金额」等用例守护新口径
 
   it('无成本毛利权限时毛利与成本字段应全部剥离为 null', async () => {
     permissionService.getUserPermissionCodes.mockResolvedValue(['analytics:dashboard:query'])
+    ;(orderRepoMocks[0].createQueryBuilder).mockReturnValue(makeFinanceQb({ orderCount: 2, totalOrderBaseAmount: '100.00', deliveredBaseAmount: '0', netReceivedBaseAmount: '0' }))
+    ;(orderRepoMocks[1].createQueryBuilder).mockReturnValue(makeFinanceQb({ standard: '0', custom: '0' }))
+    ;(orderRepoMocks[2].createQueryBuilder).mockReturnValue(makeFinanceQb({ due: '0', overdue: '0' }))
+    ;(orderRepoMocks[3].createQueryBuilder).mockReturnValue(makeFinanceQb({ refund: '0' }))
+
     const vo = await service.getFinance({}, USER_ID)
     expect(vo.estimatedProfitBaseAmount).toBeNull()
     expect(vo.estimatedMarginRate).toBeNull()
     expect(vo.totalCostBaseAmount).toBeNull()
     expect(vo.costCompletenessRate).toBeNull()
     expect(vo.confirmedCostRatio).toBeNull()
-  })
-
-  it('持有 analytics:profit:query 时应返回零值成本毛利口径字段', async () => {
-    permissionService.getUserPermissionCodes.mockResolvedValue(['analytics:profit:query'])
-    const vo = await service.getFinance({}, USER_ID)
-    expect(vo.estimatedProfitBaseAmount).toBe(0)
-    expect(vo.totalCostBaseAmount).toBe(0)
-    expect(vo.costCompleteOrderCount).toBe(0)
-    expect(vo.costCompletenessRate).toBe(0)
   })
 
   // ===== 售后与复购 =====
@@ -414,6 +419,13 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
     expect(emptyVo.repurchase.buyerReplyRate).toBe(0)
 
     recTaskRepo = createRepoMock(createQb({ rawOne: { touch: '4', reply: '1' } }))
+    orderRepoMocks = [
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+    ]
     service = new AnalyticsDashboardService(
       siteRepo as unknown as Repository<CmsSiteEntity>,
       domainRepo as unknown as Repository<CmsSiteDomainEntity>,
@@ -428,6 +440,11 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       repurchaseRepo as unknown as Repository<CrmRepurchaseAttributionEntity>,
       todoRepo as unknown as Repository<CrmTodoEntity>,
       gscRepo as unknown as Repository<GrowthGscPageMetricEntity>,
+      orderRepoMocks[0] as never,
+      orderRepoMocks[1] as never,
+      orderRepoMocks[2] as never,
+      orderRepoMocks[3] as never,
+      orderRepoMocks[4] as never,
       siteScopeService as unknown as SiteScopeService,
       permissionService as unknown as PermissionService,
     )
@@ -444,6 +461,13 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
         { kind: String(CRM_REPURCHASE_ATTRIBUTION_KIND.PURE_ORGANIC), cnt: '5' },
       ],
     }))
+    orderRepoMocks = [
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+    ]
     service = new AnalyticsDashboardService(
       siteRepo as unknown as Repository<CmsSiteEntity>,
       domainRepo as unknown as Repository<CmsSiteDomainEntity>,
@@ -458,6 +482,11 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       repurchaseRepo as unknown as Repository<CrmRepurchaseAttributionEntity>,
       todoRepo as unknown as Repository<CrmTodoEntity>,
       gscRepo as unknown as Repository<GrowthGscPageMetricEntity>,
+      orderRepoMocks[0] as never,
+      orderRepoMocks[1] as never,
+      orderRepoMocks[2] as never,
+      orderRepoMocks[3] as never,
+      orderRepoMocks[4] as never,
       siteScopeService as unknown as SiteScopeService,
       permissionService as unknown as PermissionService,
     )
@@ -472,6 +501,13 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
     afterSalesTaskRepo = createRepoMock(
       createQb({ rawOne: { createdInWindow: '8', closedInWindow: '6', pendingNow: '2' } }),
     )
+    orderRepoMocks = [
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+    ]
     service = new AnalyticsDashboardService(
       siteRepo as unknown as Repository<CmsSiteEntity>,
       domainRepo as unknown as Repository<CmsSiteDomainEntity>,
@@ -486,6 +522,11 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       repurchaseRepo as unknown as Repository<CrmRepurchaseAttributionEntity>,
       todoRepo as unknown as Repository<CrmTodoEntity>,
       gscRepo as unknown as Repository<GrowthGscPageMetricEntity>,
+      orderRepoMocks[0] as never,
+      orderRepoMocks[1] as never,
+      orderRepoMocks[2] as never,
+      orderRepoMocks[3] as never,
+      orderRepoMocks[4] as never,
       siteScopeService as unknown as SiteScopeService,
       permissionService as unknown as PermissionService,
     )
@@ -510,6 +551,13 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
     reviewRepo = createRepoMock(createQb({
       rawMany: [{ id: 'r1', createTime: new Date('2026-12-10T00:00:00Z') }],
     }))
+    orderRepoMocks = [
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+    ]
     service = new AnalyticsDashboardService(
       siteRepo as unknown as Repository<CmsSiteEntity>,
       domainRepo as unknown as Repository<CmsSiteDomainEntity>,
@@ -524,6 +572,11 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       repurchaseRepo as unknown as Repository<CrmRepurchaseAttributionEntity>,
       todoRepo as unknown as Repository<CrmTodoEntity>,
       gscRepo as unknown as Repository<GrowthGscPageMetricEntity>,
+      orderRepoMocks[0] as never,
+      orderRepoMocks[1] as never,
+      orderRepoMocks[2] as never,
+      orderRepoMocks[3] as never,
+      orderRepoMocks[4] as never,
       siteScopeService as unknown as SiteScopeService,
       permissionService as unknown as PermissionService,
     )
@@ -587,6 +640,13 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
         totalCount: '1',
       }],
     }))
+    orderRepoMocks = [
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+    ]
     service = new AnalyticsDashboardService(
       siteRepo as unknown as Repository<CmsSiteEntity>,
       domainRepo as unknown as Repository<CmsSiteDomainEntity>,
@@ -601,6 +661,11 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       repurchaseRepo as unknown as Repository<CrmRepurchaseAttributionEntity>,
       todoRepo as unknown as Repository<CrmTodoEntity>,
       gscRepo as unknown as Repository<GrowthGscPageMetricEntity>,
+      orderRepoMocks[0] as never,
+      orderRepoMocks[1] as never,
+      orderRepoMocks[2] as never,
+      orderRepoMocks[3] as never,
+      orderRepoMocks[4] as never,
       siteScopeService as unknown as SiteScopeService,
       permissionService as unknown as PermissionService,
     )
@@ -629,6 +694,13 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       { recordId: 'i2', recordNo: 'INQ-2', siteId: SITE_A, validityStatus: '0', countryCode: null, occurredAt: new Date('2026-12-09T00:00:00Z'), totalCount: '2' },
     ]
     inquiryRepo = createRepoMock(createQb({ rawMany: rows }))
+    orderRepoMocks = [
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+      { createQueryBuilder: jest.fn() },
+    ]
     service = new AnalyticsDashboardService(
       siteRepo as unknown as Repository<CmsSiteEntity>,
       domainRepo as unknown as Repository<CmsSiteDomainEntity>,
@@ -643,6 +715,11 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       repurchaseRepo as unknown as Repository<CrmRepurchaseAttributionEntity>,
       todoRepo as unknown as Repository<CrmTodoEntity>,
       gscRepo as unknown as Repository<GrowthGscPageMetricEntity>,
+      orderRepoMocks[0] as never,
+      orderRepoMocks[1] as never,
+      orderRepoMocks[2] as never,
+      orderRepoMocks[3] as never,
+      orderRepoMocks[4] as never,
       siteScopeService as unknown as SiteScopeService,
       permissionService as unknown as PermissionService,
     )
@@ -657,12 +734,87 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
     expect(page.list[1].extraSummary).toBeNull()
   })
 
-  it('订单域未接入指标（应收/退款/邮箱健康）应返回空页', async () => {
+  function makeFinanceQb(raw: Record<string, unknown>) {
+    const qb: Record<string, jest.Mock & { getRawOne?: jest.Mock, getRawMany?: jest.Mock }> = {}
+    for (const method of ['select', 'addSelect', 'where', 'andWhere', 'innerJoin', 'setParameters']) {
+      qb[method] = jest.fn().mockReturnThis()
+    }
+    qb.getRawOne = jest.fn(() => Promise.resolve(raw))
+    qb.getRawMany = jest.fn(() => Promise.resolve([raw]))
+    return qb
+  }
+
+  it('财务面板应聚合订单域真实金额，无成本权限时成本字段剥离', async () => {
+    ;(orderRepoMocks[0].createQueryBuilder).mockReturnValue(
+      makeFinanceQb({ orderCount: 3, totalOrderBaseAmount: '30000.00', deliveredBaseAmount: '20000.00', netReceivedBaseAmount: '25000.00' }),
+    )
+    ;(orderRepoMocks[1].createQueryBuilder).mockReturnValue(makeFinanceQb({ standard: '24000.00', custom: '6000.00' }))
+    ;(orderRepoMocks[2].createQueryBuilder).mockReturnValue(makeFinanceQb({ due: '500.00', overdue: '300.00' }))
+    ;(orderRepoMocks[3].createQueryBuilder).mockReturnValue(makeFinanceQb({ refund: '200.00' }))
+
+    const vo = await service.getFinance({}, USER_ID)
+
+    expect(vo.orderCount).toBe(3)
+    expect(vo.totalOrderBaseAmount).toBe(30000)
+    expect(vo.standardSkuBaseAmount).toBe(24000)
+    expect(vo.customOemBaseAmount).toBe(6000)
+    expect(vo.deliveredBaseAmount).toBe(20000)
+    expect(vo.netReceivedBaseAmount).toBe(25000)
+    expect(vo.receivableDueBaseAmount).toBe(500)
+    expect(vo.receivableOverdueBaseAmount).toBe(300)
+    expect(vo.refundBaseAmount).toBe(200)
+    // 无成本权限：成本与毛利字段剥离（不返回 0 误导）
+    expect(vo.estimatedProfitBaseAmount).toBeNull()
+    expect(vo.totalCostBaseAmount).toBeNull()
+    // 未查询成本表
+    expect(orderRepoMocks[4].createQueryBuilder).not.toHaveBeenCalled()
+  })
+
+  it('有成本权限时财务面板返回成本毛利聚合与完成度', async () => {
+    permissionService.getUserPermissionCodes.mockResolvedValue(['analytics:dashboard:query', 'analytics:profit:query'])
+    ;(orderRepoMocks[0].createQueryBuilder).mockReturnValue(
+      makeFinanceQb({ orderCount: 4, totalOrderBaseAmount: '40000.00', deliveredBaseAmount: '0', netReceivedBaseAmount: '0' }),
+    )
+    ;(orderRepoMocks[1].createQueryBuilder).mockReturnValue(makeFinanceQb({ standard: '40000.00', custom: '0' }))
+    ;(orderRepoMocks[2].createQueryBuilder).mockReturnValue(makeFinanceQb({ due: '0', overdue: '0' }))
+    ;(orderRepoMocks[3].createQueryBuilder).mockReturnValue(makeFinanceQb({ refund: '0' }))
+    ;(orderRepoMocks[4].createQueryBuilder).mockReturnValue(makeFinanceQb({ estimated: '18000.00', confirmed: '5000.00', costOrders: 2 }))
+
+    const vo = await service.getFinance({}, USER_ID)
+
+    expect(vo.estimatedCostBaseAmount).toBe(18000)
+    expect(vo.confirmedCostBaseAmount).toBe(5000)
+    expect(vo.totalCostBaseAmount).toBe(23000)
+    expect(vo.estimatedProfitBaseAmount).toBe(17000)
+    expect(vo.costCompleteOrderCount).toBe(2)
+    expect(vo.costCompletenessRate).toBeCloseTo(0.5, 4)
+    expect(vo.confirmedCostRatio).toBeCloseTo(0.125, 4)
+  })
+
+  it('逾期应收与退款下钻应返回订单域明细', async () => {
+    const drillQb = (raw: Record<string, unknown>) => {
+      const qb: Record<string, jest.Mock & { getRawMany?: jest.Mock }> = {}
+      for (const method of ['select', 'addSelect', 'where', 'andWhere', 'innerJoin', 'setParameters', 'orderBy', 'addOrderBy', 'offset', 'limit']) {
+        qb[method] = jest.fn().mockReturnThis()
+      }
+      qb.getRawMany = jest.fn(() => Promise.resolve([raw]))
+      return qb
+    }
+    ;(orderRepoMocks[2].createQueryBuilder).mockReturnValue(
+      drillQb({ recordId: 'plan-1', recordNo: 'SO-1 · 尾款', currency: 'USD', baseAmount: '300.00', occurredAt: '2026-12-10', planStatus: 3, totalCount: '1' }),
+    )
+    ;(orderRepoMocks[3].createQueryBuilder).mockReturnValue(
+      drillQb({ recordId: 'refund-1', recordNo: 'SO-1', currency: 'USD', baseAmount: '200.00', occurredAt: new Date('2026-12-12T08:00:00Z'), totalCount: '1' }),
+    )
+
     const receivable = await service.getDrilldown({ metricKey: 'FINANCE_RECEIVABLE_OVERDUE', pageNo: 1, pageSize: 10 }, USER_ID)
+    expect(receivable.total).toBe(1)
+    expect(receivable.list[0]?.recordType).toBe('receivable_plan')
+    expect(receivable.list[0]?.baseAmount).toBe(300)
+
     const refund = await service.getDrilldown({ metricKey: 'FINANCE_REFUND', pageNo: 1, pageSize: 10 }, USER_ID)
-    const mailbox = await service.getDrilldown({ metricKey: 'OPS_MAILBOX_UNHEALTHY', pageNo: 1, pageSize: 10 }, USER_ID)
-    expect(receivable).toEqual({ list: [], total: 0 })
-    expect(refund).toEqual({ list: [], total: 0 })
-    expect(mailbox).toEqual({ list: [], total: 0 })
+    expect(refund.total).toBe(1)
+    expect(refund.list[0]?.recordType).toBe('refund_receipt')
+    expect(refund.list[0]?.baseAmount).toBe(200)
   })
 })

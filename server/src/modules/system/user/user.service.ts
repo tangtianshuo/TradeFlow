@@ -6,7 +6,7 @@
  */
 import { Injectable } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
-import { InjectRepository } from '@nestjs/typeorm'
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
 import * as bcrypt from 'bcryptjs'
 import { In, Like } from 'typeorm'
 import type { DataSource, FindOptionsWhere, Repository } from 'typeorm'
@@ -52,6 +52,7 @@ export class UserService {
     private readonly userSiteScopeRepository: Repository<UserSiteScopeEntity>,
     private readonly configService: ConfigService,
     private readonly systemConfigService: SystemConfigService,
+    @InjectDataSource()
     private readonly dataSource: DataSource,
   ) {}
 

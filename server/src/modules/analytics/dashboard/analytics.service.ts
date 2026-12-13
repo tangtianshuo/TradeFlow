@@ -9,6 +9,19 @@ import { Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import type { ObjectLiteral, Repository, SelectQueryBuilder } from 'typeorm'
 
+import { AnalyticsDrilldownDto, AnalyticsQueryDto } from './dto/analytics.dto'
+import type {
+  AnalyticsAfterSalesSummaryVo,
+  AnalyticsBuyerSourceItemVo,
+  AnalyticsDrilldownRowVo,
+  AnalyticsFinanceVo,
+  AnalyticsFirstResponseMetricsVo,
+  AnalyticsFunnelVo,
+  AnalyticsGscMetricItemVo,
+  AnalyticsLifecycleVo,
+  AnalyticsOpsHealthVo,
+  AnalyticsRepurchaseSummaryVo,
+} from './dto/analytics.dto'
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
 import { CMS_SITE_STATUS, CMS_TLS_STATUS } from '../../cms/cms.constants'
@@ -36,6 +49,18 @@ import { CrmRecommendationTaskEntity } from '../../crm/entities/crm-recommendati
 import { CrmRepurchaseAttributionEntity } from '../../crm/entities/crm-repurchase-attribution.entity'
 import { CrmTodoEntity } from '../../crm/entities/crm-todo.entity'
 import { GrowthGscPageMetricEntity } from '../../growth/entities/growth-gsc-page-metric.entity'
+import { OrderCostItemEntity } from '../../order/entities/order-cost-item.entity'
+import { OrderPaymentReceiptEntity } from '../../order/entities/order-payment-receipt.entity'
+import { OrderReceivablePlanEntity } from '../../order/entities/order-receivable-plan.entity'
+import { OrderSalesOrderItemEntity } from '../../order/entities/order-sales-order-item.entity'
+import { OrderSalesOrderEntity } from '../../order/entities/order-sales-order.entity'
+import {
+  ORDER_COST_STAGE,
+  ORDER_FULFILLMENT_STATUS,
+  ORDER_MAIN_STATUS,
+  ORDER_RECEIPT_TYPE,
+  ORDER_RECEIVABLE_STATUS,
+} from '../../order/order.constants'
 import { UserEntity } from '../../system/entities/user.entity'
 import { PermissionService } from '../../system/permission.service'
 import { SiteScopeService } from '../../system/scope/site-scope.service'
@@ -66,19 +91,6 @@ import { addDays, countRangeDays, enumerateDates, isValidTimezone, safeRatio, to
 import type { AnalyticsWindow } from '../analytics.utils'
 import { AnalyticsErrorCode } from '../error-codes'
 import { ANALYTICS_PERMISSION_CODES } from '../permissions'
-import { AnalyticsDrilldownDto, AnalyticsQueryDto } from './dto/analytics.dto'
-import type {
-  AnalyticsAfterSalesSummaryVo,
-  AnalyticsBuyerSourceItemVo,
-  AnalyticsDrilldownRowVo,
-  AnalyticsFinanceVo,
-  AnalyticsFirstResponseMetricsVo,
-  AnalyticsFunnelVo,
-  AnalyticsGscMetricItemVo,
-  AnalyticsLifecycleVo,
-  AnalyticsOpsHealthVo,
-  AnalyticsRepurchaseSummaryVo,
-} from './dto/analytics.dto'
 
 /** 询盘可核实主来源渠道派生表达式（UTM 快照优先，回落来源类型，无来源落显式 unknown） */
 const BUYER_CHANNEL_EXPR
@@ -122,6 +134,16 @@ export class AnalyticsDashboardService {
     private readonly todoRepo: Repository<CrmTodoEntity>,
     @InjectRepository(GrowthGscPageMetricEntity)
     private readonly gscRepo: Repository<GrowthGscPageMetricEntity>,
+    @InjectRepository(OrderSalesOrderEntity)
+    private readonly orderRepo: Repository<OrderSalesOrderEntity>,
+    @InjectRepository(OrderSalesOrderItemEntity)
+    private readonly orderItemRepo: Repository<OrderSalesOrderItemEntity>,
+    @InjectRepository(OrderReceivablePlanEntity)
+    private readonly planRepo: Repository<OrderReceivablePlanEntity>,
+    @InjectRepository(OrderPaymentReceiptEntity)
+    private readonly receiptRepo: Repository<OrderPaymentReceiptEntity>,
+    @InjectRepository(OrderCostItemEntity)
+    private readonly costItemRepo: Repository<OrderCostItemEntity>,
     private readonly siteScopeService: SiteScopeService,
     private readonly permissionService: PermissionService,
   ) {}
@@ -425,50 +447,142 @@ export class AnalyticsDashboardService {
     const window = this.resolveWindow(dto)
     const scope = await this.resolveScope(userId, dto)
 
-    const wonRow = this.isScopeEmpty(scope)
-      ? null
-      : await this.withOwnerScope(
-          this.withSiteScope(
-            this.activityLogRepo
-              .createQueryBuilder('log')
-              .innerJoin(CrmOpportunityEntity, 'opp', 'opp.id = log.opportunityId AND opp.deletedAt IS NULL')
-              .select('COUNT(DISTINCT log.opportunityId)', 'orderCount')
-              .where('log.deletedAt IS NULL')
-              .andWhere('log.activityType = :stageChangedType')
-              .andWhere('log.metadata ->> \'nextStage\' = :wonStageKey')
-              .andWhere('log.occurredAt >= :windowStart AND log.occurredAt < :windowEnd')
-              .setParameters({
-                stageChangedType: 'OPPORTUNITY_STAGE_CHANGED',
-                wonStageKey: String(CRM_OPPORTUNITY_STAGE.WON),
-                windowStart: window.startAt,
-                windowEnd: window.endAt,
-              }),
-            'opp.originSiteId',
-            scope,
-          ),
-          'opp.ownerId',
-          scope,
-        ).getRawOne<Record<string, unknown>>()
-
     const hasProfitAccess = await this.hasProfitAccess(userId)
+    if (this.isScopeEmpty(scope)) {
+      return this.buildEmptyFinance(hasProfitAccess)
+    }
 
-    // order 模块接入前：金额类指标以 0 呈现（无 FX 换算事实源，严禁以商机估算额冒算本位币金额）；
-    // 成交订单数以「商机推进至成交」活动日志为可核实事实源
-    const orderCount = toNumber(wonRow?.orderCount)
-    const totalOrderBaseAmount = 0
-    const totalCostBaseAmount = 0
+    // 订单域事实源聚合：金额只认订单 / 资金 / 成本记录，不以商机估算额冒算本位币金额。
+    // 口径：成交=窗口内转单订单（转单幂等为唯一入口）；已交付=窗口订单中履约全部完成的金额；
+    // 净实收=窗口订单累计收款-退款；应收到期/逾期=scope 内未结清计划按到期日分档（时点值，不随窗口变化）；
+    // 退款=窗口订单的退款流水；成本=窗口订单的成本行按阶段汇总
+    const todayStr = new Date().toISOString().slice(0, 10)
+    const baseParams = {
+      cancelledStatus: ORDER_MAIN_STATUS.CANCELLED,
+      windowStart: window.startAt,
+      windowEnd: window.endAt,
+    }
+
+    const [orderRow, splitRow, planRow, refundRow, costRow] = await Promise.all([
+      this.withOwnerScope(
+        this.withSiteScope(
+          this.orderRepo.createQueryBuilder('o')
+            .select('COUNT(*)', 'orderCount')
+            .addSelect('COALESCE(SUM(o.totalBaseAmount), 0)', 'totalOrderBaseAmount')
+            .addSelect(
+              `COALESCE(SUM(CASE WHEN o.fulfillmentStatus = ${ORDER_FULFILLMENT_STATUS.DELIVERED} THEN o.totalBaseAmount ELSE 0 END), 0)`,
+              'deliveredBaseAmount',
+            )
+            .addSelect('COALESCE(SUM(o.paidAmount - o.refundedAmount), 0)', 'netReceivedBaseAmount')
+            .where('o.deletedAt IS NULL')
+            .andWhere('o.orderStatus <> :cancelledStatus')
+            .andWhere('o.createTime >= :windowStart AND o.createTime < :windowEnd')
+            .setParameters(baseParams),
+          'o.siteId',
+          scope,
+        ),
+        'COALESCE(o.ownerId, o.creator)',
+        scope,
+      ).getRawOne<Record<string, unknown>>(),
+      this.withOwnerScope(
+        this.withSiteScope(
+          this.orderItemRepo.createQueryBuilder('oi')
+            .select(`COALESCE(SUM(CASE WHEN oi.isCustom THEN 0 ELSE oi.lineAmount * o.fxRate END), 0)`, 'standard')
+            .addSelect(`COALESCE(SUM(CASE WHEN oi.isCustom THEN oi.lineAmount * o.fxRate ELSE 0 END), 0)`, 'custom')
+            .innerJoin(
+              OrderSalesOrderEntity,
+              'o',
+              'o.id = oi.orderId AND o.deletedAt IS NULL AND o.orderStatus <> :cancelledStatus '
+              + 'AND o.createTime >= :windowStart AND o.createTime < :windowEnd',
+            )
+            .setParameters(baseParams),
+          'o.siteId',
+          scope,
+        ),
+        'COALESCE(o.ownerId, o.creator)',
+        scope,
+      ).getRawOne<Record<string, unknown>>(),
+      this.withOwnerScope(
+        this.withSiteScope(
+          this.planRepo.createQueryBuilder('p')
+            .select(
+              `COALESCE(SUM(p.expectedAmount - p.allocatedAmount) FILTER (WHERE p.status <> ${ORDER_RECEIVABLE_STATUS.SETTLED} AND p.dueDate <= :todayStr), 0)`,
+              'due',
+            )
+            .addSelect(
+              `COALESCE(SUM(p.expectedAmount - p.allocatedAmount) FILTER (WHERE p.status <> ${ORDER_RECEIVABLE_STATUS.SETTLED} AND p.dueDate < :todayStr), 0)`,
+              'overdue',
+            )
+            .innerJoin(OrderSalesOrderEntity, 'o', 'o.id = p.orderId AND o.deletedAt IS NULL AND o.orderStatus <> :cancelledStatus')
+            .where('p.deletedAt IS NULL')
+            .setParameters({ ...baseParams, todayStr }),
+          'o.siteId',
+          scope,
+        ),
+        'COALESCE(o.ownerId, o.creator)',
+        scope,
+      ).getRawOne<Record<string, unknown>>(),
+      this.withOwnerScope(
+        this.withSiteScope(
+          this.receiptRepo.createQueryBuilder('r')
+            .select('COALESCE(SUM(r.baseAmount), 0)', 'refund')
+            .innerJoin(
+              OrderSalesOrderEntity,
+              'o',
+              'o.id = r.orderId AND o.deletedAt IS NULL AND o.orderStatus <> :cancelledStatus '
+              + 'AND o.createTime >= :windowStart AND o.createTime < :windowEnd',
+            )
+            .where('r.deletedAt IS NULL')
+            .andWhere('r.receiptType = :refundType')
+            .setParameters({ ...baseParams, refundType: ORDER_RECEIPT_TYPE.REFUND }),
+          'o.siteId',
+          scope,
+        ),
+        'COALESCE(o.ownerId, o.creator)',
+        scope,
+      ).getRawOne<Record<string, unknown>>(),
+      hasProfitAccess
+        ? this.withOwnerScope(
+            this.withSiteScope(
+              this.costItemRepo.createQueryBuilder('c')
+                .select(`COALESCE(SUM(CASE WHEN c.costStage = ${ORDER_COST_STAGE.ESTIMATED} THEN c.baseAmount ELSE 0 END), 0)`, 'estimated')
+                .addSelect(`COALESCE(SUM(CASE WHEN c.costStage = ${ORDER_COST_STAGE.CONFIRMED} THEN c.baseAmount ELSE 0 END), 0)`, 'confirmed')
+                .addSelect('COUNT(DISTINCT c.orderId)', 'costOrders')
+                .innerJoin(
+                  OrderSalesOrderEntity,
+                  'o',
+                  'o.id = c.orderId AND o.deletedAt IS NULL AND o.orderStatus <> :cancelledStatus '
+                  + 'AND o.createTime >= :windowStart AND o.createTime < :windowEnd',
+                )
+                .where('c.deletedAt IS NULL')
+                .setParameters(baseParams),
+              'o.siteId',
+              scope,
+            ),
+            'COALESCE(o.ownerId, o.creator)',
+            scope,
+          ).getRawOne<Record<string, unknown>>()
+        : Promise.resolve(null),
+    ])
+
+    const orderCount = toNumber(orderRow?.orderCount)
+    const totalOrderBaseAmount = toNumber(orderRow?.totalOrderBaseAmount)
+    const estimatedCostBaseAmount = toNumber(costRow?.estimated)
+    const confirmedCostBaseAmount = toNumber(costRow?.confirmed)
+    const totalCostBaseAmount = estimatedCostBaseAmount + confirmedCostBaseAmount
+    const costCompleteOrderCount = toNumber(costRow?.costOrders)
 
     const finance: AnalyticsFinanceVo = {
       baseCurrency: ANALYTICS_BASE_CURRENCY,
       orderCount,
       totalOrderBaseAmount,
-      standardSkuBaseAmount: 0,
-      customOemBaseAmount: 0,
-      deliveredBaseAmount: 0,
-      netReceivedBaseAmount: 0,
-      receivableDueBaseAmount: 0,
-      receivableOverdueBaseAmount: 0,
-      refundBaseAmount: 0,
+      standardSkuBaseAmount: toNumber(splitRow?.standard),
+      customOemBaseAmount: toNumber(splitRow?.custom),
+      deliveredBaseAmount: toNumber(orderRow?.deliveredBaseAmount),
+      netReceivedBaseAmount: toNumber(orderRow?.netReceivedBaseAmount),
+      receivableDueBaseAmount: toNumber(planRow?.due),
+      receivableOverdueBaseAmount: toNumber(planRow?.overdue),
+      refundBaseAmount: toNumber(refundRow?.refund),
     }
 
     if (!hasProfitAccess) {
@@ -485,12 +599,39 @@ export class AnalyticsDashboardService {
 
     finance.estimatedProfitBaseAmount = totalOrderBaseAmount - totalCostBaseAmount
     finance.estimatedMarginRate = safeRatio(totalOrderBaseAmount - totalCostBaseAmount, totalOrderBaseAmount)
-    finance.confirmedCostBaseAmount = 0
-    finance.estimatedCostBaseAmount = 0
+    finance.confirmedCostBaseAmount = confirmedCostBaseAmount
+    finance.estimatedCostBaseAmount = estimatedCostBaseAmount
     finance.totalCostBaseAmount = totalCostBaseAmount
-    finance.costCompleteOrderCount = 0
-    finance.costCompletenessRate = safeRatio(0, orderCount)
-    finance.confirmedCostRatio = safeRatio(0, orderCount)
+    finance.costCompleteOrderCount = costCompleteOrderCount
+    finance.costCompletenessRate = safeRatio(costCompleteOrderCount, orderCount)
+    finance.confirmedCostRatio = safeRatio(confirmedCostBaseAmount, totalOrderBaseAmount)
+    return finance
+  }
+
+  /** 范围为空时的财务面板空结果（结构完整、金额为零，成本字段按权限剥离） */
+  private buildEmptyFinance(hasProfitAccess: boolean): AnalyticsFinanceVo {
+    const finance: AnalyticsFinanceVo = {
+      baseCurrency: ANALYTICS_BASE_CURRENCY,
+      orderCount: 0,
+      totalOrderBaseAmount: 0,
+      standardSkuBaseAmount: 0,
+      customOemBaseAmount: 0,
+      deliveredBaseAmount: 0,
+      netReceivedBaseAmount: 0,
+      receivableDueBaseAmount: 0,
+      receivableOverdueBaseAmount: 0,
+      refundBaseAmount: 0,
+    }
+    if (!hasProfitAccess) {
+      finance.estimatedProfitBaseAmount = null
+      finance.estimatedMarginRate = null
+      finance.confirmedCostBaseAmount = null
+      finance.estimatedCostBaseAmount = null
+      finance.totalCostBaseAmount = null
+      finance.costCompleteOrderCount = null
+      finance.costCompletenessRate = null
+      finance.confirmedCostRatio = null
+    }
     return finance
   }
 
@@ -707,9 +848,9 @@ export class AnalyticsDashboardService {
       case 'FINANCE_ORDER':
         return this.drillOpportunities(scope, window, skip, dto.pageSize, { quotedOnly: false, wonOnly: false, viaWonLog: true, userId })
       case 'FINANCE_RECEIVABLE_OVERDUE':
+        return this.drillOverdueReceivables(scope, skip, dto.pageSize)
       case 'FINANCE_REFUND':
-        // order 模块未接入：无应收/退款事实源，返回空页
-        return { list: [], total: 0 }
+        return this.drillRefunds(scope, window, skip, dto.pageSize)
       // ===== 售后与复购下钻 =====
       case 'LIFECYCLE_AFTER_SALES_OPEN':
         return this.drillOpenAfterSalesIssues(scope, skip, dto.pageSize)
@@ -724,6 +865,102 @@ export class AnalyticsDashboardService {
           code: AnalyticsErrorCode.ANALYTICS_DRILLDOWN_METRIC_UNKNOWN,
         })
     }
+  }
+
+  /** 逾期应收节点下钻：scope 内进行中订单的未结清计划，按到期日升序 */
+  private async drillOverdueReceivables(
+    scope: AnalyticsScope,
+    skip: number,
+    pageSize: number,
+  ): Promise<PageResult<AnalyticsDrilldownRowVo>> {
+    const todayStr = new Date().toISOString().slice(0, 10)
+    const qb = this.planRepo
+      .createQueryBuilder('p')
+      .innerJoin(OrderSalesOrderEntity, 'o', 'o.id = p.orderId AND o.deletedAt IS NULL AND o.orderStatus <> :cancelledStatus')
+      .select('p.id', 'recordId')
+      .addSelect('CONCAT(o.orderNo, \' · \', p.phaseName)', 'recordNo')
+      .addSelect('o.siteId', 'siteId')
+      .addSelect('o.currency', 'currency')
+      .addSelect('(p.expectedAmount - p.allocatedAmount)', 'baseAmount')
+      .addSelect('p.dueDate', 'occurredAt')
+      .addSelect('o.ownerId', 'ownerId')
+      .addSelect('p.status', 'planStatus')
+      .addSelect('COUNT(*) OVER()', 'totalCount')
+      .where('p.deletedAt IS NULL')
+      .andWhere(`p.status <> ${ORDER_RECEIVABLE_STATUS.SETTLED}`)
+      .andWhere('p.dueDate < :todayStr')
+      .setParameters({ cancelledStatus: ORDER_MAIN_STATUS.CANCELLED, todayStr })
+      .orderBy('p.dueDate', 'ASC')
+      .addOrderBy('p.id', 'ASC')
+      .offset(skip)
+      .limit(pageSize)
+
+    const rows = await this.withOwnerScope(
+      this.withSiteScope(qb, 'o.siteId', scope),
+      'COALESCE(o.ownerId, o.creator)',
+      scope,
+    ).getRawMany<Record<string, unknown>>()
+    return this.wrapDrilldownPage(rows, row => ({
+      recordId: toText(row.recordId),
+      recordNo: toText(row.recordNo),
+      recordType: 'receivable_plan',
+      siteId: toText(row.siteId) || null,
+      currency: toText(row.currency),
+      baseAmount: toNumber(row.baseAmount),
+      occurredAt: row.occurredAt ? toTimestampMs(row.occurredAt) : null,
+      statusLabel: `未结清（状态 ${toText(row.planStatus)}）`,
+      routeName: ANALYTICS_DRILLDOWN_ROUTE_NAMES.FINANCE_RECEIVABLE_OVERDUE,
+      routeQuery: null,
+    }))
+  }
+
+  /** 退款流水下钻：窗口内转单订单的退款记录，按退款时间倒序 */
+  private async drillRefunds(
+    scope: AnalyticsScope,
+    window: AnalyticsWindow,
+    skip: number,
+    pageSize: number,
+  ): Promise<PageResult<AnalyticsDrilldownRowVo>> {
+    const qb = this.receiptRepo
+      .createQueryBuilder('r')
+      .innerJoin(OrderSalesOrderEntity, 'o', 'o.id = r.orderId AND o.deletedAt IS NULL AND o.orderStatus <> :cancelledStatus')
+      .select('r.id', 'recordId')
+      .addSelect('o.orderNo', 'recordNo')
+      .addSelect('o.siteId', 'siteId')
+      .addSelect('r.currency', 'currency')
+      .addSelect('r.baseAmount', 'baseAmount')
+      .addSelect('r.receivedAt', 'occurredAt')
+      .addSelect('COUNT(*) OVER()', 'totalCount')
+      .where('r.deletedAt IS NULL')
+      .andWhere(`r.receiptType = ${ORDER_RECEIPT_TYPE.REFUND}`)
+      .andWhere('o.createTime >= :windowStart AND o.createTime < :windowEnd')
+      .setParameters({
+        cancelledStatus: ORDER_MAIN_STATUS.CANCELLED,
+        windowStart: window.startAt,
+        windowEnd: window.endAt,
+      })
+      .orderBy('r.receivedAt', 'DESC')
+      .addOrderBy('r.id', 'ASC')
+      .offset(skip)
+      .limit(pageSize)
+
+    const rows = await this.withOwnerScope(
+      this.withSiteScope(qb, 'o.siteId', scope),
+      'COALESCE(o.ownerId, o.creator)',
+      scope,
+    ).getRawMany<Record<string, unknown>>()
+    return this.wrapDrilldownPage(rows, row => ({
+      recordId: toText(row.recordId),
+      recordNo: toText(row.recordNo),
+      recordType: 'refund_receipt',
+      siteId: toText(row.siteId) || null,
+      currency: toText(row.currency),
+      baseAmount: toNumber(row.baseAmount),
+      occurredAt: row.occurredAt ? toTimestampMs(row.occurredAt) : null,
+      statusLabel: '退款支出',
+      routeName: ANALYTICS_DRILLDOWN_ROUTE_NAMES.FINANCE_REFUND,
+      routeQuery: null,
+    }))
   }
 
   /** TLS 证书异常/临期域名下钻 */
