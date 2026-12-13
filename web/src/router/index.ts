@@ -10,10 +10,15 @@ import type { RouteRecordRaw } from 'vue-router'
 
 import DefaultLayout from '@/layouts/default/index.vue'
 
+import { analyticsRoutes } from './modules/analytics'
 import { cmsRoutes } from './modules/cms'
+import { crmRoutes } from './modules/crm'
 import { demoRoutes } from './modules/demo'
 import { growthRoutes } from './modules/growth'
 import { homeRoutes } from './modules/home'
+import { mailRoutes } from './modules/mail'
+import { notificationRoutes } from './modules/notification'
+import { orderRoutes } from './modules/order'
 import { pimRoutes } from './modules/pim'
 import { profileRoutes } from './modules/profile'
 import { systemRoutes } from './modules/system'
@@ -43,6 +48,11 @@ export const layoutChildren: RouteRecordRaw[] = [
   ...pimRoutes,
   ...cmsRoutes,
   ...growthRoutes,
+  ...crmRoutes,
+  ...mailRoutes,
+  ...orderRoutes,
+  ...notificationRoutes,
+  ...analyticsRoutes,
   ...systemRoutes,
   ...demoRoutes,
   ...profileRoutes,
