@@ -37,10 +37,11 @@ else
   echo "警告：未找到本地存储目录 ${STORAGE_ROOT}，若使用独立 S3/OSS 请确保对象存储跨区/快照备份已启用"
 fi
 
-echo "== [3/3] 生成备份校验清单 =="
-sha256sum "${TARGET_DIR}/postgres_${DB_DATABASE}.dump" > "${TARGET_DIR}/SHA256SUMS" 2>/dev/null || shasum -a 256 "${TARGET_DIR}/postgres_${DB_DATABASE}.dump" > "${TARGET_DIR}/SHA256SUMS"
-if [ -f "${TARGET_DIR}/storage.tar.gz" ]; then
-  sha256sum "${TARGET_DIR}/storage.tar.gz" >> "${TARGET_DIR}/SHA256SUMS" 2>/dev/null || shasum -a 256 "${TARGET_DIR}/storage.tar.gz" >> "${TARGET_DIR}/SHA256SUMS"
-fi
+echo "== [3/3] 生成备份校验清单（相对文件名，迁移目录/节点后仍可校验本次备份） =="
+(cd "$TARGET_DIR" \
+  && (sha256sum "postgres_${DB_DATABASE}.dump" > SHA256SUMS 2>/dev/null || shasum -a 256 "postgres_${DB_DATABASE}.dump" > SHA256SUMS) \
+  && if [ -f storage.tar.gz ]; then
+    (sha256sum storage.tar.gz >> SHA256SUMS 2>/dev/null || shasum -a 256 storage.tar.gz >> SHA256SUMS)
+  fi)
 
 echo "备份完成：${TARGET_DIR}"

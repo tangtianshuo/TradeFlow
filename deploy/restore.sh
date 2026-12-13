@@ -41,13 +41,18 @@ if [ ! -f "$DUMP_FILE" ]; then
 fi
 
 echo "== [1/4] 强制暂停 Worker 对外投递开关 (WORKER_PAUSE_OUTBOUND=true) =="
-if [ -f "$ENV_FILE" ]; then
-  if grep -q '^WORKER_PAUSE_OUTBOUND=' "$ENV_FILE"; then
-    sed -i.bak 's/^WORKER_PAUSE_OUTBOUND=.*/WORKER_PAUSE_OUTBOUND=true/' "$ENV_FILE"
-  else
-    echo "WORKER_PAUSE_OUTBOUND=true" >> "$ENV_FILE"
-  fi
+# fail-closed：无法确认暂停已生效时明确停止，绝不在投递状态未知的情况下继续恢复
+if [ ! -f "$ENV_FILE" ]; then
+  echo "错误：环境文件 ${ENV_FILE} 不存在，无法写入暂停开关。" >&2
+  echo "请先手动停止全部 Worker 进程（或补齐环境文件后重试），确认对外投递已暂停后再执行恢复。" >&2
+  exit 1
 fi
+if grep -q '^WORKER_PAUSE_OUTBOUND=' "$ENV_FILE"; then
+  sed -i.bak 's/^WORKER_PAUSE_OUTBOUND=.*/WORKER_PAUSE_OUTBOUND=true/' "$ENV_FILE"
+else
+  echo "WORKER_PAUSE_OUTBOUND=true" >> "$ENV_FILE"
+fi
+echo "已写入暂停开关。请确认 Worker 已重启并处于暂停状态（日志应出现「对外投递通道已暂停」）后再继续。" 
 
 echo "== [2/4] 校验备份 SHA256 =="
 if [ -f "${BACKUP_DIR}/SHA256SUMS" ]; then
