@@ -12,14 +12,16 @@
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import sys
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 
 BASE = (sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8080').rstrip('/')
-API = f'{BASE}/api'
+STOREFRONT = os.environ.get('UAT_STOREFRONT_URL', 'http://localhost:3100').rstrip('/')
 SIGN_SECRET = 'dev-sign-secret'   # 与 UAT server.env 的 SIGNATURE_SECRET 一致
 SEED_USER = ('admin', 'admin123')
 SITE_HOST = 'uat-demo.tradeflow.local'
@@ -174,12 +176,18 @@ def main():
             'skuCode': 'SKU-UAT-001-A',
             'nameI18n': {'en': 'Standard', 'zh-CN': '标准版'},
             'unit': 'PCS',
+            'status': 1,
         }, token=token)
         sku_created = body.get('data')
         sku_id = sku_created.get('id') if isinstance(sku_created, dict) else sku_created
         check('创建 SKU（非停用规格）', status == 200 and bool(sku_id), f'HTTP {status} code={body.get("code")} msg={body.get("message")}')
     else:
-        check('创建 SKU（复用已有 SKU）', True, f'复用 {existing_sku["id"]}')
+        sku_id = existing_sku['id']
+        if existing_sku.get('status') == 0 and existing_sku.get('productId') == product_id:
+            status, body = request('PUT', f'/api/pim/skus/{sku_id}/status', {'status': 1}, token=token)
+            check('上架历史 UAT 草稿 SKU', status == 200 and body.get('code') == 0)
+        else:
+            check('复用本商品的已上架 SKU', existing_sku.get('status') == 1 and existing_sku.get('productId') == product_id)
 
     status, body = request('POST', '/api/pim/site-products/batch-assign', {
         'siteId': site_id,
@@ -196,7 +204,28 @@ def main():
           f'联检 {len(items)} 项，阻塞未过：{[(i.get("key"), i.get("message")) for i in blocking_failed]}')
 
     status, body = request('POST', f'/api/cms/sites/{site_id}/publish', {'skipMailRouteCheck': True, 'releaseNote': 'UAT 冒烟发布'}, token=token)
-    check('站点发布（快照冻结）', status == 200, f'HTTP {status} code={body.get("code")} msg={body.get("message")}')
+    published = body.get('data') or {}
+    task_id = published.get('outboxTaskId')
+    release_id = (published.get('release') or {}).get('id')
+    check('站点发布（快照冻结）', status == 200 and bool(task_id and release_id),
+          f'HTTP {status} code={body.get("code")} msg={body.get("message")}')
+
+    # 等待本次快照真正生效，防止 SSR 读取上一版页面。
+    deadline = time.monotonic() + 30
+    task_ok = False
+    while task_id and release_id and time.monotonic() < deadline:
+        status, body = request('GET', f'/api/system/outbox/tasks/{task_id}', token=token)
+        task = body.get('data') or {}
+        payload = task.get('payload') or {}
+        if (status == 200 and task.get('status') == 2 and task.get('id') == task_id
+                and task.get('taskType') == 'cms.site.publish' and payload.get('siteId') == site_id
+                and payload.get('releaseId') == release_id):
+            task_ok = True
+            break
+        time.sleep(1)
+    check('Worker 消费本次站点发布任务', task_ok, f'发布任务 {task_id} 未确认成功，版本 {release_id}')
+    if not task_ok:
+        return finish()
 
     status, body = request('PUT', f'/api/cms/sites/{site_id}/status', {'status': 1}, token=token)
     check('站点启用（草稿 → 启用）', status == 200, f'HTTP {status} code={body.get("code")} msg={body.get("message")}')
@@ -212,7 +241,7 @@ def main():
 
     import urllib.request as _ur
     try:
-        req = _ur.Request(f'http://localhost:3100/', headers={'Host': SITE_HOST})
+        req = _ur.Request(f'{STOREFRONT}/', headers={'Host': SITE_HOST})
         with _ur.urlopen(req, timeout=20) as resp:
             html = resp.read().decode()
         ssr_ok = resp.status == 200 and ('UAT Demo Store' in html or 'UAT 验收站' in html)
@@ -221,7 +250,28 @@ def main():
         check('Storefront SSR 首页渲染（按 Host）', False, f'HTTP {exc.code}')
 
     # ---- 8. 公开询盘受理（幂等） ----
-    idem = f'uat-smoke-{int(time.time())}'
+    status, body = request('GET', f'/api/public/storefront/products?siteId={site_id}&pageNo=1&pageSize=20&keyword=SKU-UAT-001&locale=en',
+                           host_header=SITE_HOST)
+    catalog = (body.get('data') or {}).get('list') or []
+    product = next((p for p in catalog if p.get('productId') == product_id), {})
+    sku = next((s for s in product.get('skus', []) if s.get('id') == sku_id), {})
+    catalog_ok = (status == 200 and bool(product_id and sku_id) and sku.get('skuCode') == 'SKU-UAT-001-A'
+                  and bool(product.get('siteSlug') and (product.get('titleI18n') or {}).get('en')))
+    check('公开目录返回真实商品与可询盘 SKU', catalog_ok, f'HTTP {status} code={body.get("code")}')
+    if not catalog_ok:
+        return finish()
+    slug = urllib.parse.quote(product['siteSlug'], safe='')
+    for path, label in [('/products', '商品列表'), (f'/products/{slug}', '商品详情')]:
+        try:
+            req = _ur.Request(f'{STOREFRONT}{path}', headers={'Host': SITE_HOST})
+            with _ur.urlopen(req, timeout=20) as resp:
+                html = resp.read().decode().split('</main>')[0]
+            check(f'Storefront SSR {label}展示标题与 SKU', resp.status == 200 and 'SKU-UAT-001-A' in html
+                  and product['titleI18n']['en'] in html, f'HTTP {resp.status}')
+        except urllib.error.URLError as exc:
+            check(f'Storefront SSR {label}展示标题与 SKU', False, str(exc))
+
+    idem = f'uat-smoke-{secrets.token_hex(12)}'
     inquiry_body = {
         'siteId': site_id,
         'submissionKey': idem,
@@ -229,33 +279,30 @@ def main():
         'email': 'uat-buyer@example.com',
         'companyName': 'UAT Demo Ltd',
         'countryCode': 'US',
-        'items': [{'skuCode': 'SKU-UAT-001-A', 'productName': 'UAT Demo Product', 'quantity': 100}],
+        'items': [{'productId': product['productId'], 'skuId': sku['id'], 'quantity': 100}],
     }
     status, body = request('POST', '/api/public/crm/inquiries', inquiry_body, host_header=SITE_HOST)
     first = body.get('data') or {}
-    check('公开询盘受理', status == 200 and bool(first), f'HTTP {status} code={body.get("code")} msg={body.get("message")}')
+    inquiry_id = first.get('inquiryId')
+    inquiry_no = first.get('inquiryNo')
+    check('公开询盘受理', status == 200 and bool(inquiry_id and inquiry_no), f'HTTP {status} code={body.get("code")} msg={body.get("message")}')
 
     status, body = request('POST', '/api/public/crm/inquiries', inquiry_body, host_header=SITE_HOST)
     again = body.get('data') or {}
-    same = first and (again.get('inquiryId') or again.get('id') or again.get('code')) == (first.get('inquiryId') or first.get('id') or first.get('code'))
+    same = bool(inquiry_id and inquiry_no) and again.get('inquiryId') == inquiry_id and again.get('inquiryNo') == inquiry_no
     check('询盘幂等重放（同键返回原结果）', status == 200 and same, f'HTTP {status} code={body.get("code")}')
+    if not same:
+        return finish()
 
-    # ---- 9. Outbox 任务生产与 Worker 消费 ----
-    deadline = time.time() + 30
-    task_ok = False
-    task_detail = '30 秒内未观察到已消费任务'
-    while time.time() < deadline:
-        status, body = request('GET', '/api/system/outbox/tasks?pageNo=1&pageSize=20', token=token)
-        data = body.get('data') or {}
-        rows = data.get('list') or data.get('items') or (data if isinstance(data, list) else [])
-        done = [r for r in rows if r.get('status') == 2]
-        if done:
-            task_ok = True
-            types = sorted({str(r.get('taskType')) for r in done})
-            task_detail = f'已消费成功 {len(done)} 条：{types}'
-            break
-        time.sleep(2)
-    check('Outbox 任务经 Worker 消费成功', task_ok, task_detail)
+    # ---- 9. 后台核对本次询盘快照 ----
+    status, body = request('GET', f'/api/crm/inquiries/{inquiry_id}', token=token)
+    inquiry = body.get('data') or {}
+    lines = inquiry.get('items') or []
+    snapshot_ok = (status == 200 and inquiry.get('siteId') == site_id and inquiry.get('inquiryNo') == inquiry_no
+                   and len(lines) == 1 and lines[0].get('productId') == product_id and lines[0].get('skuId') == sku_id
+                   and lines[0].get('quantity') == 100 and bool(lines[0].get('skuVersionId'))
+                   and lines[0].get('skuCodeSnapshot') == sku['skuCode'])
+    check('本次询盘的站点、商品、规格版本与数量', snapshot_ok, f'询盘 {inquiry_no} 未匹配预期快照')
 
     # ---- 10. 经营看板 ----
     status, body = request('GET', '/api/analytics/ops-health', token=token)
