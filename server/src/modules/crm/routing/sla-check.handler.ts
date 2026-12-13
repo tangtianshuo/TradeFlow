@@ -176,7 +176,10 @@ export class CrmSlaCheckHandler implements OutboxTaskHandler {
     now: Date,
     bucket: string,
   ): Promise<boolean> {
+    // 调用方已在扫描循环过滤无负责人的记录，此处断言非空以便条件更新锁定原负责人
     const previousOwnerId = inquiry.ownerId
+    if (!previousOwnerId)
+      return false
     const nextRoute = await this.routingService.resolveRouting({
       siteId: inquiry.siteId,
       locale: inquiry.locale,
@@ -189,21 +192,34 @@ export class CrmSlaCheckHandler implements OutboxTaskHandler {
       ? CRM_ASSIGNMENT_STATUS.PENDING_ACCEPT
       : CRM_ASSIGNMENT_STATUS.UNASSIGNED
 
-    await this.dataSource.transaction(async (manager) => {
+    const reassigned = await this.dataSource.transaction(async (manager): Promise<boolean> => {
       const txInqRepo = manager.getRepository(CrmInquiryEntity)
       const txOppRepo = manager.getRepository(CrmOpportunityEntity)
       const txTodoRepo = manager.getRepository(CrmTodoEntity)
       const txLogRepo = manager.getRepository(CrmActivityLogEntity)
 
       const deadlines = await this.routingService.computeDeadlines(inquiry.siteId, now, manager)
-      await txInqRepo.update(
-        { id: inquiry.id },
+
+      // 条件更新防并发覆盖：仅当记录仍是扫描时所见状态（原负责人 + 待接单）才改派。
+      // 期间销售已认领或已被人工改派的，affected=0，本次自动改派放弃
+      const claim = await txInqRepo.update(
+        {
+          id: inquiry.id,
+          ownerId: previousOwnerId,
+          assignmentStatus: CRM_ASSIGNMENT_STATUS.PENDING_ACCEPT,
+        },
         {
           ownerId: nextOwnerId,
           assignmentStatus: nextStatus,
           acceptDeadlineAt: deadlines.acceptDeadlineAt,
         },
       )
+      if ((claim.affected ?? 0) === 0) {
+        this.logger.log(
+          `接单超时改派放弃：记录已被并发变更（可能已认领）[inquiryId=${inquiry.id}, previousOwner=${previousOwnerId}]`,
+        )
+        return false
+      }
 
       if (inquiry.opportunityId && nextOwnerId) {
         await txOppRepo.update({ id: inquiry.opportunityId }, { ownerId: nextOwnerId })
@@ -235,7 +251,12 @@ export class CrmSlaCheckHandler implements OutboxTaskHandler {
           occurredAt: now,
         }),
       )
+      return true
     })
+
+    // 放弃改派时不给新负责人发改派通知；扫描循环仍会按超时口径催办当前负责人
+    if (!reassigned)
+      return false
 
     if (nextOwnerId) {
       await this.safeNotify({

@@ -9,7 +9,7 @@ import { ConfigService } from '@nestjs/config'
 import { InjectRepository } from '@nestjs/typeorm'
 import * as bcrypt from 'bcryptjs'
 import { In, Like } from 'typeorm'
-import type { FindOptionsWhere, Repository } from 'typeorm'
+import type { DataSource, FindOptionsWhere, Repository } from 'typeorm'
 
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
@@ -52,6 +52,7 @@ export class UserService {
     private readonly userSiteScopeRepository: Repository<UserSiteScopeEntity>,
     private readonly configService: ConfigService,
     private readonly systemConfigService: SystemConfigService,
+    private readonly dataSource: DataSource,
   ) {}
 
   /** 分页查询（账号 / 昵称模糊、状态与部门精确过滤；部门名与岗位以两笔批量查询补全，避免 N+1） */
@@ -191,39 +192,47 @@ export class UserService {
       })
     }
 
-    const existing = await this.userSiteScopeRepository.find({ where: { userId } })
-    const existingMap = new Map(existing.map(row => [row.siteId, row]))
+    // 事务 + 行锁串行化同一用户的授权替换：并发提交各自完整生效（后写覆盖），
+    // 中途失败整体回滚，旧授权完整保留，杜绝多步读写交织留下混合授权
+    await this.dataSource.transaction(async (manager) => {
+      const txScopeRepo = manager.getRepository(UserSiteScopeEntity)
+      const existing = await txScopeRepo.find({
+        where: { userId },
+        lock: { mode: 'pessimistic_write' },
+      })
+      const existingMap = new Map(existing.map(row => [row.siteId, row]))
 
-    const toRemove = existing.filter(row => !targetSiteIds.has(row.siteId))
-    if (toRemove.length > 0)
-      await this.userSiteScopeRepository.softRemove(toRemove)
+      const toRemove = existing.filter(row => !targetSiteIds.has(row.siteId))
+      if (toRemove.length > 0)
+        await txScopeRepo.softRemove(toRemove)
 
-    const defaultSiteId = dto.defaultSiteId ?? null
-    const toSave: UserSiteScopeEntity[] = []
+      const defaultSiteId = dto.defaultSiteId ?? null
+      const toSave: UserSiteScopeEntity[] = []
 
-    for (const siteId of targetSiteIds) {
-      const isDefault = defaultSiteId === siteId
-      const current = existingMap.get(siteId)
-      if (current) {
-        current.isDefault = isDefault
-        if (dto.remark !== undefined)
-          current.remark = dto.remark ?? null
-        toSave.push(current)
+      for (const siteId of targetSiteIds) {
+        const isDefault = defaultSiteId === siteId
+        const current = existingMap.get(siteId)
+        if (current) {
+          current.isDefault = isDefault
+          if (dto.remark !== undefined)
+            current.remark = dto.remark ?? null
+          toSave.push(current)
+        }
+        else {
+          toSave.push(
+            txScopeRepo.create({
+              userId,
+              siteId,
+              isDefault,
+              remark: dto.remark ?? null,
+            }),
+          )
+        }
       }
-      else {
-        toSave.push(
-          this.userSiteScopeRepository.create({
-            userId,
-            siteId,
-            isDefault,
-            remark: dto.remark ?? null,
-          }),
-        )
-      }
-    }
 
-    if (toSave.length > 0)
-      await this.userSiteScopeRepository.save(toSave)
+      if (toSave.length > 0)
+        await txScopeRepo.save(toSave)
+    })
   }
 
   /**

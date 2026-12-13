@@ -224,8 +224,10 @@ export class PimMediaFetchHandler implements OutboxTaskHandler {
           await mediaRepo.save(mediaTask)
         }
 
-        const sku = await skuRepo.findOne({ where: { id: skuId } })
+        const sku = await skuRepo.findOne({ where: { id: skuId }, lock: { mode: 'pessimistic_write' } })
         if (sku) {
+          // 行锁串行化同 SKU 的并行回填：读到的一定是上一个事务提交后的最新图片数组，
+          // 避免并行任务旧数组互相覆盖丢图
           const images = Array.isArray(sku.images) ? [...sku.images] : []
           const replaced = images.map(item => (item === sourceUrl ? storageKey : item))
           if (!replaced.includes(storageKey))

@@ -371,8 +371,11 @@ describe('PimImportService', () => {
     })
 
     batchRepo.findOne.mockResolvedValue(batch)
+    // 每次 commit 入口先跑一次孤儿批次自愈（无条件 UPDATE，不命中即可），再走 claim 条件更新
     batchRepo.createQueryBuilder
+      .mockReturnValueOnce(makeClaimQb(jest.fn(() => Promise.resolve({ affected: 0 }))))
       .mockReturnValueOnce(makeClaimQb(executeClaimFirst))
+      .mockReturnValueOnce(makeClaimQb(jest.fn(() => Promise.resolve({ affected: 0 }))))
       .mockReturnValueOnce(makeClaimQb(executeClaimSecond))
 
     txRowRepo.find.mockResolvedValueOnce([createRow])
@@ -408,5 +411,47 @@ describe('PimImportService', () => {
     await expect(service.commit('batch-1', {})).rejects.toMatchObject({
       code: PimErrorCode.IMPORT_BATCH_STATUS_INVALID.code,
     })
+  })
+
+  it('commit 入口应尝试自愈滞留 IMPORTING 的孤儿批次（仅重置超时批次）', async () => {
+    const batch = {
+      id: 'batch-1',
+      sourceFileName: 'ok.csv',
+      sourceFileKey: 'private/pim/imports/batch-1/ok.csv',
+      columnMapping: { skuCode: 'SKU' },
+      status: PIM_IMPORT_BATCH_STATUS.IMPORTING,
+      totalRows: 0,
+      createCount: 0,
+      updateCount: 0,
+      skipCount: 0,
+      errorCount: 0,
+    } as unknown as PimImportBatchEntity
+    batchRepo.findOne.mockResolvedValue(batch)
+    const recoverExecute = jest.fn(() => Promise.resolve({ affected: 1 }))
+    const claimExecute = jest.fn(() => Promise.resolve({ affected: 0 }))
+    const qbOf = (executeFn: () => Promise<{ affected: number }>) => ({
+      update: jest.fn().mockReturnThis(),
+      set: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      execute: executeFn,
+    })
+    batchRepo.createQueryBuilder
+      .mockReturnValueOnce(qbOf(recoverExecute))
+      .mockReturnValueOnce(qbOf(claimExecute))
+
+    await expect(service.commit('batch-1', {})).rejects.toMatchObject({
+      code: PimErrorCode.IMPORT_BATCH_STATUS_INVALID.code,
+    })
+
+    // 自愈条件更新：仅命中 IMPORTING 且 update_time 早于阈值，正在执行的批次不受影响
+    const recoverCall = batchRepo.createQueryBuilder.mock.calls.length > 0
+    expect(recoverCall).toBe(true)
+    const recoverQb = batchRepo.createQueryBuilder.mock.results[0]?.value as {
+      where: jest.Mock
+    }
+    expect(recoverQb.where).toHaveBeenCalledWith(
+      'id = :id AND status = :importing AND update_time < :staleBefore',
+      expect.objectContaining({ importing: PIM_IMPORT_BATCH_STATUS.IMPORTING }),
+    )
   })
 })

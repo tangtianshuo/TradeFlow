@@ -13,6 +13,9 @@ import { extname } from 'node:path'
 import { In } from 'typeorm'
 import type { DataSource, EntityManager, FindOptionsWhere, Repository } from 'typeorm'
 
+/** IMPORTING 孤儿判定阈值：认领后停留超过 30 分钟视为执行进程已丢失，允许自愈重置 */
+const PIM_IMPORT_STALE_IMPORTING_MS = 30 * 60 * 1000
+
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
 import { STORAGE_SERVICE } from '../../../common/storage/storage.interface'
@@ -509,6 +512,7 @@ export class PimImportService {
 
   /** 确认执行增量导入：条件更新保证并发幂等，仅执行一次并入队图片转存 Outbox 任务 */
   async commit(batchId: string, dto: ImportCommitDto = {}): Promise<ImportCommitResultVo> {
+    await this.recoverStaleImportingBatch(batchId)
     const batch = await this.getExistsBatch(batchId)
     if (batch.status !== PIM_IMPORT_BATCH_STATUS.PRECHECKED) {
       throw businessError(PimErrorCode.IMPORT_BATCH_STATUS_INVALID.message, {
@@ -1024,6 +1028,25 @@ export class PimImportService {
     }
 
     return { headers, rows }
+  }
+
+  /**
+   * 自愈孤儿批次：认领（置 IMPORTING）后、业务事务开始前进程崩溃会长期停留在 IMPORTING。
+   * 条件更新把停留超过阈值的 IMPORTING 批次重置为 PRECHECKED，允许重新提交；
+   * 正在执行的批次 update_time 持续新鲜（或执行时长小于阈值）不受影响
+   */
+  private async recoverStaleImportingBatch(batchId: string): Promise<void> {
+    const staleBefore = new Date(Date.now() - PIM_IMPORT_STALE_IMPORTING_MS)
+    await this.batchRepository
+      .createQueryBuilder()
+      .update(PimImportBatchEntity)
+      .set({ status: PIM_IMPORT_BATCH_STATUS.PRECHECKED })
+      .where('id = :id AND status = :importing AND update_time < :staleBefore', {
+        id: batchId,
+        importing: PIM_IMPORT_BATCH_STATUS.IMPORTING,
+        staleBefore,
+      })
+      .execute()
   }
 
   private async getExistsBatch(batchId: string): Promise<PimImportBatchEntity> {

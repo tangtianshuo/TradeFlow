@@ -128,6 +128,12 @@ function makeService(options: {
     userSiteScopeRepository as never,
     { get: () => options.envValue } as never,
     { getValueByKey: () => Promise.resolve(options.configTableValue ?? null) } as never,
+    {
+      // 站点授权替换在事务内经 getRepository(UserSiteScopeEntity) 读写，透传用例的 repo mock 以便断言
+      transaction: jest.fn((cb: (manager: unknown) => Promise<unknown>) => cb({
+        getRepository: () => userSiteScopeRepository,
+      })),
+    } as never,
   )
   return {
     service,
