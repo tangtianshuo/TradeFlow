@@ -71,4 +71,5 @@ export const OrderErrorCode = {
   REFUND_ALLOCATION_FORBIDDEN: new ErrorCode(800300005, '退款不能用于核销应收计划'),
   REFUND_EXCEEDED: new ErrorCode(800300006, '退款金额超过订单净实收'),
   PLAN_ALLOCATION_INVALID: new ErrorCode(800300007, '核销计划重复或分摊超过该计划剩余应收'),
+  FX_RATE_REQUIRED: new ErrorCode(800300008, '报价币种与本位币不同，转单必须锁定下单汇率'),
 } as const

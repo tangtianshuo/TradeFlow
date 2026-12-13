@@ -9,11 +9,13 @@ import { InjectRepository } from '@nestjs/typeorm'
 import type { EntityManager } from 'typeorm'
 import type { Repository } from 'typeorm'
 
+import { MailAttachmentEntity } from './entities/mail-attachment.entity'
 import { MailMessageEntity } from './entities/mail-message.entity'
 import { MailSenderIdentityEntity } from './entities/mail-sender-identity.entity'
 import { MailThreadEntity } from './entities/mail-thread.entity'
 import { MailErrorCode } from './error-codes'
 import {
+  MAIL_ATTACHMENT_SCAN_STATUS,
   MAIL_DELIVERY_STATUS,
   MAIL_DIRECTION,
   MAIL_MESSAGE_KIND,
@@ -109,6 +111,20 @@ export class MailCrmPortService implements CrmMailPort {
       thread.lastMessageAt = now
       thread.messageCount += 1
       await em.getRepository(MailThreadEntity).save(thread)
+
+      // 出站附件（如报价 PDF）：登记到消息附件表并引用原存储键，SMTP 发送时由处理器读取
+      if (input.attachmentStorageKey?.trim()) {
+        await em.getRepository(MailAttachmentEntity).save(
+          em.getRepository(MailAttachmentEntity).create({
+            messageId: message.id,
+            siteId: input.siteId,
+            fileName: (input.attachmentFileName?.trim() ?? 'attachment').slice(0, 200),
+            storageKey: input.attachmentStorageKey.trim(),
+            mimeType: 'application/pdf',
+            scanStatus: MAIL_ATTACHMENT_SCAN_STATUS.SAFE,
+          }),
+        )
+      }
 
       const { task } = await this.messageService.enqueueBrandSendTask({
         manager: em,

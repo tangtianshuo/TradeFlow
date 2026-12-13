@@ -9,9 +9,12 @@ import { Type } from 'class-transformer'
 import {
   IsIn,
   IsInt,
+  IsNumber,
   IsOptional,
+  IsPositive,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   MinLength,
 } from 'class-validator'
@@ -54,6 +57,25 @@ export class ConvertQuoteToOrderDto {
   @IsString({ message: 'remark 必须为字符串' })
   @MaxLength(500, { message: 'remark 长度不能超过 500' })
   remark?: string
+
+  @ApiPropertyOptional({ description: '企业本位币（ISO 4217 三位字母，缺省 USD）' })
+  @IsOptional()
+  @IsString({ message: 'baseCurrency 必须为字符串' })
+  @Matches(/^[A-Za-z]{3}$/, { message: 'baseCurrency 必须为 3 位货币代码' })
+  baseCurrency?: string
+
+  @ApiPropertyOptional({ description: '报价币种兑本位币的下单锁定汇率（外币转单必填，须大于 0）' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 6 }, { message: 'fxRate 最多 6 位小数' })
+  @IsPositive({ message: 'fxRate 必须大于 0' })
+  fxRate?: number
+
+  @ApiPropertyOptional({ description: '锁汇依据说明（外币转单建议留痕，如「2026-12-13 中行中间价」）' })
+  @IsOptional()
+  @IsString({ message: 'rateBasisNote 必须为字符串' })
+  @MaxLength(200, { message: 'rateBasisNote 长度不能超过 200' })
+  rateBasisNote?: string
 }
 
 export class SalesOrderPageDto extends PageParamDto {

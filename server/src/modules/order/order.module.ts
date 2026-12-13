@@ -44,6 +44,7 @@ import {
   ORDER_QUOTE_PDF_PREFIX,
 } from './order.constants'
 import { ORDER_MODULE_NAME, ORDER_PERMISSIONS, ORDER_PERMISSION_CODES } from './permissions'
+import { OrderQuoteMailSendHandler } from './quote/quote-mail-send.handler'
 import { QuotePdfRenderer } from './quote/quote-pdf.renderer'
 import { OrderConfirmationController } from './quote/quote.controller'
 import { OrderQuoteController } from './quote/quote.controller'
@@ -96,6 +97,7 @@ const ORDER_ENTITIES = [
     OrderSalesOrderService,
     OrderFulfillmentService,
     OrderFinanceService,
+    OrderQuoteMailSendHandler,
     OrderReceivableOverdueHandler,
     QuotePdfRenderer,
     OrderNameResolver,

@@ -37,6 +37,7 @@ import {
   ORDER_DOCUMENT_STATUS,
   ORDER_CHANGE_TYPE,
   ORDER_DOC_RELEASE_STATUS,
+  ORDER_DEFAULT_BASE_CURRENCY,
   ORDER_FULFILLMENT_STATUS,
   ORDER_MAIN_STATUS,
   ORDER_PAYMENT_STATUS,
@@ -121,9 +122,25 @@ export class OrderSalesOrderService {
         where: { quoteId: quote.id },
         order: { lineNo: 'ASC' },
       })
-      const baseCurrency = quote.currency
       const now = new Date()
       const totalAmount = toNumber(quote.totalAmount)
+
+      // 转单锁汇：报价币种与本位币一致时 1:1；外币转单必须显式锁定下单汇率并留痕依据，
+      // 否则成交金额、利润与本位币汇总将失真（交易履约设计 §3.2 下单锁汇）
+      const baseCurrency = dto.baseCurrency?.trim().toUpperCase() ?? ORDER_DEFAULT_BASE_CURRENCY
+      const sameCurrency = quote.currency.trim().toUpperCase() === baseCurrency
+      let fxRate = 1
+      let rateBasisNote = '同币种 1:1'
+      if (!sameCurrency) {
+        if (!dto.fxRate || dto.fxRate <= 0) {
+          throw businessError(OrderErrorCode.FX_RATE_REQUIRED.message, { code: OrderErrorCode.FX_RATE_REQUIRED })
+        }
+        fxRate = dto.fxRate
+        rateBasisNote = dto.rateBasisNote?.trim() ?? '人工锁汇'
+      }
+      const totalBaseAmount = sameCurrency
+        ? totalAmount
+        : Number((totalAmount * fxRate).toFixed(2))
 
       const insertResult = await txOrderRepo
         .createQueryBuilder()
@@ -141,11 +158,11 @@ export class OrderSalesOrderService {
           financeId: dto.financeId ?? null,
           currency: quote.currency,
           baseCurrency,
-          fxRate: toMoneyString(1, 6),
-          rateDirection: formatRateDirection(quote.currency, 1, baseCurrency),
+          fxRate: toMoneyString(fxRate, 6),
+          rateDirection: formatRateDirection(quote.currency, fxRate, baseCurrency),
           fxLockedAt: now,
           totalAmount: toMoneyString(totalAmount),
-          totalBaseAmount: toMoneyString(totalAmount),
+          totalBaseAmount: toMoneyString(totalBaseAmount),
           paidAmount: toMoneyString(0),
           refundedAmount: toMoneyString(0),
           releaseGateMode: dto.releaseGateMode ?? ORDER_RELEASE_GATE_MODE.NONE,
@@ -166,7 +183,7 @@ export class OrderSalesOrderService {
       }
       if (!inserted) {
         // 并发兜底：部分唯一索引挡下重复插入，直接复用既有订单
-        return { order, idempotent: true as const }
+        return { order, idempotent: true as const, rateBasisNote }
       }
 
       // 冻结成交行快照
@@ -197,14 +214,16 @@ export class OrderSalesOrderService {
         await manager.getRepository(CrmOpportunityEntity).save(opp)
       }
 
-      return { order, idempotent: false as const }
+      return { order, idempotent: false as const, rateBasisNote }
     })
 
     if (insertedOrder.idempotent) {
       this.logger.log(`报价 ${dto.sourceQuoteId} 重复转单，复用订单 ${insertedOrder.order.orderNo}`)
     }
     else {
-      this.logger.log(`报价 ${dto.sourceQuoteId} 转单成功：${insertedOrder.order.orderNo}（成交汇率 1:1）`)
+      this.logger.log(
+        `报价 ${dto.sourceQuoteId} 转单成功：${insertedOrder.order.orderNo}（汇率 ${insertedOrder.order.fxRate} ${insertedOrder.order.currency}→${insertedOrder.order.baseCurrency}，依据 ${insertedOrder.rateBasisNote}）`,
+      )
     }
 
     return {

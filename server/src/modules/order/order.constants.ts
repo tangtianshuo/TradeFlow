@@ -168,6 +168,8 @@ export const ORDER_DOCUMENTS_PREFIX = 'private/order/documents'
 export const ORDER_OUTBOX_TASKS = {
   /** 渲染中英文报价/PI PDF（异步通道；当前同步生成走 generate-pdf 接口） */
   QUOTE_PDF: 'order.quote.pdf',
+  /** 报价正式发送（MAIL 通道）：经品牌邮箱投递，SMTP 接受后冻结版本（幂等键 order:quote:mail:{quoteId}:{minuteBucket}） */
+  QUOTE_MAIL_SEND: 'order.quote.mail_send',
   /** 交付确认后触发 CRM 售后回访待办（幂等键 order:delivered:{orderId}:{batchId}） */
   DELIVERY_CONFIRMED: 'order.delivery.confirmed',
   /** 每日扫描逾期未收应收计划（幂等键 order:ar:check:{dateStr}） */

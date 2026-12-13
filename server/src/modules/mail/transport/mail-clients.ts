@@ -96,6 +96,15 @@ export interface SmtpSendInput extends MailTransportConfig {
   subject: string
   bodyHtml: string
   bodyText: string | null
+  /** 出站附件（报价 PDF 等，可选） */
+  attachments?: SmtpSendAttachment[]
+}
+
+/** 出站邮件附件（发送时由处理器从私有存储读取后传入） */
+export interface SmtpSendAttachment {
+  fileName: string
+  content: Buffer
+  contentType?: string | null
 }
 
 /** SMTP 客户端接口：连通性验证与品牌发信 */
@@ -376,6 +385,13 @@ export class NodemailerSmtpClient implements MailSmtpClient {
         replyTo: input.replyToEmail,
         inReplyTo: input.inReplyTo ?? undefined,
         references,
+        attachments: input.attachments?.length
+          ? input.attachments.map(att => ({
+              filename: att.fileName,
+              content: att.content,
+              contentType: att.contentType ?? undefined,
+            }))
+          : undefined,
         subject: input.subject,
         html: input.bodyHtml,
         text: input.bodyText ?? undefined,

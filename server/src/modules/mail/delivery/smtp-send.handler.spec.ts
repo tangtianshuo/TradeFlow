@@ -1,8 +1,10 @@
 import { describe, expect, it, jest } from '@jest/globals'
 import type { Repository } from 'typeorm'
 
+import type { StorageService } from '../../../common/storage/storage.interface'
 import type { OutboxTaskEntity } from '../../../worker/entities/outbox-task.entity'
 import type { CrmFirstResponseService } from '../../crm/intake/first-response.service'
+import { MailAttachmentEntity } from '../entities/mail-attachment.entity'
 import { MailMailboxEntity } from '../entities/mail-mailbox.entity'
 import { MailMessageEntity } from '../entities/mail-message.entity'
 import { MailSenderIdentityEntity } from '../entities/mail-sender-identity.entity'
@@ -17,6 +19,7 @@ import type { MailSmtpClient } from '../transport/mail-clients'
 function createRepoMock<T extends object>() {
   return {
     findOne: jest.fn<() => Promise<T | null>>().mockResolvedValue(null),
+    find: jest.fn<() => Promise<T[]>>().mockResolvedValue([]),
     save: jest.fn((entity: T) => Promise.resolve(entity)),
     create: jest.fn((entity: Partial<T>): T => ({ ...entity, createTime: new Date(), updateTime: new Date() } as T)),
   }
@@ -82,15 +85,19 @@ function buildHandler(overrides?: {
   const resolvedFirstResponse = overrides?.firstResponseService ?? {
     recordVerifiedFirstResponse: jest.fn(() => Promise.resolve({ updated: true, firstResponseAt: new Date(), firstResponseDurationSec: 60 })),
   }
+  const attachmentRepo = createRepoMock<MailAttachmentEntity>()
+  const storageService = { getObject: jest.fn(() => Promise.resolve(Buffer.from('pdf-bytes'))) }
   const handler = new MailSmtpSendHandler(
     messageRepo as unknown as Repository<MailMessageEntity>,
     resolvedThreadRepo as unknown as Repository<MailThreadEntity>,
     mailboxRepo as unknown as Repository<MailMailboxEntity>,
     senderIdentityRepo as unknown as Repository<MailSenderIdentityEntity>,
+    attachmentRepo as unknown as Repository<MailAttachmentEntity>,
     mailboxService,
     messageService,
     smtpClient as MailSmtpClient,
     resolvedFirstResponse as unknown as CrmFirstResponseService,
+    storageService as unknown as StorageService,
   )
   return { handler, messageRepo, mailboxRepo, mailboxService, messageService, threadRepo: resolvedThreadRepo, firstResponseService: resolvedFirstResponse }
 }
@@ -219,10 +226,12 @@ describe('品牌发信处理器', () => {
       createRepoMock() as unknown as Repository<MailThreadEntity>,
       mailboxRepo as unknown as Repository<MailMailboxEntity>,
       createRepoMock() as unknown as Repository<MailSenderIdentityEntity>,
+      createRepoMock() as unknown as Repository<MailAttachmentEntity>,
       mailboxService as unknown as MailMailboxService,
       { checkSuppressionBatch: jest.fn(() => Promise.resolve({ suppressedEmails: [] })) } as unknown as MailMessageService,
       { send: jest.fn() } as unknown as MailSmtpClient,
       { recordVerifiedFirstResponse: jest.fn(() => Promise.resolve({ updated: true, firstResponseAt: new Date(), firstResponseDurationSec: 60 })) } as unknown as CrmFirstResponseService,
+      { getObject: jest.fn() } as unknown as StorageService,
     )
 
     await expect(handler.handle(buildTask('msg-1'))).rejects.toThrow('物理邮箱不存在或已停用')

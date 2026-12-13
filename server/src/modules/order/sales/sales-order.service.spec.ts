@@ -443,6 +443,42 @@ describe('OrderSalesOrderService 报价幂等转单', () => {
     expect(h.txOppRepo.save).toHaveBeenCalledWith(expect.objectContaining({ stage: CRM_OPPORTUNITY_STAGE.WON }))
   })
 
+  it('外币报价转单未锁汇时拒绝，要求显式锁定下单汇率', async () => {
+    h.quoteRepo.findOne.mockResolvedValue(buildQuote({ currency: 'EUR' }))
+    h.confirmationRepo.findOne.mockResolvedValue(Object.assign(new OrderBuyerConfirmationEntity(), {
+      quoteId: QUOTE_ID, evidenceType: 1, mailMessageId: 'mail-id', reviewStatus: ORDER_CONFIRMATION_REVIEW_STATUS.PASSED,
+    }))
+
+    await expect(h.service.convertFromQuote(buildConvertDto(), USER_ID)).rejects.toMatchObject({
+      code: OrderErrorCode.FX_RATE_REQUIRED.code,
+    })
+    const rejectedQb = h.txOrderRepo.createQueryBuilder() as { values: jest.Mock }
+    expect(rejectedQb.values).not.toHaveBeenCalled()
+  })
+
+  it('外币报价转单锁汇后按汇率折算本位币金额并记录方向与依据', async () => {
+    h.quoteRepo.findOne.mockResolvedValue(buildQuote({ currency: 'EUR', totalAmount: '10000.00' }))
+    h.confirmationRepo.findOne.mockResolvedValue(Object.assign(new OrderBuyerConfirmationEntity(), {
+      quoteId: QUOTE_ID, evidenceType: 1, mailMessageId: 'mail-id', reviewStatus: ORDER_CONFIRMATION_REVIEW_STATUS.PASSED,
+    }))
+    h.setInsertResult(true)
+    h.setInsertedOrder(buildOrder({ currency: 'EUR', baseCurrency: 'USD', fxRate: '0.920000' }))
+
+    await h.service.convertFromQuote(buildConvertDto({
+      baseCurrency: 'USD',
+      fxRate: 0.92,
+      rateBasisNote: '2026-12-13 中行中间价',
+    }), USER_ID)
+
+    const qb = h.txOrderRepo.createQueryBuilder() as { values: jest.Mock }
+    const insertValues = qb.values.mock.calls[0]?.[0] as OrderSalesOrderEntity | undefined
+    expect(insertValues?.baseCurrency).toBe('USD')
+    expect(insertValues?.fxRate).toBe('0.920000')
+    expect(insertValues?.rateDirection).toBe('1 EUR = 0.920000 USD')
+    expect(insertValues?.fxLockedAt).toBeInstanceOf(Date)
+    expect(insertValues?.totalBaseAmount).toBe('9200.00')
+  })
+
   it('同一报价重复转单直接复用既有订单并标记幂等复用', async () => {
     h.txOrderRepo.findOne.mockResolvedValueOnce(buildOrder({ id: EXISTING_ORDER_ID, orderNo: 'SO-20261211-EXIST' }))
     const result = await h.service.convertFromQuote(buildConvertDto(), USER_ID)

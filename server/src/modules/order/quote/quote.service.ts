@@ -10,11 +10,28 @@ import { randomUUID } from 'node:crypto'
 import { In } from 'typeorm'
 import type { DataSource, EntityManager, Repository } from 'typeorm'
 
+import type {
+  BuyerConfirmationCreateDto,
+  ConfirmationReviewDto,
+  OrderBuyerConfirmationVo,
+  OrderQuoteApprovalVo,
+  OrderQuoteGeneratePdfResultVo,
+  OrderQuoteItemVo,
+  OrderQuoteVo,
+  QuoteApproveDto,
+  QuoteGeneratePdfDto,
+  QuotePageDto,
+  QuoteSaveDto,
+  QuoteSendDto,
+  QuoteSubmitApprovalDto,
+} from './dto/quote.dto'
+import type { QuoteMailSendPayload } from './quote-mail-send.handler'
 import { QuotePdfRenderer } from './quote-pdf.renderer'
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
 import { STORAGE_SERVICE } from '../../../common/storage/storage.interface'
 import type { StorageService } from '../../../common/storage/storage.interface'
+import { OutboxService } from '../../../worker/outbox.service'
 import { CrmMailPortRegistry } from '../../crm/crm-ports.registry'
 import { CrmAccountEntity } from '../../crm/entities/crm-account.entity'
 import { PimSkuVersionEntity } from '../../pim/entities/pim-sku-version.entity'
@@ -34,6 +51,7 @@ import {
   ORDER_CONFIRMATION_REVIEW_STATUS,
   ORDER_CONFIRMATION_PREFIX,
   ORDER_EVIDENCE_MAX_BYTES,
+  ORDER_OUTBOX_TASKS,
   ORDER_PDF_DOC_KIND,
   ORDER_PDF_TEMPLATE_LANG,
   ORDER_QUOTE_APPROVAL_STATUS,
@@ -52,21 +70,6 @@ import {
   toMoneyString,
   toNumber,
 } from '../order.utils'
-import type {
-  BuyerConfirmationCreateDto,
-  ConfirmationReviewDto,
-  OrderBuyerConfirmationVo,
-  OrderQuoteApprovalVo,
-  OrderQuoteGeneratePdfResultVo,
-  OrderQuoteItemVo,
-  OrderQuoteVo,
-  QuoteApproveDto,
-  QuoteGeneratePdfDto,
-  QuotePageDto,
-  QuoteSaveDto,
-  QuoteSendDto,
-  QuoteSubmitApprovalDto,
-} from './dto/quote.dto'
 
 @Injectable()
 export class OrderQuoteService {
@@ -91,6 +94,7 @@ export class OrderQuoteService {
     private readonly nameResolver: OrderNameResolver,
     private readonly renderer: QuotePdfRenderer,
     private readonly mailPortRegistry: CrmMailPortRegistry,
+    private readonly outboxService: OutboxService,
     @Inject(STORAGE_SERVICE)
     private readonly storageService: StorageService,
   ) {}
@@ -433,7 +437,7 @@ export class OrderQuoteService {
     )
   }
 
-  /** 正式发送报价：通过审批后方可发出，发出即版本冻结（MAIL 通道待 Mail 模块接入） */
+  /** 正式发送报价：OFFLINE 补录即时冻结；MAIL 通道入队异步投递，SMTP 明确接受后方可冻结版本 */
   async send(id: string, dto: QuoteSendDto, userId: string): Promise<void> {
     const quote = await this.getExists(id)
     await this.assertRecordAccess(userId, quote)
@@ -449,15 +453,36 @@ export class OrderQuoteService {
       })
     }
     if (dto.channel === 'MAIL') {
-      // Mail 模块尚未接入：显式拒绝并引导线下发送补录，防止「未真正发出却标记已发出」
       if (!this.mailPortRegistry.hasPort()) {
         throw businessError(OrderErrorCode.QUOTE_SEND_CHANNEL_UNAVAILABLE.message, {
           code: OrderErrorCode.QUOTE_SEND_CHANNEL_UNAVAILABLE,
         })
       }
-      throw businessError('邮件通道发送将经 Mail 模块投递确认后再行冻结，当前请使用线下发送补录', {
-        code: OrderErrorCode.QUOTE_SEND_CHANNEL_UNAVAILABLE,
+      if (!dto.recipientEmail) {
+        throw businessError('邮件通道发送必须指定买家收件邮箱', { code: OrderErrorCode.QUOTE_SEND_CHANNEL_UNAVAILABLE })
+      }
+      // 无 PDF 当场补生成，投递任务携带最新版本附件
+      if (!quote.pdfStorageKey)
+        await this.generatePdf(id, {}, userId)
+
+      // 分钟桶幂等键：同分钟重复点击去重；跨分钟允许重发（失败/未知任务可人工核查后重放）
+      const bucket = new Date().toISOString().slice(0, 16)
+      await this.outboxService.enqueue({
+        taskType: ORDER_OUTBOX_TASKS.QUOTE_MAIL_SEND,
+        idempotencyKey: `order:quote:mail:${quote.id}:${bucket}`,
+        isOutbound: true,
+        payload: {
+          quoteId: quote.id,
+          recipientEmail: dto.recipientEmail,
+          senderIdentityId: dto.senderIdentityId ?? null,
+          subject: dto.subject?.trim() ?? null,
+          actorId: userId,
+        } satisfies QuoteMailSendPayload,
       })
+      this.logger.log(
+        `报价 ${quote.quoteGroupNo} v${quote.versionNo} 已入队邮件投递（收件 ${dto.recipientEmail}），SMTP 接受后冻结版本`,
+      )
+      return
     }
 
     // 异常报价（低毛利率）未经主管审批不得正式发出

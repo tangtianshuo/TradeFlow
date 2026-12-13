@@ -8,9 +8,12 @@ import { Inject, Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import type { Repository } from 'typeorm'
 
+import { STORAGE_SERVICE } from '../../../common/storage/storage.interface'
+import type { StorageService } from '../../../common/storage/storage.interface'
 import type { OutboxTaskEntity } from '../../../worker/entities/outbox-task.entity'
 import type { OutboxTaskHandler, OutboxTaskOutcome } from '../../../worker/worker-handler.registry'
 import { CrmFirstResponseService } from '../../crm/intake/first-response.service'
+import { MailAttachmentEntity } from '../entities/mail-attachment.entity'
 import { MailMailboxEntity } from '../entities/mail-mailbox.entity'
 import { MailMessageEntity } from '../entities/mail-message.entity'
 import { MailSenderIdentityEntity } from '../entities/mail-sender-identity.entity'
@@ -39,11 +42,15 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
     private readonly mailboxRepo: Repository<MailMailboxEntity>,
     @InjectRepository(MailSenderIdentityEntity)
     private readonly senderIdentityRepo: Repository<MailSenderIdentityEntity>,
+    @InjectRepository(MailAttachmentEntity)
+    private readonly attachmentRepo: Repository<MailAttachmentEntity>,
     private readonly mailboxService: MailMailboxService,
     private readonly messageService: MailMessageService,
     @Inject(MAIL_SMTP_CLIENT)
     private readonly smtpClient: MailSmtpClient,
     private readonly firstResponseService: CrmFirstResponseService,
+    @Inject(STORAGE_SERVICE)
+    private readonly storageService: StorageService,
   ) {}
 
   async handle(task: OutboxTaskEntity): Promise<OutboxTaskOutcome> {
@@ -98,6 +105,7 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
 
     const smtpConfig = this.mailboxService.buildSmtpConfig(mailbox)
     try {
+      const attachments = await this.loadOutboundAttachments(message.id)
       const result = await this.smtpClient.send({
         ...smtpConfig,
         fromEmail: message.fromAddress,
@@ -110,6 +118,7 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
         subject: message.subject,
         bodyHtml: message.bodyHtmlSanitized ?? '',
         bodyText: message.bodyText,
+        attachments,
       })
 
       message.deliveryStatus = MAIL_DELIVERY_STATUS.SMTP_ACCEPTED
@@ -162,6 +171,23 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
       }
       throw err
     }
+  }
+
+  /** 读取登记的出站附件（如报价 PDF）：单附件读取失败即中断发送（宁可重试不可缺件发出） */
+  private async loadOutboundAttachments(messageId: string) {
+    const rows = await this.attachmentRepo.find({ where: { messageId } })
+    if (rows.length === 0)
+      return undefined
+    const attachments = []
+    for (const row of rows) {
+      const content = await this.storageService.getObject(row.storageKey)
+      attachments.push({
+        fileName: row.fileName,
+        content,
+        contentType: row.mimeType,
+      })
+    }
+    return attachments
   }
 
   /** SMTP_ACCEPTED 即可核实发送证据：回调 CRM 记录首复（取最早一次真实对外发信），关闭对应超时待办 */

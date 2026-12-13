@@ -199,6 +199,7 @@ function buildHarness() {
   }
   const verifyBuyerReply = jest.fn<() => Promise<boolean>>().mockResolvedValue(true)
   const mailPortRegistry = { hasPort: jest.fn().mockReturnValue(false), getPort: () => ({ verifyBuyerReply }) }
+  const outboxService = { enqueue: jest.fn(() => Promise.resolve({ task: { id: 'outbox-1' }, deduplicated: false })) }
 
   const service = new OrderQuoteService(
     quoteRepo as unknown as Repository<OrderQuoteEntity>,
@@ -212,6 +213,7 @@ function buildHarness() {
     buildNameResolver() as never,
     renderer as unknown as QuotePdfRenderer,
     mailPortRegistry as unknown as CrmMailPortRegistry,
+    outboxService as never,
     storageService as unknown as StorageService,
   )
 
@@ -231,6 +233,7 @@ function buildHarness() {
     storageService,
     renderer,
     mailPortRegistry,
+    outboxService,
   }
 }
 
@@ -428,9 +431,40 @@ describe('OrderQuoteService 异常审批与发送冻结', () => {
     h.quoteRepo.findOne.mockResolvedValue(buildQuote())
     h.mailPortRegistry.hasPort.mockReturnValue(false)
 
+    await expect(h.service.send(QUOTE_ID, { channel: 'MAIL', recipientEmail: 'buyer@example.com' }, USER_ID)).rejects.toMatchObject({
+      code: OrderErrorCode.QUOTE_SEND_CHANNEL_UNAVAILABLE.code,
+    })
+  })
+
+  it('MAIL 通道发送应入队异步投递任务且不立即冻结版本', async () => {
+    const draft = buildQuote({ pdfStorageKey: 'private/order/quotes/site-1/q-1/quote.pdf' })
+    h.quoteRepo.findOne.mockResolvedValue(draft)
+    h.mailPortRegistry.hasPort.mockReturnValue(true)
+
+    await h.service.send(QUOTE_ID, { channel: 'MAIL', recipientEmail: 'buyer@example.com', subject: '报价' }, USER_ID)
+
+    expect(h.outboxService.enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      taskType: 'order.quote.mail_send',
+      isOutbound: true,
+      payload: expect.objectContaining({
+        quoteId: QUOTE_ID,
+        recipientEmail: 'buyer@example.com',
+        subject: '报价',
+      }),
+    }))
+    // SMTP 接受前版本保持未冻结：不发即不冻结
+    expect(draft.status).not.toBe(ORDER_QUOTE_STATUS.SENT)
+    expect(draft.frozenAt).toBeNull()
+  })
+
+  it('MAIL 通道缺收件邮箱时拒绝入队', async () => {
+    h.quoteRepo.findOne.mockResolvedValue(buildQuote())
+    h.mailPortRegistry.hasPort.mockReturnValue(true)
+
     await expect(h.service.send(QUOTE_ID, { channel: 'MAIL' }, USER_ID)).rejects.toMatchObject({
       code: OrderErrorCode.QUOTE_SEND_CHANNEL_UNAVAILABLE.code,
     })
+    expect(h.outboxService.enqueue).not.toHaveBeenCalled()
   })
 
   it('提交异常审批后报价进入待审批并落待批审批单', async () => {

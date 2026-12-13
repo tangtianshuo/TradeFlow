@@ -82,12 +82,17 @@ export interface CrmBrandMailSendInput {
   recommendationTaskId: string
   siteId: string
   accountId: string
-  contactId: string
+  /** 联系人 ID（报价等场景可能缺省，仅作路由留痕） */
+  contactId?: string | null
   toEmail: string
   senderIdentityId?: string | null
   subject: string
   bodyHtml: string
   ownerId: string
+  /** 出站附件的私有存储键（如报价 PDF），由 Mail 模块登记到消息附件并随 SMTP 发送 */
+  attachmentStorageKey?: string | null
+  /** 附件展示文件名 */
+  attachmentFileName?: string | null
 }
 
 export interface CrmBrandMailSendResult {

@@ -42,6 +42,7 @@ import { NotificationModule } from '../modules/notification/notification.module'
 import { NotificationWecomSendHandler } from '../modules/notification/wecom-send.handler'
 import { OrderReceivableOverdueHandler } from '../modules/order/finance/receivable-overdue.handler'
 import { OrderModule } from '../modules/order/order.module'
+import { OrderQuoteMailSendHandler } from '../modules/order/quote/quote-mail-send.handler'
 import { PimMediaFetchHandler } from '../modules/pim/media/media-fetch.handler'
 import { PimModule } from '../modules/pim/pim.module'
 import { SystemModule } from '../modules/system/system.module'
@@ -81,6 +82,7 @@ export class WorkerModule implements OnModuleInit {
     private readonly mailSmtpSendHandler: MailSmtpSendHandler,
     private readonly mailEspBatchSendHandler: MailEspBatchSendHandler,
     private readonly orderReceivableOverdueHandler: OrderReceivableOverdueHandler,
+    private readonly orderQuoteMailSendHandler: OrderQuoteMailSendHandler,
   ) {}
 
   onModuleInit(): void {
@@ -100,6 +102,7 @@ export class WorkerModule implements OnModuleInit {
     this.registry.register(this.mailSmtpSendHandler)
     this.registry.register(this.mailEspBatchSendHandler)
     this.registry.register(this.orderReceivableOverdueHandler)
+    this.registry.register(this.orderQuoteMailSendHandler)
   }
 }
 
