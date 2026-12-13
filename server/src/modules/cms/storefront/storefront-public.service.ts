@@ -4,18 +4,20 @@
  *
  * 描述: Storefront 公开解析与 SEO 服务：Host 路由解析、别名 301 重定向、预览态绕过缓存与 Sitemap/Robots 生成
  */
-import { Injectable } from '@nestjs/common'
+import { Inject, Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In } from 'typeorm'
 import type { Repository } from 'typeorm'
 
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
+import type { StorageService } from '../../../common/storage/storage.interface'
+import { STORAGE_SERVICE } from '../../../common/storage/storage.interface'
 import { PimProductEntity } from '../../pim/entities/pim-product.entity'
 import { PimSiteProductEntity } from '../../pim/entities/pim-site-product.entity'
 import { PimSkuEntity } from '../../pim/entities/pim-sku.entity'
 import { PIM_PRODUCT_STATUS, PIM_SKU_STATUS } from '../../pim/pim.constants'
-import { CMS_SITE_STATUS } from '../cms.constants'
+import { CMS_ENABLE_STATUS, CMS_SITE_STATUS } from '../cms.constants'
 import type { SnapshotPage } from '../cms.constants'
 import {
   buildCanonicalUrl,
@@ -32,6 +34,7 @@ import { CmsSiteDomainEntity } from '../entities/cms-site-domain.entity'
 import { CmsSiteEntity } from '../entities/cms-site.entity'
 import { CmsErrorCode } from '../error-codes'
 import { CmsPublishService } from '../publish/publish.service'
+import { CmsCollectionService } from '../template/collection.service'
 import type {
   StorefrontPageVo,
   StorefrontPagesQueryDto,
@@ -61,6 +64,8 @@ export class StorefrontPublicService {
     @InjectRepository(PimSkuEntity)
     private readonly skuRepository: Repository<PimSkuEntity>,
     private readonly publishService: CmsPublishService,
+    private readonly collections: CmsCollectionService,
+    @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
   ) {}
 
   /**
@@ -282,6 +287,13 @@ export class StorefrontPublicService {
   async getProducts(dto: StorefrontProductsQueryDto): Promise<PageResult<StorefrontPublicProductVo>> {
     await this.assertPublicSiteAccessible(dto.siteId, dto.previewToken)
 
+    let selected: Set<string> | undefined
+    if (dto.collectionId) {
+      const collection = await this.collections.getExists(dto.collectionId)
+      if (collection.status !== CMS_ENABLE_STATUS.ENABLED)
+        return { list: [], total: 0 }
+      selected = new Set(await this.collections.resolveProductIds(collection))
+    }
     const siteProducts = await this.siteProductRepository.find({
       where: { siteId: dto.siteId, isPublished: true },
       order: { sort: 'ASC', createTime: 'DESC' },
@@ -299,7 +311,7 @@ export class StorefrontPublicService {
     const productById = new Map(products.map(p => [p.id, p]))
     const skusByProduct = new Map<string, PimSkuEntity[]>()
     for (const sku of skus) {
-      if (sku.status === PIM_SKU_STATUS.DISABLED)
+      if (sku.status !== PIM_SKU_STATUS.ACTIVE)
         continue
       const list = skusByProduct.get(sku.productId) ?? []
       list.push(sku)
@@ -310,8 +322,10 @@ export class StorefrontPublicService {
     const visibleItems: StorefrontPublicProductVo[] = []
 
     for (const sp of siteProducts) {
+      if (selected && !selected.has(sp.productId))
+        continue
       const product = productById.get(sp.productId)
-      if (!product || product.status === PIM_PRODUCT_STATUS.DISABLED)
+      if (product?.status !== PIM_PRODUCT_STATUS.ACTIVE)
         continue
 
       const activeSkus = skusByProduct.get(product.id) ?? []
@@ -367,12 +381,12 @@ export class StorefrontPublicService {
       }
     }
 
-    if (!siteProduct || !product || product.status === PIM_PRODUCT_STATUS.DISABLED) {
+    if (!siteProduct || product?.status !== PIM_PRODUCT_STATUS.ACTIVE) {
       throw businessError('站点商品不存在', { status: 404 })
     }
 
     const skus = await this.skuRepository.find({ where: { productId: product.id } })
-    const validSkus = skus.filter(s => s.status !== PIM_SKU_STATUS.DISABLED)
+    const validSkus = skus.filter(s => s.status === PIM_SKU_STATUS.ACTIVE)
     if (validSkus.length === 0)
       throw businessError('站点商品暂无可用规格', { status: 404 })
 
@@ -443,12 +457,12 @@ export class StorefrontPublicService {
       ])
       const productMap = new Map(products.map(p => [p.id, p]))
       const validSkuProductIds = new Set(
-        skus.filter(s => s.status !== PIM_SKU_STATUS.DISABLED).map(s => s.productId),
+        skus.filter(s => s.status === PIM_SKU_STATUS.ACTIVE).map(s => s.productId),
       )
 
       for (const sp of siteProducts) {
         const product = productMap.get(sp.productId)
-        if (!product || product.status === PIM_PRODUCT_STATUS.DISABLED)
+        if (product?.status !== PIM_PRODUCT_STATUS.ACTIVE)
           continue
         if (!validSkuProductIds.has(product.id))
           continue
@@ -572,6 +586,12 @@ export class StorefrontPublicService {
     return release
   }
 
+  private publicImageUrl(key: string | null): string | null {
+    if (!key?.startsWith('public/'))
+      return null
+    return this.storage.getPublicUrl(key)
+  }
+
   private toPublicProductVo(
     sp: PimSiteProductEntity,
     product: PimProductEntity,
@@ -583,7 +603,8 @@ export class StorefrontPublicService {
       spuCode: product.spuCode,
       siteSlug: sp.siteSlug ?? product.spuCode,
       brandName: product.brandName,
-      coverImageKey: product.coverImageKey,
+      coverImageKey: product.coverImageKey?.startsWith('public/') ? product.coverImageKey : null,
+      coverImageUrl: this.publicImageUrl(product.coverImageKey),
       titleI18n: sp.overrideTitleI18n ?? product.nameI18n ?? {},
       summaryI18n: sp.overrideSummaryI18n ?? product.summaryI18n ?? {},
       descriptionI18n: sp.overrideDescriptionI18n ?? product.descriptionI18n ?? {},
@@ -597,7 +618,7 @@ export class StorefrontPublicService {
         referencePrice: sku.referencePrice,
         currency: sku.currency,
         specs: sku.specs ?? {},
-        images: sku.images ?? [],
+        images: (sku.images ?? []).map(key => this.publicImageUrl(key)).filter((url): url is string => Boolean(url)),
       })),
     }
   }

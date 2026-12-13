@@ -5,7 +5,7 @@
  * 描述: 独立站产品目录页：请求 /api/public/storefront/products，支持搜索、分页与多 SKU 勾选加入询盘清单
 -->
 <script setup lang="ts">
-import { computed, reactive, ref, useAsyncData, useHead } from '#imports'
+import { computed, createError, reactive, ref, useAsyncData, useHead } from '#imports'
 import InquiryForm from '~/components/InquiryForm.vue'
 import { useInquiryCart } from '~/composables/useInquiryCart'
 import { useStorefrontApiBase, useStorefrontContext } from '~/composables/useStorefrontContext'
@@ -15,7 +15,8 @@ import type {
   StorefrontProductListResponse,
   StorefrontProductSummary,
 } from '~/types/storefront'
-import { unwrapApiResponse } from '~/utils/api'
+import { storefrontFailure, unwrapApiResponse } from '~/utils/api'
+import { catalogQuery, galleryFor, inquiryItem, productTitleFor } from '~/utils/catalog'
 import { getUiText, pickI18nText } from '~/utils/i18n'
 
 defineOptions({ name: 'StorefrontProductsIndexPage' })
@@ -31,18 +32,13 @@ const activeKeyword = ref('')
 const checkedSkuIds = reactive<Record<string, boolean>>({})
 const skuQuantities = reactive<Record<string, number>>({})
 
-const { data: listData, pending } = await useAsyncData(
+const { data: listData, pending, error } = await useAsyncData(
   () => `storefront-products-${site.value?.id}-${locale.value}-${page.value}-${activeKeyword.value}-${previewToken.value || 'pub'}`,
   async () => {
     if (!site.value?.id)
-      return { items: [], total: 0, page: 1, pageSize }
+      return { list: [], total: 0 }
     const apiBase = useStorefrontApiBase()
-    const query: Record<string, string | number> = {
-      siteId: site.value.id,
-      locale: locale.value,
-      page: page.value,
-      pageSize,
-    }
+    const query = catalogQuery(site.value.id, locale.value, page.value, pageSize)
     if (activeKeyword.value)
       query.keyword = activeKeyword.value
     if (previewToken.value)
@@ -57,22 +53,23 @@ const { data: listData, pending } = await useAsyncData(
   { watch: [locale, page, activeKeyword] },
 )
 
-const products = computed<StorefrontProductSummary[]>(() => (
-  listData.value?.items ?? listData.value?.list ?? listData.value?.records ?? []
-))
+if (error.value)
+  throw createError(storefrontFailure(error.value))
+
+const products = computed<StorefrontProductSummary[]>(() => listData.value?.list ?? [])
 const total = computed(() => listData.value?.total ?? products.value.length)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
 function productName(product: StorefrontProductSummary): string {
-  return pickI18nText(product.nameI18n, locale.value, product.name || product.slug)
+  return productTitleFor(product, locale.value)
 }
 
 function productSummary(product: StorefrontProductSummary): string {
-  return pickI18nText(product.summaryI18n, locale.value, product.summary || '')
+  return pickI18nText(product.summaryI18n, locale.value, '')
 }
 
 function productImage(product: StorefrontProductSummary): string {
-  return product.coverImage || product.images?.[0] || ''
+  return galleryFor(product)[0] || ''
 }
 
 function getSkuQty(skuId: string, moq?: number): number {
@@ -81,38 +78,20 @@ function getSkuQty(skuId: string, moq?: number): number {
 }
 
 function addSingleProductSku(product: StorefrontProductSummary) {
-  const firstSku = product.skus?.[0]
-  const skuId = firstSku?.id || product.id
-  addItem({
-    productId: product.id,
-    skuId,
-    skuCode: firstSku?.skuCode || product.code || product.slug,
-    productName: productName(product),
-    quantity: getSkuQty(skuId, firstSku?.moq),
-    unit: firstSku?.unit || 'PCS',
-  })
+  const sku = product.skus?.[0]
+  if (sku && product.productId)
+    addItem(inquiryItem(product, sku, locale.value, getSkuQty(sku.id, sku.moq)))
 }
 
-const selectedCount = computed(() => Object.values(checkedSkuIds).filter(Boolean).length)
+const selectedCount = computed(() => products.value.reduce((sum, product) => sum + product.skus.filter(sku => checkedSkuIds[sku.id]).length, 0))
 
 function addCheckedSkusToCart() {
   const entries: InquiryCartItem[] = []
   for (const product of products.value) {
-    const skus = product.skus?.length
-      ? product.skus
-      : [{ id: product.id, skuCode: product.code || product.slug, unit: 'PCS' }]
-    for (const sku of skus) {
+    for (const sku of product.skus) {
       if (!checkedSkuIds[sku.id])
         continue
-      entries.push({
-        productId: product.id,
-        skuId: sku.id,
-        skuCode: sku.skuCode,
-        productName: productName(product),
-        specSummary: pickI18nText(sku.nameI18n, locale.value, sku.name || ''),
-        quantity: getSkuQty(sku.id, sku.moq),
-        unit: sku.unit || 'PCS',
-      })
+      entries.push(inquiryItem(product, sku, locale.value, getSkuQty(sku.id, sku.moq)))
       checkedSkuIds[sku.id] = false
     }
   }
@@ -169,13 +148,16 @@ useHead({
       ...
     </div>
 
+    <div v-else-if="error" class="n1-catalog__empty" role="alert">
+      {{ getUiText(locale, 'productLoadError') }}
+    </div>
     <div v-else-if="products.length === 0" class="n1-catalog__empty">
       {{ getUiText(locale, 'noProducts') }}
     </div>
 
     <div v-else class="n1-catalog__grid">
       <article v-for="product in products" :key="product.id" class="n1-card n1-catalog-card">
-        <NuxtLink :to="resolveLink(`/products/${product.slug}`)" class="n1-catalog-card__media">
+        <NuxtLink :to="resolveLink(`/products/${encodeURIComponent(product.siteSlug)}`)" class="n1-catalog-card__media">
           <img
             v-if="productImage(product)"
             :src="productImage(product)"
@@ -189,7 +171,7 @@ useHead({
 
         <div class="n1-catalog-card__body">
           <h2 class="n1-catalog-card__title">
-            <NuxtLink :to="resolveLink(`/products/${product.slug}`)">
+            <NuxtLink :to="resolveLink(`/products/${encodeURIComponent(product.siteSlug)}`)">
               {{ productName(product) }}
             </NuxtLink>
           </h2>
@@ -216,7 +198,7 @@ useHead({
           </div>
 
           <div class="n1-catalog-card__foot">
-            <NuxtLink :to="resolveLink(`/products/${product.slug}`)" class="n1-btn n1-btn--outline n1-btn--xs">
+            <NuxtLink :to="resolveLink(`/products/${encodeURIComponent(product.siteSlug)}`)" class="n1-btn n1-btn--outline n1-btn--xs">
               {{ getUiText(locale, 'viewDetails') }}
             </NuxtLink>
             <button
@@ -224,7 +206,7 @@ useHead({
               class="n1-btn n1-btn--primary n1-btn--xs"
               @click="addSingleProductSku(product)"
             >
-              {{ hasSku(product.skus?.[0]?.id || product.id) ? getUiText(locale, 'addedToInquiry') : getUiText(locale, 'addToInquiry') }}
+              {{ product.skus?.[0] && hasSku(product.skus[0].id) ? getUiText(locale, 'addedToInquiry') : getUiText(locale, 'addToInquiry') }}
             </button>
           </div>
         </div>

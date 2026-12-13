@@ -152,48 +152,39 @@ export interface StorefrontSkuSpec {
 export interface StorefrontSku {
   id: string
   skuCode: string
-  name?: string
   nameI18n?: I18nMap
   unit?: string
   moq?: number
-  priceRange?: string
+  referencePrice?: string | null
+  currency?: string
   images?: string[]
   specs?: Record<string, unknown> | StorefrontSkuSpec[]
 }
 
 export interface StorefrontProductSummary {
+  /** 站点商品 ID，仅用于站内展示。 */
   id: string
-  slug: string
-  code?: string
-  name?: string
-  nameI18n?: I18nMap
-  summary?: string
+  productId: string
+  siteSlug: string
+  spuCode: string
+  titleI18n: I18nMap
   summaryI18n?: I18nMap
-  description?: string
   descriptionI18n?: I18nMap
-  categoryName?: string
-  categoryNameI18n?: I18nMap
-  coverImage?: string
-  images?: string[]
-  specs?: Record<string, unknown> | StorefrontSkuSpec[]
-  skus?: StorefrontSku[]
+  brandName?: string | null
+  coverImageKey?: string | null
+  coverImageUrl?: string | null
+  skus: StorefrontSku[]
 }
 
 export interface StorefrontProductListResponse {
-  items?: StorefrontProductSummary[]
-  list?: StorefrontProductSummary[]
-  records?: StorefrontProductSummary[]
+  list: StorefrontProductSummary[]
   total: number
-  page: number
-  pageSize: number
 }
 
-export interface StorefrontProductDetailResponse {
-  product?: StorefrontProductSummary
-  seo?: StorefrontSeoMeta
+export interface StorefrontProductDetailResponse extends StorefrontProductSummary {
+  seoI18n?: Record<string, StorefrontSeoMeta> | null
   canonical?: string
   hreflang?: HreflangLink[]
-  isPreview?: boolean
 }
 
 export interface TouchSnapshot {

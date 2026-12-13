@@ -58,3 +58,14 @@ export function sanitizeRichTextHtml(html: string): string {
     .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     .replace(/javascript\s*:/gi, '')
 }
+
+/** 外部接口异常保留 HTTP 语义，不向页面透传内部错误内容。 */
+export function storefrontFailure(error: unknown) {
+  const failure = error as { statusCode?: number, response?: { status?: number } } | null
+  const status = failure?.response?.status ?? failure?.statusCode
+  const statusCode = status && status >= 400 && status <= 599 ? status : 503
+  return {
+    statusCode,
+    statusMessage: statusCode === 404 ? 'Not Found' : statusCode === 429 ? 'Too Many Requests' : 'Storefront Request Failed',
+  }
+}

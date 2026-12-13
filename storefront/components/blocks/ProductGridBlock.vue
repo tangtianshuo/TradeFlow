@@ -16,6 +16,7 @@ import type {
 } from '~/types/storefront'
 import { unwrapApiResponse } from '~/utils/api'
 import { resolveBlockContent } from '~/utils/block'
+import { catalogQuery, galleryFor, inquiryItem, productTitleFor } from '~/utils/catalog'
 import { getUiText, pickI18nText } from '~/utils/i18n'
 
 const props = defineProps<{
@@ -46,68 +47,50 @@ const hasInline = computed(() => {
   return contentProducts.length > 0 || (props.inlineProducts?.length ?? 0) > 0
 })
 
-const { data: fetchedProducts } = await useAsyncData(
-  () => `block-products-${site.value?.id}-${props.block.blockKey}-${locale.value}-${collectionId.value}`,
+const { data: fetchedProducts, error } = await useAsyncData(
+  () => `block-products-${site.value?.id}-${props.block.blockKey}-${locale.value}-${collectionId.value}-${previewToken.value || 'pub'}`,
   async () => {
     if (hasInline.value || !site.value?.id)
       return []
     const apiBase = useStorefrontApiBase()
-    const query: Record<string, string | number> = {
-      siteId: site.value.id,
-      locale: locale.value,
-      page: 1,
-      pageSize: limit.value,
-    }
+    const query = catalogQuery(site.value.id, locale.value, 1, limit.value)
     if (collectionId.value)
       query.collectionId = collectionId.value
     if (previewToken.value)
       query.previewToken = previewToken.value
 
-    try {
-      const raw = await $fetch<ApiEnvelope<StorefrontProductListResponse> | StorefrontProductListResponse>(
-        `${apiBase}/public/storefront/products`,
-        { query },
-      )
-      const res = unwrapApiResponse(raw)
-      return res.items ?? res.list ?? res.records ?? []
-    }
-    catch {
-      return []
-    }
+    const raw = await $fetch<ApiEnvelope<StorefrontProductListResponse> | StorefrontProductListResponse>(
+      `${apiBase}/public/storefront/products`,
+      { query },
+    )
+    return unwrapApiResponse(raw).list
   },
   { watch: [locale] },
 )
 
 const products = computed<StorefrontProductSummary[]>(() => {
-  if (Array.isArray(content.value.products) && content.value.products.length > 0)
-    return content.value.products as StorefrontProductSummary[]
-  if (props.inlineProducts?.length)
-    return props.inlineProducts
-  return fetchedProducts.value ?? []
+  const rows = Array.isArray(content.value.products) && content.value.products.length
+    ? content.value.products as StorefrontProductSummary[]
+    : props.inlineProducts?.length ? props.inlineProducts : fetchedProducts.value ?? []
+  return rows.filter(row => row.productId && row.siteSlug && row.skus?.length)
 })
 
 function productName(product: StorefrontProductSummary): string {
-  return pickI18nText(product.nameI18n, locale.value, product.name || product.slug)
+  return productTitleFor(product, locale.value)
 }
 
 function productSummary(product: StorefrontProductSummary): string {
-  return pickI18nText(product.summaryI18n, locale.value, product.summary || '')
+  return pickI18nText(product.summaryI18n, locale.value, '')
 }
 
 function productImage(product: StorefrontProductSummary): string {
-  return product.coverImage || product.images?.[0] || ''
+  return galleryFor(product)[0] || ''
 }
 
 function quickAddDefaultSku(product: StorefrontProductSummary) {
-  const firstSku = product.skus?.[0]
-  addItem({
-    productId: product.id,
-    skuId: firstSku?.id || product.id,
-    skuCode: firstSku?.skuCode || product.code || product.slug,
-    productName: productName(product),
-    quantity: firstSku?.moq && firstSku.moq > 0 ? firstSku.moq : 1,
-    unit: firstSku?.unit || 'PCS',
-  })
+  const sku = product.skus?.[0]
+  if (sku && product.productId)
+    addItem(inquiryItem(product, sku, locale.value))
 }
 </script>
 
@@ -128,13 +111,16 @@ function quickAddDefaultSku(product: StorefrontProductSummary) {
         </NuxtLink>
       </div>
 
-      <div v-if="products.length === 0" class="n1-empty-box">
+      <div v-if="error" class="n1-empty-box" role="alert">
+        {{ getUiText(locale, 'productLoadError') }}
+      </div>
+      <div v-else-if="products.length === 0" class="n1-empty-box">
         {{ getUiText(locale, 'noProducts') }}
       </div>
 
       <div v-else class="n1-product-grid">
         <article v-for="product in products" :key="product.id" class="n1-card n1-product-card">
-          <NuxtLink :to="resolveLink(`/products/${product.slug}`)" class="n1-product-card__media">
+          <NuxtLink :to="resolveLink(`/products/${encodeURIComponent(product.siteSlug)}`)" class="n1-product-card__media">
             <img
               v-if="productImage(product)"
               :src="productImage(product)"
@@ -148,7 +134,7 @@ function quickAddDefaultSku(product: StorefrontProductSummary) {
 
           <div class="n1-product-card__body">
             <h3 class="n1-product-card__title">
-              <NuxtLink :to="resolveLink(`/products/${product.slug}`)">
+              <NuxtLink :to="resolveLink(`/products/${encodeURIComponent(product.siteSlug)}`)">
                 {{ productName(product) }}
               </NuxtLink>
             </h3>
@@ -156,7 +142,7 @@ function quickAddDefaultSku(product: StorefrontProductSummary) {
               {{ productSummary(product) }}
             </p>
             <div class="n1-product-card__foot">
-              <NuxtLink :to="resolveLink(`/products/${product.slug}`)" class="n1-btn n1-btn--outline n1-btn--xs">
+              <NuxtLink :to="resolveLink(`/products/${encodeURIComponent(product.siteSlug)}`)" class="n1-btn n1-btn--outline n1-btn--xs">
                 {{ getUiText(locale, 'viewDetails') }}
               </NuxtLink>
               <button
@@ -164,7 +150,7 @@ function quickAddDefaultSku(product: StorefrontProductSummary) {
                 class="n1-btn n1-btn--primary n1-btn--xs"
                 @click="quickAddDefaultSku(product)"
               >
-                {{ hasSku(product.skus?.[0]?.id || product.id) ? getUiText(locale, 'addedToInquiry') : getUiText(locale, 'addToInquiry') }}
+                {{ product.skus?.[0] && hasSku(product.skus[0].id) ? getUiText(locale, 'addedToInquiry') : getUiText(locale, 'addToInquiry') }}
               </button>
             </div>
           </div>

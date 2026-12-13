@@ -29,7 +29,7 @@ import type {
   StorefrontResolveResponse,
   StorefrontSiteInfo,
 } from '~/types/storefront'
-import { unwrapApiResponse } from '~/utils/api'
+import { storefrontFailure, unwrapApiResponse } from '~/utils/api'
 import {
   appendPreviewTokenToPath,
   buildPrimaryRedirectUrl,
@@ -217,8 +217,8 @@ export async function resolveStorefrontForRoute(to: RouteLocationNormalized) {
       )
       resolved = unwrapApiResponse(raw)
     }
-    catch {
-      throw createError({ statusCode: 404, statusMessage: 'Site Not Found' })
+    catch (error) {
+      throw createError(storefrontFailure(error))
     }
 
     if (!resolved || resolved.status === 'NOT_FOUND') {

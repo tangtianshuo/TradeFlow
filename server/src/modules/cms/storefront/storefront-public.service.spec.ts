@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals'
+import { ValidationPipe } from '@nestjs/common'
 import type { Repository } from 'typeorm'
 
+import { StorefrontProductsQueryDto } from './dto/storefront.dto'
 import { StorefrontPublicService } from './storefront-public.service'
 import { PimProductEntity } from '../../pim/entities/pim-product.entity'
 import { PimSiteProductEntity } from '../../pim/entities/pim-site-product.entity'
@@ -272,6 +274,8 @@ describe('StorefrontPublicService', () => {
       productRepo,
       skuRepo,
       publishService,
+      { getExists: () => Promise.resolve({ status: 1 }), resolveProductIds: () => Promise.resolve(['prod-disabled-sku']) } as never,
+      { getPublicUrl: (key: string) => '/files/' + key } as never,
     )
   })
 
@@ -315,7 +319,18 @@ describe('StorefrontPublicService', () => {
     expect(page.blocks).toHaveLength(1)
   })
 
-  it('公开产品接口应仅返回包含非停用 SKU 的已上架产品', async () => {
+  it('商品区块使用 pageNo，可选集合与上架商品取交集', async () => {
+    const pipe = new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true })
+    const query = { siteId: '95aa3f81-944a-4df6-bfde-c678bc9c1663', collectionId: 'a85abf3d-e3d5-4d55-b378-f191c0174a80', pageNo: '1', pageSize: '8' }
+    const dto = await pipe.transform(query, { type: 'query', metatype: StorefrontProductsQueryDto }) as StorefrontProductsQueryDto
+    expect(dto.pageNo).toBe(1)
+    expect(await service.getProducts({ ...dto, siteId: 'site-active' })).toEqual({ total: 0, list: [] })
+  })
+
+  it('公开产品接口仅返回在售规格，保留站点与主产品身份和公开图片地址', async () => {
+    skuList.push(Object.assign(new PimSkuEntity(), { ...skuList[0], id: 'draft', status: PIM_SKU_STATUS.DRAFT }))
+    productList[0].coverImageKey = 'public/test.jpg'
+    skuList[0].images = ['public/sku.jpg', 'private/hidden.jpg']
     const res = await service.getProducts({
       siteId: 'site-active',
       pageNo: 1,
@@ -323,6 +338,8 @@ describe('StorefrontPublicService', () => {
     })
 
     expect(res.total).toBe(1)
+    expect(res.list[0]).toMatchObject({ id: 'sp-valid', productId: 'prod-valid', titleI18n: { en: 'LED Panel 30W' }, coverImageUrl: '/files/public/test.jpg' })
+    expect(res.list[0].skus[0].images).toEqual(['/files/public/sku.jpg'])
     expect(res.list[0].siteSlug).toBe('led-panel-30w')
     expect(res.list[0].skus).toHaveLength(1)
     expect(res.list[0].skus[0].skuCode).toBe('SKU-30W')

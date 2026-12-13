@@ -13,10 +13,10 @@ import type {
   ApiEnvelope,
   InquiryCartItem,
   StorefrontProductDetailResponse,
-  StorefrontProductSummary,
   StorefrontSkuSpec,
 } from '~/types/storefront'
-import { sanitizeRichTextHtml, unwrapApiResponse } from '~/utils/api'
+import { sanitizeRichTextHtml, storefrontFailure, unwrapApiResponse } from '~/utils/api'
+import { galleryFor, inquiryItem, productTitleFor } from '~/utils/catalog'
 import { getUiText, pickI18nText } from '~/utils/i18n'
 
 defineOptions({ name: 'StorefrontProductDetailPage' })
@@ -40,38 +40,25 @@ const { data: detailData, error } = await useAsyncData(
     if (previewToken.value)
       query.previewToken = previewToken.value
 
-    const raw = await $fetch<ApiEnvelope<StorefrontProductDetailResponse | StorefrontProductSummary> | StorefrontProductDetailResponse | StorefrontProductSummary>(
+    const raw = await $fetch<ApiEnvelope<StorefrontProductDetailResponse> | StorefrontProductDetailResponse>(
       `${apiBase}/public/storefront/products/${encodeURIComponent(productSlug.value)}`,
       { query },
     )
-    const unwrapped = unwrapApiResponse(raw)
-    if (unwrapped && 'product' in unwrapped && unwrapped.product) {
-      return unwrapped as StorefrontProductDetailResponse
-    }
-    return { product: unwrapped as StorefrontProductSummary } as StorefrontProductDetailResponse
+    return unwrapApiResponse(raw)
   },
   { watch: [locale] },
 )
 
-if (error.value || !detailData.value?.product) {
+if (error.value)
+  throw createError(storefrontFailure(error.value))
+if (!detailData.value?.productId)
   throw createError({ statusCode: 404, statusMessage: 'Product Not Found' })
-}
 
-const product = computed(() => detailData.value!.product!)
-const productTitle = computed(() => pickI18nText(product.value.nameI18n, locale.value, product.value.name || product.value.slug))
-const productSummary = computed(() => pickI18nText(product.value.summaryI18n, locale.value, product.value.summary || ''))
-const productDescriptionHtml = computed(() => {
-  const rawDesc = pickI18nText(product.value.descriptionI18n, locale.value, product.value.description || '')
-  return sanitizeRichTextHtml(rawDesc)
-})
-
-const galleryImages = computed(() => {
-  const list = [
-    ...(product.value.coverImage ? [product.value.coverImage] : []),
-    ...(product.value.images ?? []),
-  ]
-  return Array.from(new Set(list.filter(Boolean)))
-})
+const product = computed(() => detailData.value!)
+const productTitle = computed(() => productTitleFor(product.value, locale.value))
+const productSummary = computed(() => pickI18nText(product.value.summaryI18n, locale.value, ''))
+const productDescriptionHtml = computed(() => sanitizeRichTextHtml(pickI18nText(product.value.descriptionI18n, locale.value, '')))
+const galleryImages = computed(() => galleryFor(product.value))
 
 const activeImageIndex = ref(0)
 const activeImage = computed(() => galleryImages.value[activeImageIndex.value] || '')
@@ -87,18 +74,7 @@ function normalizeSpecs(raw: Record<string, unknown> | StorefrontSkuSpec[] | und
   }))
 }
 
-const productSpecs = computed(() => normalizeSpecs(product.value.specs))
-const skus = computed(() => (
-  product.value.skus?.length
-    ? product.value.skus
-    : [{
-      id: product.value.id,
-      skuCode: product.value.code || product.value.slug,
-      name: productTitle.value,
-      unit: 'PCS',
-      moq: 1,
-    }]
-))
+const skus = computed(() => product.value.skus)
 
 const checkedSkus = reactive<Record<string, boolean>>({})
 const skuQtyMap = reactive<Record<string, number>>({})
@@ -115,15 +91,10 @@ function addSelectedSkus() {
       continue
     const specs = normalizeSpecs(sku.specs)
     const specSummary = specs.map((s) => `${s.label}: ${s.value}`).join(', ')
-    entries.push({
-      productId: product.value.id,
-      skuId: sku.id,
-      skuCode: sku.skuCode,
-      productName: productTitle.value,
-      specSummary: specSummary || pickI18nText(sku.nameI18n, locale.value, sku.name || ''),
-      quantity: getSkuQuantity(sku.id, sku.moq),
-      unit: sku.unit || 'PCS',
-    })
+    const entry = inquiryItem(product.value, sku, locale.value, getSkuQuantity(sku.id, sku.moq))
+    if (specSummary)
+      entry.specSummary = specSummary
+    entries.push(entry)
     checkedSkus[sku.id] = false
   }
 
@@ -138,20 +109,15 @@ function addSingleSku(skuId: string) {
   if (!sku)
     return
   const specs = normalizeSpecs(sku.specs)
-  addItem({
-    productId: product.value.id,
-    skuId: sku.id,
-    skuCode: sku.skuCode,
-    productName: productTitle.value,
-    specSummary: specs.map((s) => `${s.label}: ${s.value}`).join(', '),
-    quantity: getSkuQuantity(sku.id, sku.moq),
-    unit: sku.unit || 'PCS',
-  })
+  const entry = inquiryItem(product.value, sku, locale.value, getSkuQuantity(sku.id, sku.moq))
+  if (specs.length)
+    entry.specSummary = specs.map(s => `${s.label}: ${s.value}`).join(', ')
+  addItem(entry)
 }
 
 const hasAnyChecked = computed(() => Object.values(checkedSkus).some(Boolean))
-const shouldNoIndex = computed(() => Boolean(isPreview.value || detailData.value?.isPreview))
-const seoMeta = computed(() => detailData.value?.seo)
+const shouldNoIndex = computed(() => Boolean(isPreview.value))
+const seoMeta = computed(() => detailData.value?.seoI18n?.[locale.value] ?? detailData.value?.seoI18n?.[site.value?.defaultLocale ?? 'en'])
 const canonicalUrl = computed(() => detailData.value?.canonical || seoMeta.value?.canonical || '')
 const hreflangLinks = computed(() => detailData.value?.hreflang ?? seoMeta.value?.hreflang ?? [])
 
@@ -219,25 +185,13 @@ useHead({
       </div>
 
       <div class="n1-detail__info">
-        <span v-if="product.categoryName" class="n1-badge">{{ product.categoryName }}</span>
+        <span v-if="product.brandName" class="n1-badge">{{ product.brandName }}</span>
         <h1 class="n1-detail__title">
           {{ productTitle }}
         </h1>
         <p v-if="productSummary" class="n1-detail__summary">
           {{ productSummary }}
         </p>
-
-        <div v-if="productSpecs.length > 0" class="n1-card n1-specs">
-          <h2 class="n1-specs__title">
-            {{ getUiText(locale, 'specifications') }}
-          </h2>
-          <dl class="n1-specs__list">
-            <div v-for="spec in productSpecs" :key="spec.label" class="n1-specs__row">
-              <dt>{{ spec.label }}</dt>
-              <dd>{{ spec.value }}</dd>
-            </div>
-          </dl>
-        </div>
       </div>
     </div>
 
@@ -281,9 +235,12 @@ useHead({
               </td>
               <td class="n1-mono">
                 {{ sku.skuCode }}
+                <div v-if="sku.referencePrice != null">
+                  {{ sku.referencePrice }} {{ sku.currency }}
+                </div>
               </td>
               <td>
-                <div>{{ pickI18nText(sku.nameI18n, locale, sku.name || '-') }}</div>
+                <div>{{ pickI18nText(sku.nameI18n, locale, '-') }}</div>
                 <div v-if="normalizeSpecs(sku.specs).length > 0" class="n1-sku-specs-inline">
                   {{ normalizeSpecs(sku.specs).map((s) => `${s.label}: ${s.value}`).join(' · ') }}
                 </div>

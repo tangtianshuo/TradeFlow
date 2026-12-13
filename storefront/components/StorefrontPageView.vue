@@ -9,7 +9,7 @@ import { computed, createError, useAsyncData, useHead } from '#imports'
 import BlockRenderer from '~/components/BlockRenderer.vue'
 import { useStorefrontApiBase, useStorefrontContext } from '~/composables/useStorefrontContext'
 import type { ApiEnvelope, StorefrontPageResponse } from '~/types/storefront'
-import { unwrapApiResponse } from '~/utils/api'
+import { storefrontFailure, unwrapApiResponse } from '~/utils/api'
 import { pickI18nText } from '~/utils/i18n'
 
 const props = defineProps<{
@@ -42,7 +42,9 @@ const { data: pageData, error } = await useAsyncData(
   { watch: [locale] },
 )
 
-if (error.value || !pageData.value?.slug) {
+if (error.value)
+  throw createError(storefrontFailure(error.value))
+if (!pageData.value?.slug) {
   throw createError({ statusCode: 404, statusMessage: 'Page Not Found' })
 }
 

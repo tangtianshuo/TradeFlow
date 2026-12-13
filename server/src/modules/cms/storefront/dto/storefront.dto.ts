@@ -74,6 +74,7 @@ export interface StorefrontPublicProductVo {
   siteSlug: string
   brandName: string | null
   coverImageKey: string | null
+  coverImageUrl: string | null
   titleI18n: Record<string, string>
   summaryI18n: Record<string, string>
   descriptionI18n: Record<string, string>
@@ -108,6 +109,11 @@ export class StorefrontPagesQueryDto {
 }
 
 export class StorefrontProductsQueryDto extends PageParamDto {
+  @ApiPropertyOptional({ description: '商品区块选择的产品集合 ID' })
+  @IsOptional()
+  @IsUUID('all')
+  collectionId?: string
+
   @ApiProperty({ description: '站点 ID' })
   @IsUUID('all', { message: '站点 ID 格式不正确' })
   siteId: string
