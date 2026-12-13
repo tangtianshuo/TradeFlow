@@ -40,6 +40,7 @@ import {
   MAIL_ATTACHMENTS_PREFIX,
   MAIL_ATTACHMENT_SCAN_STATUS,
 } from './mail.constants'
+import { MailboxSyncPeriodicSource } from './mailbox/mailbox-periodic.source'
 import { MailMailboxController } from './mailbox/mailbox.controller'
 import { MailMailboxService } from './mailbox/mailbox.service'
 import { MailMessageController } from './message/message.controller'
@@ -102,6 +103,7 @@ const MAIL_ENTITIES = [
     MailCampaignService,
     MailInboundService,
     MailCrmPortService,
+    MailboxSyncPeriodicSource,
     MailImapSyncHandler,
     MailSmtpSendHandler,
     MailEspBatchSendHandler,
@@ -118,6 +120,7 @@ const MAIL_ENTITIES = [
     MailMessageService,
     MailCampaignService,
     MailCrmPortService,
+    MailboxSyncPeriodicSource,
     MailInboundService,
     MailImapSyncHandler,
     MailSmtpSendHandler,

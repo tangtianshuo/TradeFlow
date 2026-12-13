@@ -11,6 +11,7 @@ import type { Repository } from 'typeorm'
 import { CmsModule } from '../cms/cms.module'
 import { CrmOrderLookupRegistry } from '../crm/crm-ports.registry'
 import { CrmModule } from '../crm/crm.module'
+import { NotificationModule } from '../notification/notification.module'
 import { PimModule } from '../pim/pim.module'
 import { PermissionService } from '../system/permission.service'
 import { PermissionRegistry } from '../system/permissions'
@@ -31,6 +32,7 @@ import { OrderSalesOrderEntity } from './entities/order-sales-order.entity'
 import { OrderFinanceController } from './finance/finance.controller'
 import { OrderChangeApproveController } from './finance/finance.controller'
 import { OrderFinanceService } from './finance/finance.service'
+import { OrderReceivableOverdueHandler } from './finance/receivable-overdue.handler'
 import { OrderFulfillmentController } from './fulfillment/fulfillment.controller'
 import { OrderDocumentReleaseController } from './fulfillment/fulfillment.controller'
 import { OrderFulfillmentBatchController } from './fulfillment/fulfillment.controller'
@@ -76,6 +78,8 @@ const ORDER_ENTITIES = [
     PimModule,
     CmsModule,
     CrmModule,
+    // 应收逾期扫描处理器需要站内通知派发（worker 进程同用）
+    NotificationModule,
   ],
   controllers: [
     OrderQuoteController,
@@ -92,6 +96,7 @@ const ORDER_ENTITIES = [
     OrderSalesOrderService,
     OrderFulfillmentService,
     OrderFinanceService,
+    OrderReceivableOverdueHandler,
     QuotePdfRenderer,
     OrderNameResolver,
     OrderCrmLookupProvider,

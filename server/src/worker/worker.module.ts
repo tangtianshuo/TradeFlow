@@ -9,7 +9,10 @@ import { ConfigModule, ConfigService } from '@nestjs/config'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import type { DataSourceOptions } from 'typeorm'
 
+import { FixedWindowPeriodicSource } from './fixed-periodic.source'
 import { OutboxModule } from './outbox.module'
+import { OutboxSchedulerService } from './outbox.scheduler'
+import { OUTBOX_PERIODIC_SOURCES } from './periodic-task.interface'
 import { WorkerHandlerRegistry } from './worker-handler.registry'
 import { WorkerRunner } from './worker.runner'
 import { CryptoModule } from '../common/crypto/crypto.module'
@@ -33,15 +36,29 @@ import { MailEspBatchSendHandler } from '../modules/mail/delivery/esp-batch-send
 import { MailSmtpSendHandler } from '../modules/mail/delivery/smtp-send.handler'
 import { MailImapSyncHandler } from '../modules/mail/inbound/imap-sync.handler'
 import { MailModule } from '../modules/mail/mail.module'
+import { MailboxSyncPeriodicSource } from '../modules/mail/mailbox/mailbox-periodic.source'
 import { NotificationModule } from '../modules/notification/notification.module'
 import { NotificationWecomSendHandler } from '../modules/notification/wecom-send.handler'
+import { OrderReceivableOverdueHandler } from '../modules/order/finance/receivable-overdue.handler'
+import { OrderModule } from '../modules/order/order.module'
 import { PimMediaFetchHandler } from '../modules/pim/media/media-fetch.handler'
 import { PimModule } from '../modules/pim/pim.module'
 import { SystemModule } from '../modules/system/system.module'
 
 @Module({
-  imports: [OutboxModule, PimModule, CmsModule, GrowthModule, CrmModule, NotificationModule, MailModule],
-  providers: [WorkerHandlerRegistry, WorkerRunner],
+  imports: [OutboxModule, PimModule, CmsModule, GrowthModule, CrmModule, NotificationModule, MailModule, OrderModule],
+  providers: [
+    WorkerHandlerRegistry,
+    WorkerRunner,
+    // 周期任务调度：业务模块各自声明来源，调度器统一幂等入队
+    FixedWindowPeriodicSource,
+    OutboxSchedulerService,
+    {
+      provide: OUTBOX_PERIODIC_SOURCES,
+      useFactory: (fixed: FixedWindowPeriodicSource, mailbox: MailboxSyncPeriodicSource) => [fixed, mailbox],
+      inject: [FixedWindowPeriodicSource, MailboxSyncPeriodicSource],
+    },
+  ],
   exports: [WorkerHandlerRegistry, WorkerRunner],
 })
 export class WorkerModule implements OnModuleInit {
@@ -61,6 +78,7 @@ export class WorkerModule implements OnModuleInit {
     private readonly mailImapSyncHandler: MailImapSyncHandler,
     private readonly mailSmtpSendHandler: MailSmtpSendHandler,
     private readonly mailEspBatchSendHandler: MailEspBatchSendHandler,
+    private readonly orderReceivableOverdueHandler: OrderReceivableOverdueHandler,
   ) {}
 
   onModuleInit(): void {
@@ -78,6 +96,7 @@ export class WorkerModule implements OnModuleInit {
     this.registry.register(this.mailImapSyncHandler)
     this.registry.register(this.mailSmtpSendHandler)
     this.registry.register(this.mailEspBatchSendHandler)
+    this.registry.register(this.orderReceivableOverdueHandler)
   }
 }
 

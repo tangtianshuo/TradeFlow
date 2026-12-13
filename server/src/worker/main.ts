@@ -9,6 +9,7 @@ import 'reflect-metadata'
 import { Logger } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
 
+import { OutboxSchedulerService } from './outbox.scheduler'
 import { WorkerAppModule } from './worker.module'
 import { WorkerRunner } from './worker.runner'
 
@@ -18,6 +19,10 @@ async function bootstrapWorker() {
 
   const runner = app.get(WorkerRunner)
   runner.start()
+
+  // 周期任务调度：SLA 扫描、补货提醒、应收逾期、GSC 同步与邮箱自动收信
+  const scheduler = app.get(OutboxSchedulerService)
+  scheduler.start()
 
   const logger = new Logger('BootstrapWorker')
   logger.log(`TradeFlow Worker 已启动（workerId=${runner.workerId}）`)

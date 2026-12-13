@@ -27,17 +27,20 @@ describe('WorkerRunner', () => {
     markSucceeded: jest.Mock<() => Promise<boolean>>
     markFailed: jest.Mock<() => Promise<OutboxTaskStatus | null>>
     markUnknown: jest.Mock<() => Promise<boolean>>
+    extendLease: jest.Mock<() => Promise<boolean>>
   }
   let registry: WorkerHandlerRegistry
   let configService: { get: jest.Mock }
   let runner: WorkerRunner
 
   beforeEach(() => {
+    jest.useRealTimers()
     outboxService = {
       claimBatch: jest.fn<() => Promise<OutboxTaskEntity[]>>().mockResolvedValue([]),
       markSucceeded: jest.fn<() => Promise<boolean>>().mockResolvedValue(true),
       markFailed: jest.fn<() => Promise<OutboxTaskStatus | null>>().mockResolvedValue(OutboxTaskStatus.PENDING),
       markUnknown: jest.fn<() => Promise<boolean>>().mockResolvedValue(true),
+      extendLease: jest.fn<() => Promise<boolean>>().mockResolvedValue(true),
     }
     registry = new WorkerHandlerRegistry()
     configService = {
@@ -103,5 +106,98 @@ describe('WorkerRunner', () => {
     expect(() =>
       registry.register({ taskType: 'dup.task', handle: () => Promise.resolve({ outcome: 'succeeded' }) }),
     ).toThrow('重复注册 Outbox 任务处理器')
+  })
+
+  it('长任务执行期间应按租约 1/3 周期续期，结束后停止心跳', async () => {
+    jest.useFakeTimers()
+    let resolveHandler: (outcome: { outcome: 'succeeded' }) => void = () => {
+      throw new Error('handler promise 未就绪')
+    }
+    registry.register({
+      taskType: 'slow.task',
+      handle: () => new Promise((resolve) => {
+        resolveHandler = resolve
+      }),
+    })
+    outboxService.claimBatch.mockResolvedValueOnce([createTask('slow-1', 'slow.task')])
+
+    const poll = runner.pollOnce()
+    await jest.advanceTimersByTimeAsync(10_000)
+    // leaseMs=30s，心跳间隔 10s：第一个周期到点续期一次
+    expect(outboxService.extendLease).toHaveBeenCalledTimes(1)
+    expect(outboxService.extendLease).toHaveBeenCalledWith('slow-1', runner.workerId, 30_000)
+
+    await jest.advanceTimersByTimeAsync(10_000)
+    expect(outboxService.extendLease).toHaveBeenCalledTimes(2)
+
+    resolveHandler({ outcome: 'succeeded' })
+    await poll
+    await jest.advanceTimersByTimeAsync(30_000)
+    expect(outboxService.extendLease).toHaveBeenCalledTimes(2)
+    expect(outboxService.markSucceeded).toHaveBeenCalledWith('slow-1', runner.workerId, undefined)
+  })
+
+  it('租约漂移后应停止续期，结果写入返回 false 时不覆盖也不转 UNKNOWN', async () => {
+    jest.useFakeTimers()
+    outboxService.extendLease.mockResolvedValue(false)
+    let resolveHandler: (outcome: { outcome: 'succeeded' }) => void = () => {
+      throw new Error('handler promise 未就绪')
+    }
+    registry.register({
+      taskType: 'drift.task',
+      handle: () => new Promise((resolve) => {
+        resolveHandler = resolve
+      }),
+    })
+    outboxService.claimBatch.mockResolvedValueOnce([createTask('drift-1', 'drift.task')])
+
+    const poll = runner.pollOnce()
+    await jest.advanceTimersByTimeAsync(10_000)
+    expect(outboxService.extendLease).toHaveBeenCalledTimes(1)
+
+    await jest.advanceTimersByTimeAsync(20_000)
+    expect(outboxService.extendLease).toHaveBeenCalledTimes(1)
+
+    resolveHandler({ outcome: 'succeeded' })
+    await poll
+    expect(outboxService.markSucceeded).toHaveBeenCalledTimes(1)
+    expect(outboxService.markUnknown).not.toHaveBeenCalled()
+  })
+
+  it('成功结果持久化失败应退避重试，耗尽后降级 UNKNOWN 冻结而非重回重试', async () => {
+    jest.useFakeTimers()
+    registry.register({
+      taskType: 'persist.task',
+      handle: () => Promise.resolve({ outcome: 'succeeded', result: { sent: true } }),
+    })
+    outboxService.claimBatch.mockResolvedValueOnce([createTask('persist-1', 'persist.task')])
+    outboxService.markSucceeded
+      .mockRejectedValueOnce(new Error('connection reset'))
+      .mockRejectedValueOnce(new Error('connection reset'))
+      .mockRejectedValueOnce(new Error('connection reset'))
+
+    const poll = runner.pollOnce()
+    await jest.advanceTimersByTimeAsync(1_000)
+    await poll
+
+    expect(outboxService.markSucceeded).toHaveBeenCalledTimes(3)
+    expect(outboxService.markUnknown).toHaveBeenCalledWith(
+      'persist-1',
+      runner.workerId,
+      expect.stringContaining('结果持久化失败'),
+    )
+    expect(outboxService.markFailed).not.toHaveBeenCalled()
+  })
+
+  it('处理器失败时 markFailed 写库异常不应外抛，任务交由租约超时兜底', async () => {
+    registry.register({
+      taskType: 'boom.task',
+      handle: () => Promise.reject(new Error('handler exploded')),
+    })
+    outboxService.claimBatch.mockResolvedValueOnce([createTask('boom-1', 'boom.task')])
+    outboxService.markFailed.mockRejectedValueOnce(new Error('write failed'))
+
+    await expect(runner.pollOnce()).resolves.toBe(1)
+    expect(outboxService.markFailed).toHaveBeenCalledWith('boom-1', runner.workerId, 'handler exploded')
   })
 })

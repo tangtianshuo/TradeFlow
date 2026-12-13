@@ -37,7 +37,7 @@ describe('OutboxService', () => {
     update: jest.Mock
     set: jest.Mock
     where: jest.Mock
-    execute: jest.Mock
+    execute: jest.Mock<() => Promise<{ affected: number }>>
   }
   let repo: {
     createQueryBuilder: jest.Mock
@@ -246,5 +246,26 @@ describe('OutboxService', () => {
     repo.createQueryBuilder.mockReturnValue(updateQb)
     expect(await service.cancelTask('task-1', '恢复演练取消')).toBe(true)
     expect(await service.replayTask('task-1')).toBe(true)
+  })
+
+  it('extendLease 应仅由当前持有者续期并推进租约到期时间', async () => {
+    repo.createQueryBuilder.mockReturnValue(updateQb)
+    const now = new Date('2026-12-13T08:00:00Z')
+
+    expect(await service.extendLease('task-1', 'w-1', 60_000, now)).toBe(true)
+    expect(updateQb.set).toHaveBeenCalledWith({
+      leaseUntil: new Date('2026-12-13T08:01:00.000Z'),
+    })
+    expect(updateQb.where).toHaveBeenCalledWith('id = :id AND status = :status AND lease_owner = :leaseOwner', {
+      id: 'task-1',
+      status: OutboxTaskStatus.PROCESSING,
+      leaseOwner: 'w-1',
+    })
+  })
+
+  it('租约漂移后 extendLease 应返回 false 供调用方停止心跳', async () => {
+    repo.createQueryBuilder.mockReturnValue(updateQb)
+    updateQb.execute.mockResolvedValueOnce({ affected: 0 })
+    expect(await service.extendLease('task-1', 'w-1', 60_000)).toBe(false)
   })
 })

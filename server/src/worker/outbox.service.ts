@@ -166,6 +166,26 @@ export class OutboxService {
     return rows.map(row => this.mapRawRow(row))
   }
 
+  /**
+   * 续期执行中任务的租约（心跳）：仅当前持有者可续，防止长任务在执行期间
+   * 被其他 Worker 按租约超时重新认领造成重复执行。租约漂移（返回 false）时调用方应停止续期。
+   */
+  async extendLease(id: string, leaseOwner: string, leaseMs: number, now?: Date): Promise<boolean> {
+    const base = now ?? new Date()
+    const res = await this.taskRepo
+      .createQueryBuilder()
+      .update(OutboxTaskEntity)
+      .set({ leaseUntil: new Date(base.getTime() + leaseMs) })
+      .where('id = :id AND status = :status AND lease_owner = :leaseOwner', {
+        id,
+        status: OutboxTaskStatus.PROCESSING,
+        leaseOwner,
+      })
+      .execute()
+
+    return (res.affected ?? 0) > 0
+  }
+
   /** 标记任务执行成功（校验 leaseOwner 防止租约漂移后误覆盖） */
   async markSucceeded(
     id: string,

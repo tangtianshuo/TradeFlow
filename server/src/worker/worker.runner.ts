@@ -110,13 +110,15 @@ export class WorkerRunner implements OnApplicationShutdown {
       return
     }
 
+    const leaseMs = this.configService.get<number>('worker.leaseMs') ?? 60_000
+    const heartbeat = this.startLeaseHeartbeat(task, leaseMs)
     try {
       const outcome = await handler.handle(task)
       if (outcome.outcome === 'unknown') {
-        await this.outboxService.markUnknown(task.id, this.workerId, outcome.reason)
+        await this.persistOutcome(task, 'unknown', () => this.outboxService.markUnknown(task.id, this.workerId, outcome.reason))
         return
       }
-      await this.outboxService.markSucceeded(task.id, this.workerId, outcome.result)
+      await this.persistOutcome(task, 'succeeded', () => this.outboxService.markSucceeded(task.id, this.workerId, outcome.result))
     }
     catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
@@ -124,7 +126,96 @@ export class WorkerRunner implements OnApplicationShutdown {
       this.logger.warn(`Outbox 任务执行失败 [${task.taskType}#${task.id}]：${message}`)
       if (stack)
         this.logger.debug(stack)
-      await this.outboxService.markFailed(task.id, this.workerId, message)
+      // 处理器失败的重试是预期行为：写入失败时任务保持 PROCESSING，由租约超时兜底重回队列
+      await this.persistFailure(task, message)
+    }
+    finally {
+      heartbeat.stop()
+    }
+  }
+
+  /**
+   * 执行期间按租约 1/3 周期续期（下限 5 秒），防止长任务被其他 Worker 按租约超时重复认领。
+   * 续期发现租约漂移（返回 false）即停止心跳并留错误证据——继续执行，但结果写入会被持有者校验拒绝。
+   */
+  private startLeaseHeartbeat(task: OutboxTaskEntity, leaseMs: number): { stop(): void } {
+    const intervalMs = Math.max(5_000, Math.floor(leaseMs / 3))
+    let drifted = false
+    const timer = setInterval(() => {
+      void this.outboxService
+        .extendLease(task.id, this.workerId, leaseMs)
+        .then((ok) => {
+          if (!ok && !drifted) {
+            drifted = true
+            clearInterval(timer)
+            this.logger.error(
+              `Outbox 任务租约已漂移（可能被其他 Worker 接管）[${task.taskType}#${task.id}]，停止续期；结果写入将被持有者校验拒绝`,
+            )
+          }
+        })
+        .catch((err: unknown) => {
+          const stack = err instanceof Error ? err.stack : String(err)
+          this.logger.warn(`Outbox 任务租约续期失败（将在下轮心跳重试）[${task.taskType}#${task.id}]：${stack}`)
+        })
+    }, intervalMs)
+    return { stop: () => clearInterval(timer) }
+  }
+
+  /**
+   * 持久化「外部结果已定」的任务终态（成功 / 结果未知）：
+   * 写库瞬时失败按退避重试；重试耗尽后成功结果不得降级为可重试失败（防重复外发），转 UNKNOWN 冻结待人工核查。
+   */
+  private async persistOutcome(
+    task: OutboxTaskEntity,
+    kind: 'succeeded' | 'unknown',
+    apply: () => Promise<boolean>,
+  ): Promise<void> {
+    const maxPersistAttempts = 3
+    let lastError = ''
+    for (let attempt = 1; attempt <= maxPersistAttempts; attempt++) {
+      try {
+        const ok = await apply()
+        if (ok)
+          return
+        // 持有者校验未通过：租约漂移，任务结果归属新持有者，禁止覆盖
+        this.logger.error(
+          `Outbox 任务结果写入未生效（租约漂移）[${task.taskType}#${task.id}]，外部侧结果：${kind === 'succeeded' ? '已成功' : '结果未知'}，请人工核对`,
+        )
+        return
+      }
+      catch (err: unknown) {
+        lastError = err instanceof Error ? err.message : String(err)
+        if (attempt < maxPersistAttempts)
+          await new Promise(resolve => setTimeout(resolve, 200 * 2 ** (attempt - 1)))
+      }
+    }
+
+    this.logger.error(`Outbox 任务结果持久化失败（已重试 ${maxPersistAttempts} 次）[${task.taskType}#${task.id}]：${lastError}`)
+    if (kind === 'succeeded') {
+      try {
+        const ok = await this.outboxService.markUnknown(task.id, this.workerId, `外部操作已成功但结果持久化失败：${lastError}`)
+        if (!ok) {
+          this.logger.error(`Outbox 任务转 UNKNOWN 未生效（租约漂移）[${task.taskType}#${task.id}]，请人工核对`)
+        }
+      }
+      catch (err: unknown) {
+        const stack = err instanceof Error ? err.stack : String(err)
+        this.logger.error(`Outbox 任务转 UNKNOWN 失败，保持 PROCESSING 由租约超时兜底 [${task.taskType}#${task.id}]`, stack)
+      }
+    }
+  }
+
+  /** 记录处理器失败：写入失败仅留证据，任务保持 PROCESSING 由租约超时兜底重回队列 */
+  private async persistFailure(task: OutboxTaskEntity, message: string): Promise<void> {
+    try {
+      const next = await this.outboxService.markFailed(task.id, this.workerId, message)
+      if (next === null) {
+        this.logger.error(`Outbox 任务失败状态写入未生效（租约漂移）[${task.taskType}#${task.id}]，将由租约超时兜底`)
+      }
+    }
+    catch (err: unknown) {
+      const stack = err instanceof Error ? err.stack : String(err)
+      this.logger.error(`Outbox 任务失败状态写入异常 [${task.taskType}#${task.id}]，将由租约超时兜底：${stack}`)
     }
   }
 }
