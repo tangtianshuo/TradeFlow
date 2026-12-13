@@ -10,22 +10,31 @@ import 'reflect-metadata'
 import { Logger, ValidationPipe } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { NestFactory } from '@nestjs/core'
+import type { NestExpressApplication } from '@nestjs/platform-express'
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger'
-import type { Express } from 'express'
 
 import { AppModule } from './app.module'
 
 async function bootstrap() {
   // rawBody: true 缓存原始请求体字节（req.rawBody），是签名校验「签的 = 发的」的前提（见 docs/指南/请求签名验证设计.md）
-  const app = await NestFactory.create(AppModule, { rawBody: true })
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true })
   const configService = app.get(ConfigService)
 
   // 全局路由前缀：所有接口统一挂在 /api 下
   app.setGlobalPrefix('api')
 
+  // 仅签名的买家确认接口需要容纳 5 MiB 附件的 Base64，其他 JSON 保留默认上限。
+  app.useBodyParser('json', {
+    limit: '7mb',
+    type: req => req.method === 'POST'
+      && /^\/api\/order\/quotes\/[a-f0-9-]{36}\/confirmations\/?(?:\?|$)/i.test(req.url ?? '')
+      && /^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? ''),
+  })
+  app.useBodyParser('json')
+
   // query parser 切回 extended（Express 5 默认 simple）：axios 默认把数组参数序列化为 siteIds[]=a&siteIds[]=b，
   // simple 解析器仅保留末值导致多选过滤丢失；extended（qs）按数组解析，标量参数行为不变
-  const expressApp = app.getHttpAdapter().getInstance() as Express
+  const expressApp = app.getHttpAdapter().getInstance()
   expressApp.set('query parser', 'extended')
 
   // 全局校验管道：启用 DTO 类型转换与白名单校验

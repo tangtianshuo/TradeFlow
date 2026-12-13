@@ -17,6 +17,8 @@ import { SiteScopeService } from '../../system/scope/site-scope.service'
 import { OrderDocumentEntity } from '../entities/order-document.entity'
 import { OrderFulfillmentBatchEntity } from '../entities/order-fulfillment-batch.entity'
 import { OrderFulfillmentItemEntity } from '../entities/order-fulfillment-item.entity'
+import { OrderPaymentAllocationEntity } from '../entities/order-payment-allocation.entity'
+import { OrderPaymentReceiptEntity } from '../entities/order-payment-receipt.entity'
 import { OrderReceivablePlanEntity } from '../entities/order-receivable-plan.entity'
 import { OrderSalesOrderItemEntity } from '../entities/order-sales-order-item.entity'
 import { OrderSalesOrderEntity } from '../entities/order-sales-order.entity'
@@ -29,6 +31,7 @@ import {
   ORDER_OUTBOX_TASKS,
   ORDER_QTY_EPSILON,
   ORDER_RECEIVABLE_STATUS,
+  ORDER_RECEIPT_TYPE,
   ORDER_RELEASE_GATE_MODE,
   ORDER_REQUIRED_DOC_TYPES,
 } from '../order.constants'
@@ -265,6 +268,13 @@ export class OrderFulfillmentService {
     }
 
     const released = await this.dataSource.transaction(async (manager) => {
+      const current = await manager.getRepository(OrderSalesOrderEntity).findOne({
+        where: { id: order.id }, lock: { mode: 'pessimistic_write' },
+      })
+      if (current?.paidAmount !== order.paidAmount || current.refundedAmount !== order.refundedAmount
+        || current.releaseGateMode !== order.releaseGateMode || current.totalBaseAmount !== order.totalBaseAmount) {
+        throw businessError('订单资金或放单条件已变动，请重新核对', { code: OrderErrorCode.DOCUMENT_RELEASE_GATE_BLOCKED })
+      }
       doc.releaseStatus = ORDER_DOC_RELEASE_STATUS.RELEASED
       doc.releasedBy = userId
       doc.releasedAt = new Date()
@@ -323,12 +333,32 @@ export class OrderFulfillmentService {
     batchId: string,
   ): Promise<{ passed: boolean, blockedReason: string | null, shortfallAmount: number | null, currency: string | null, responsibleRole: string | null }> {
     // 本批关联应收节点（BATCH_PAYMENT 口径）
-    const plans = await this.planRepo.find({ where: { batchId } })
+    const plans = await this.planRepo.find({ where: { batchId, orderId: order.id } })
     if (plans.length === 0) {
       return this.evaluateFullPaymentGate(order)
     }
     const unsettled = plans.filter(plan => plan.status !== ORDER_RECEIVABLE_STATUS.SETTLED)
     if (unsettled.length === 0) {
+      if (toNumber(order.refundedAmount) > 0) {
+        // 退款没有批次分配，不可用同一笔余额覆盖多个批次。按原收款汇率逐笔折算。
+        const rows = await this.dataSource.createQueryBuilder(OrderPaymentAllocationEntity, 'a')
+          .innerJoin(OrderPaymentReceiptEntity, 'r', 'r.id = a.receiptId')
+          .where('r.orderId = :orderId AND r.receiptType = :incoming', { orderId: order.id, incoming: ORDER_RECEIPT_TYPE.INCOMING })
+          .select('ROUND(SUM(a.allocatedAmount) * r.fxRate, 2)', 'allocated')
+          .groupBy('r.id')
+          .getRawMany<{ allocated: string }>()
+        const allocated = rows.reduce((sum, row) => sum + toNumber(row.allocated), 0)
+        const gap = Number((allocated - toNumber(order.paidAmount) + toNumber(order.refundedAmount)).toFixed(2))
+        if (!rows.length || gap > 0) {
+          return {
+            passed: false,
+            blockedReason: '退款后净实收无法覆盖或核实全部已核销货款，请财务复核',
+            shortfallAmount: rows.length ? gap : null,
+            currency: order.baseCurrency,
+            responsibleRole: 'finance',
+          }
+        }
+      }
       return { passed: true, blockedReason: null, shortfallAmount: null, currency: null, responsibleRole: null }
     }
     const currency = unsettled[0].currency

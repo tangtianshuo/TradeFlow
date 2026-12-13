@@ -231,7 +231,12 @@ function buildHarness(order: OrderSalesOrderEntity = buildOrder()) {
       return repo
     },
   } as unknown as EntityManager
+  const allocatedRows = jest.fn<() => Promise<{ allocated: string }[]>>().mockResolvedValue([])
   const dataSource = {
+    createQueryBuilder: () => ({
+      innerJoin: jest.fn().mockReturnThis(), where: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(),
+      groupBy: jest.fn().mockReturnThis(), getRawMany: allocatedRows,
+    }),
     transaction: jest.fn(async (cb: (manager: EntityManager) => Promise<unknown>) => cb(txManager)),
   } as unknown as DataSource
 
@@ -257,6 +262,7 @@ function buildHarness(order: OrderSalesOrderEntity = buildOrder()) {
 
   return {
     service,
+    allocatedRows,
     order,
     orderRepo,
     itemRepo,
@@ -497,6 +503,21 @@ describe('OrderFulfillmentService 单证上传与放单门槛', () => {
     expect(result.released).toBe(false)
     expect(result.shortfallAmount).toBe(4000)
     expect(result.currency).toBe('USD')
+  })
+
+  it('批次已结清但退款造成核销缺口时拦截，补收覆盖全部核销后允许放单', async () => {
+    const doc = buildDoc({ batchId: BATCH_ID })
+    h.documentRepo.findOne.mockResolvedValue(doc)
+    h.documentRepo.find.mockResolvedValue([doc])
+    h.order.releaseGateMode = ORDER_RELEASE_GATE_MODE.BATCH_PAYMENT
+    h.order.paidAmount = '6000.00'
+    h.order.refundedAmount = '1000.00'
+    h.planRepo.find.mockResolvedValue([Object.assign(new OrderReceivablePlanEntity(), { status: ORDER_RECEIVABLE_STATUS.SETTLED })])
+    h.allocatedRows.mockResolvedValue([{ allocated: '2000.00' }, { allocated: '4000.00' }])
+    const blocked = await h.service.releaseDocument(DOC_ID, {}, USER_ID)
+    expect(blocked).toMatchObject({ released: false, shortfallAmount: 1000, responsibleRole: 'finance' })
+    h.order.paidAmount = '7000.00'
+    expect((await h.service.releaseDocument(DOC_ID, {}, USER_ID)).released).toBe(true)
   })
 
   it('特批放单必须填写 overrideReason，否则抛 DOCUMENT_RELEASE_GATE_BLOCKED', async () => {

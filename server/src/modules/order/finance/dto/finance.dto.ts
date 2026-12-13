@@ -69,7 +69,7 @@ export class PaymentAllocationInputDto {
 
   @ApiProperty({ description: '本次分配核销金额' })
   @Type(() => Number)
-  @IsNumber({}, { message: '核销金额必须为数字' })
+  @IsNumber({ maxDecimalPlaces: 2 }, { message: '核销金额最多保留两位小数' })
   @Min(0.01, { message: '核销金额必须大于 0' })
   allocatedAmount: number
 }
@@ -89,14 +89,14 @@ export class PaymentReceiptCreateDto {
 
   @ApiProperty({ description: '原币金额' })
   @Type(() => Number)
-  @IsNumber({}, { message: '原币金额必须为数字' })
+  @IsNumber({ maxDecimalPlaces: 2 }, { message: '原币金额最多保留两位小数' })
   @Min(0.01, { message: '原币金额必须大于 0' })
   originalAmount: number
 
   @ApiPropertyOptional({ description: '银行扣费（原币）', default: 0 })
   @IsOptional()
   @Type(() => Number)
-  @IsNumber({}, { message: '银行扣费必须为数字' })
+  @IsNumber({ maxDecimalPlaces: 2 }, { message: '银行扣费最多保留两位小数' })
   @Min(0, { message: '银行扣费不能为负数' })
   bankFee?: number
 

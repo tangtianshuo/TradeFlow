@@ -161,14 +161,18 @@ export class MailMessageService {
     return { list, total }
   }
 
-  /** 线程详情：消息时间线（含附件） */
-  async getThreadDetail(id: string, userId: string): Promise<MailThreadDetailVo> {
-    const thread = await this.getExistsThread(id)
+  async assertThreadAccess(thread: MailThreadEntity, userId: string): Promise<void> {
     await this.siteScopeService.assertRecordAccess(userId, {
       siteId: thread.siteId,
       ownerId: thread.ownerId,
       creatorId: thread.creator,
     })
+  }
+
+  /** 线程详情：消息时间线（含附件） */
+  async getThreadDetail(id: string, userId: string): Promise<MailThreadDetailVo> {
+    const thread = await this.getExistsThread(id)
+    await this.assertThreadAccess(thread, userId)
 
     const messages = await this.messageRepo.find({
       where: { threadId: thread.id },

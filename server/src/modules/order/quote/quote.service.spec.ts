@@ -190,12 +190,15 @@ function buildHarness() {
     }),
   }
   const storageService = {
+    deleteObject: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    exists: jest.fn<() => Promise<boolean>>().mockResolvedValue(true),
     putObject: jest.fn<() => Promise<unknown>>().mockResolvedValue({ key: 'k', size: 1, isPublic: false }),
   }
   const renderer = {
     render: jest.fn<() => Promise<{ buffer: Buffer, sha256: string }>>().mockResolvedValue({ buffer: Buffer.from('%PDF-fake'), sha256: 'a'.repeat(64) }),
   }
-  const mailPortRegistry = { hasPort: jest.fn().mockReturnValue(false) }
+  const verifyBuyerReply = jest.fn<() => Promise<boolean>>().mockResolvedValue(true)
+  const mailPortRegistry = { hasPort: jest.fn().mockReturnValue(false), getPort: () => ({ verifyBuyerReply }) }
 
   const service = new OrderQuoteService(
     quoteRepo as unknown as Repository<OrderQuoteEntity>,
@@ -487,7 +490,7 @@ describe('OrderQuoteService 买家确认与旧版复核', () => {
   it('已过期版本登记买家确认时自动标记须主管复核且进入待复核', async () => {
     h.quoteRepo.findOne.mockResolvedValue(buildQuote({ status: ORDER_QUOTE_STATUS.EXPIRED }))
 
-    const vo = await h.service.registerBuyerConfirmation(QUOTE_ID, { evidenceType: 3 }, USER_ID)
+    const vo = await h.service.registerBuyerConfirmation(QUOTE_ID, { evidenceType: 3, evidenceStorageKey: `private/order/confirmations/${SITE_ID}/${QUOTE_ID}/evidence.pdf` }, USER_ID)
 
     expect(vo.requiresManagerReview).toBe(true)
     expect(vo.reviewStatus).toBe(ORDER_CONFIRMATION_REVIEW_STATUS.PENDING_REVIEW)
@@ -499,7 +502,7 @@ describe('OrderQuoteService 买家确认与旧版复核', () => {
   it('有效期内的已发出版本登记确认时无需复核直接放行', async () => {
     h.quoteRepo.findOne.mockResolvedValue(buildQuote({ status: ORDER_QUOTE_STATUS.SENT }))
 
-    const vo = await h.service.registerBuyerConfirmation(QUOTE_ID, { evidenceType: 1 }, USER_ID)
+    const vo = await h.service.registerBuyerConfirmation(QUOTE_ID, { evidenceType: 1, mailMessageId: 'mail-id' }, USER_ID)
 
     expect(vo.requiresManagerReview).toBe(false)
     expect(vo.reviewStatus).toBe(ORDER_CONFIRMATION_REVIEW_STATUS.PASSED)
@@ -513,7 +516,61 @@ describe('OrderQuoteService 买家确认与旧版复核', () => {
     })
   })
 
+  it('空凭证或错配的凭证类型不能用于确认', async () => {
+    h.quoteRepo.findOne.mockResolvedValue(buildQuote({ status: ORDER_QUOTE_STATUS.SENT }))
+    for (const dto of [{ evidenceType: 1 }, { evidenceType: 2, mailMessageId: 'mail-id' }, { evidenceType: 3, evidenceStorageKey: '  ' }]) {
+      await expect(h.service.registerBuyerConfirmation(QUOTE_ID, dto, USER_ID)).rejects.toMatchObject({
+        code: OrderErrorCode.QUOTE_EVIDENCE_REQUIRED.code,
+      })
+    }
+    expect(h.confirmationRepo.save).not.toHaveBeenCalled()
+  })
+
+  it('不存在的附件或其他商机的来信不能作买家确认', async () => {
+    h.quoteRepo.findOne.mockResolvedValue(buildQuote({ status: ORDER_QUOTE_STATUS.SENT }))
+    h.storageService.exists.mockResolvedValue(false)
+    h.mailPortRegistry.getPort().verifyBuyerReply.mockResolvedValue(false)
+    for (const dto of [{ evidenceType: 1, mailMessageId: 'mail-id' }, { evidenceType: 2, evidenceStorageKey: `private/order/confirmations/${SITE_ID}/${QUOTE_ID}/missing.pdf` }]) {
+      await expect(h.service.registerBuyerConfirmation(QUOTE_ID, dto, USER_ID)).rejects.toMatchObject({
+        code: OrderErrorCode.QUOTE_EVIDENCE_REQUIRED.code,
+      })
+    }
+    expect(h.confirmationRepo.save).not.toHaveBeenCalled()
+  })
+
+  it('回签附件按站点与版本生成私有键，其他版本无法引用', async () => {
+    h.quoteRepo.findOne.mockResolvedValue(buildQuote({ status: ORDER_QUOTE_STATUS.SENT }))
+    const evidenceBase64 = Buffer.from('%PDF-1.7').toString('base64')
+    const saved = await h.service.registerBuyerConfirmation(QUOTE_ID, { evidenceType: 2, evidenceBase64 }, USER_ID)
+    expect(saved.evidenceStorageKey).toContain(`private/order/confirmations/${SITE_ID}/${QUOTE_ID}/`)
+    expect(h.storageService.putObject).toHaveBeenCalledWith(saved.evidenceStorageKey, Buffer.from('%PDF-1.7'))
+    await expect(h.service.registerBuyerConfirmation(QUOTE_ID, {
+      evidenceType: 2, evidenceStorageKey: `private/order/confirmations/${SITE_ID}/other/file.pdf`,
+    }, USER_ID)).rejects.toMatchObject({ code: OrderErrorCode.QUOTE_EVIDENCE_REQUIRED.code })
+  })
+
+  it('无效附件不写入，确认记录保存失败清理本次新文件', async () => {
+    h.quoteRepo.findOne.mockResolvedValue(buildQuote({ status: ORDER_QUOTE_STATUS.SENT }))
+    await expect(h.service.registerBuyerConfirmation(QUOTE_ID, { evidenceType: 2, evidenceBase64: 'dGVzdA==' }, USER_ID))
+      .rejects.toMatchObject({ code: OrderErrorCode.QUOTE_EVIDENCE_REQUIRED.code })
+    expect(h.storageService.putObject).not.toHaveBeenCalled()
+    h.confirmationRepo.save.mockRejectedValue(new Error('保存失败'))
+    await expect(h.service.registerBuyerConfirmation(QUOTE_ID, {
+      evidenceType: 2, evidenceBase64: Buffer.from('%PDF-1.7').toString('base64'),
+    }, USER_ID)).rejects.toThrow('保存失败')
+    expect(h.storageService.deleteObject).toHaveBeenCalledTimes(1)
+  })
+
+  it('无报价记录权限不能审批买家确认', async () => {
+    h.quoteRepo.findOne.mockResolvedValue(buildQuote())
+    h.confirmationRepo.findOne.mockResolvedValue({ quoteId: QUOTE_ID, reviewStatus: 1 })
+    h.siteScopeService.assertRecordAccess.mockRejectedValue(new Error('无权复核'))
+    await expect(h.service.reviewConfirmation('conf-1', { approved: true }, MANAGER_ID)).rejects.toThrow('无权复核')
+    expect(h.confirmationRepo.save).not.toHaveBeenCalled()
+  })
+
   it('主管复核放行待复核确认记录', async () => {
+    h.quoteRepo.findOne.mockResolvedValue(buildQuote())
     const pending = Object.assign(new OrderBuyerConfirmationEntity(), {
       quoteId: QUOTE_ID,
       reviewStatus: ORDER_CONFIRMATION_REVIEW_STATUS.PENDING_REVIEW,

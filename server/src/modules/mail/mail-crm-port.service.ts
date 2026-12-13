@@ -42,6 +42,19 @@ export class MailCrmPortService implements CrmMailPort {
     private readonly messageService: MailMessageService,
   ) {}
 
+  async verifyBuyerReply(messageId: string, siteId: string, opportunityId: string, userId: string): Promise<boolean> {
+    const message = await this.messageRepo.findOne({
+      where: { id: messageId, siteId, direction: MAIL_DIRECTION.INBOUND, messageKind: MAIL_MESSAGE_KIND.BUSINESS },
+    })
+    if (!message)
+      return false
+    const thread = await this.threadRepo.findOne({ where: { id: message.threadId, siteId, opportunityId } })
+    if (!thread)
+      return false
+    await this.messageService.assertThreadAccess(thread, userId)
+    return true
+  }
+
   /** 检查邮箱是否命中全局抑制名单（退订 / 硬退信 / 投诉 / 明确拒绝） */
   async checkSuppression(email: string): Promise<CrmMailSuppressionResult> {
     return this.messageService.checkSuppression(email)

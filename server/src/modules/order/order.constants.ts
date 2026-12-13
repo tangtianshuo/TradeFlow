@@ -160,6 +160,8 @@ export const ORDER_PDF_TEMPLATE_LANG = {
 
 /** 私有存储路径前缀（报价 PDF 与外贸单证） */
 export const ORDER_QUOTE_PDF_PREFIX = 'private/order/quotes'
+export const ORDER_CONFIRMATION_PREFIX = 'private/order/confirmations'
+export const ORDER_EVIDENCE_MAX_BYTES = 5 * 1024 * 1024
 export const ORDER_DOCUMENTS_PREFIX = 'private/order/documents'
 
 /** Outbox 任务类型（契约见设计文档 §7） */

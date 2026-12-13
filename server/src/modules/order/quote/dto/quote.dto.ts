@@ -25,7 +25,7 @@ import {
 } from 'class-validator'
 
 import { PageParamDto } from '../../../../common/dto/page.dto'
-import { ORDER_PDF_DOC_KIND, ORDER_PDF_TEMPLATE_LANG } from '../../order.constants'
+import { ORDER_EVIDENCE_MAX_BYTES, ORDER_PDF_DOC_KIND, ORDER_PDF_TEMPLATE_LANG } from '../../order.constants'
 
 export const ORDER_INCOTERM_VALUES = ['FOB', 'CIF', 'EXW', 'CFR', 'FCA', 'DAP', 'DDP'] as const
 
@@ -323,6 +323,12 @@ export class BuyerConfirmationCreateDto {
   @IsString({ message: 'evidenceStorageKey 必须为字符串' })
   @MaxLength(300, { message: 'evidenceStorageKey 长度不能超过 300' })
   evidenceStorageKey?: string
+
+  @ApiPropertyOptional({ description: '回签 PI 或线下凭证的 Base64 内容，PDF/JPEG/PNG，最多 5 MiB' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(Math.ceil(ORDER_EVIDENCE_MAX_BYTES / 3) * 4)
+  evidenceBase64?: string
 
   @ApiPropertyOptional({ description: '买家确认时刻（毫秒时间戳，缺省当前时间）' })
   @IsOptional()

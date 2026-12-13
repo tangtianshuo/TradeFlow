@@ -6,7 +6,8 @@
  */
 import { randomBytes } from 'node:crypto'
 
-import { ORDER_QTY_EPSILON, ORDER_QUOTE_MIN_MARGIN_RATE } from './order.constants'
+import { ORDER_CONFIRMATION_EVIDENCE_TYPE, ORDER_CONFIRMATION_PREFIX, ORDER_QTY_EPSILON, ORDER_QUOTE_MIN_MARGIN_RATE } from './order.constants'
+import { normalizeStorageKey } from '../../common/storage/storage.interface'
 
 /** 生成业务单号（如 QT-20261211-XXXXXX / SO-20261211-XXXXXX） */
 export function generateOrderBizNo(prefix: string, date = new Date()): string {
@@ -140,4 +141,25 @@ export function requiresManagerReviewForQuote(
     return true
   }
   return false
+}
+
+/** 允许历史记录读取，但缺少对应凭证的记录不能用于成交。 */
+export function hasBuyerEvidence(record: {
+  evidenceType: number
+  mailMessageId?: string | null
+  evidenceStorageKey?: string | null
+}, quote: { siteId: string, id: string }): boolean {
+  if (record.evidenceType === ORDER_CONFIRMATION_EVIDENCE_TYPE.MAIL_REPLY)
+    return Boolean(record.mailMessageId?.trim())
+  const key = record.evidenceStorageKey?.trim()
+  if (record.evidenceType !== ORDER_CONFIRMATION_EVIDENCE_TYPE.SIGNED_PI && record.evidenceType !== ORDER_CONFIRMATION_EVIDENCE_TYPE.OFFLINE)
+    return false
+  if (!key?.startsWith(`${ORDER_CONFIRMATION_PREFIX}/${quote.siteId}/${quote.id}/`))
+    return false
+  try {
+    return normalizeStorageKey(key) === key
+  }
+  catch {
+    return false
+  }
 }

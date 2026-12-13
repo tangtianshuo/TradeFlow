@@ -130,7 +130,7 @@ export class OperateLogInterceptor implements NestInterceptor {
     try {
       return this.truncate(
         JSON.stringify(raw, (key: string, value: unknown) =>
-          key.toLowerCase().includes('password') ? '******' : value),
+          (key.toLowerCase().includes('password') || key === 'evidenceBase64') ? '******' : value),
         REQUEST_PARAMS_MAX_LENGTH,
       )
     }

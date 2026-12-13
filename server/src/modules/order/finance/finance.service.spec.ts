@@ -197,6 +197,9 @@ function buildHarness(order: OrderSalesOrderEntity = buildOrder()) {
     orderRepo,
     planRepo,
     txPlanRepo,
+    txOrderRepo,
+    siteScopeService,
+    storedReceipts,
     receiptRepo,
     costRepo,
     changeRepo,
@@ -286,7 +289,30 @@ describe('OrderFinanceService 回款核销与锁汇', () => {
     expect(savedPlan.status).toBe(ORDER_RECEIVABLE_STATUS.PARTIAL)
   })
 
+  it('退款不得正向核销或超过净实收，拒绝时无写入', async () => {
+    h.currentOrder.paidAmount = '80.00'
+    h.planRepo.find.mockResolvedValue([buildPlan({ expectedAmount: '100.00', allocatedAmount: '80.00' })])
+    const dto = buildReceiptDto({ receiptType: ORDER_RECEIPT_TYPE.REFUND, originalAmount: 20, fxRate: 1, allocations: [{ planId: PLAN_ID, allocatedAmount: 20 }] })
+    await expect(h.service.createReceipt(ORDER_ID, dto, USER_ID)).rejects.toMatchObject({ code: OrderErrorCode.REFUND_ALLOCATION_FORBIDDEN.code })
+    await expect(h.service.createReceipt(ORDER_ID, { ...dto, allocations: [], originalAmount: 81 }, USER_ID)).rejects.toMatchObject({ code: OrderErrorCode.REFUND_EXCEEDED.code })
+    expect(h.storedReceipts).toHaveLength(0)
+    expect(h.txPlanRepo.save).not.toHaveBeenCalled()
+    expect(h.txOrderRepo.save).not.toHaveBeenCalled()
+  })
+
+  it('加锁重读计划余额，拒绝超额或重复计划行', async () => {
+    h.planRepo.find.mockResolvedValue([buildPlan({ allocatedAmount: '290.00' })])
+    for (const amounts of [[11], [5, 5]]) {
+      const allocations = amounts.map(allocatedAmount => ({ planId: PLAN_ID, allocatedAmount }))
+      await expect(h.service.createReceipt(ORDER_ID, buildReceiptDto({ allocations }), USER_ID))
+        .rejects.toMatchObject({ code: OrderErrorCode.PLAN_ALLOCATION_INVALID.code })
+    }
+    expect(h.txOrderRepo.findOne).toHaveBeenCalledWith({ where: { id: ORDER_ID }, lock: { mode: 'pessimistic_write' } })
+    expect(h.storedReceipts).toHaveLength(0)
+  })
+
   it('退款支出累计 refundedAmount 并将订单收款状态置为有退款', async () => {
+    h.currentOrder.paidAmount = '715.00'
     await h.service.createReceipt(
       ORDER_ID,
       buildReceiptDto({ receiptType: ORDER_RECEIPT_TYPE.REFUND, originalAmount: 100, allocations: [] }),
@@ -394,6 +420,14 @@ describe('OrderFinanceService 成本毛利与改单审批', () => {
     await expect(h.service.createChange(ORDER_ID, dto, USER_ID)).rejects.toMatchObject({
       code: OrderErrorCode.ORDER_STATUS_INVALID.code,
     })
+  })
+
+  it('无原订单授权时不能审批改单', async () => {
+    const record = Object.assign(new OrderChangeRecordEntity(), { orderId: ORDER_ID, approvalStatus: ORDER_CHANGE_APPROVAL_STATUS.PENDING })
+    h.storedChanges.push(record)
+    h.siteScopeService.assertRecordAccess.mockRejectedValue(new Error('无权审批'))
+    await expect(h.service.approveChange(CHANGE_ID, { approved: true }, USER_ID)).rejects.toThrow('无权审批')
+    expect(record.approvalStatus).toBe(ORDER_CHANGE_APPROVAL_STATUS.PENDING)
   })
 
   it('审批取消类改单通过后订单置为已取消；重复审批被拒绝', async () => {

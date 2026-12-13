@@ -309,6 +309,7 @@ export interface OrderBuyerConfirmationData {
   evidenceType: OrderConfirmationEvidenceType
   mailMessageId?: string
   evidenceStorageKey?: string
+  evidenceBase64?: string
   confirmedAt?: number
   note?: string
 }
@@ -400,23 +401,22 @@ export function requiresManagerReviewForQuote(
 /** 判定当前报价版本及确认复核态是否允许转单 */
 export function canConvertQuoteToOrder(
   status: number,
-  latestConfirmation?: Pick<OrderBuyerConfirmationVO, 'requiresManagerReview' | 'reviewStatus'> | null,
+  latestConfirmation?: Pick<OrderBuyerConfirmationVO, 'quoteId' | 'requiresManagerReview' | 'reviewStatus' | 'evidenceType' | 'mailMessageId' | 'evidenceStorageKey'> | null,
   validUntil?: number | null,
   now = Date.now(),
 ): boolean {
-  if (status === ORDER_QUOTE_STATUS.DRAFT || status === ORDER_QUOTE_STATUS.PENDING_APPROVAL || status === ORDER_QUOTE_STATUS.READY_TO_SEND || status === ORDER_QUOTE_STATUS.WITHDRAWN) {
+  if (!canRegisterBuyerConfirmation(status) || !latestConfirmation)
     return false
-  }
-  if (latestConfirmation) {
-    if (latestConfirmation.requiresManagerReview) {
-      return (
-        latestConfirmation.reviewStatus === ORDER_CONFIRMATION_REVIEW_STATUS.PASSED
-        || latestConfirmation.reviewStatus === ORDER_CONFIRMATION_REVIEW_STATUS.REVIEW_APPROVED
-      )
-    }
-    return latestConfirmation.reviewStatus !== ORDER_CONFIRMATION_REVIEW_STATUS.REVIEW_REJECTED
-  }
-  return status === ORDER_QUOTE_STATUS.SENT && !requiresManagerReviewForQuote(status, validUntil, now)
+  const evidence = latestConfirmation.evidenceType === ORDER_CONFIRMATION_EVIDENCE_TYPE.MAIL_REPLY
+    ? latestConfirmation.mailMessageId?.trim()
+    : latestConfirmation.evidenceStorageKey?.trim().startsWith('private/order/confirmations/')
+      && latestConfirmation.evidenceStorageKey.trim().split('/')[4] === latestConfirmation.quoteId
+  if (!evidence)
+    return false
+  const requiresReview = latestConfirmation.requiresManagerReview || requiresManagerReviewForQuote(status, validUntil, now)
+  return latestConfirmation.reviewStatus === (requiresReview
+    ? ORDER_CONFIRMATION_REVIEW_STATUS.REVIEW_APPROVED
+    : ORDER_CONFIRMATION_REVIEW_STATUS.PASSED)
 }
 
 /** 按数量匹配阶梯单价（取满足 minQty <= quantity 的最高档） */

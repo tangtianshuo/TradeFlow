@@ -30,6 +30,7 @@ import { OrderErrorCode } from '../error-codes'
 import { OrderFinanceService } from '../finance/finance.service'
 import type { OrderNameMaps } from '../order-name.resolver'
 import { OrderNameResolver } from '../order-name.resolver'
+import { applyOrderScope } from '../order-scope'
 import {
   ORDER_CHANGE_APPROVAL_STATUS,
   ORDER_CONFIRMATION_REVIEW_STATUS,
@@ -48,6 +49,7 @@ import {
 import {
   formatRateDirection,
   generateOrderBizNo,
+  hasBuyerEvidence,
   toMoneyString,
   toNumber,
 } from '../order.utils'
@@ -73,8 +75,6 @@ export class OrderSalesOrderService {
     private readonly itemRepo: Repository<OrderSalesOrderItemEntity>,
     @InjectRepository(OrderQuoteEntity)
     private readonly quoteRepo: Repository<OrderQuoteEntity>,
-    @InjectRepository(OrderQuoteItemEntity)
-    private readonly quoteItemRepo: Repository<OrderQuoteItemEntity>,
     @InjectRepository(OrderFulfillmentItemEntity)
     private readonly batchItemRepo: Repository<OrderFulfillmentItemEntity>,
     @InjectRepository(OrderDocumentEntity)
@@ -85,8 +85,6 @@ export class OrderSalesOrderService {
     private readonly allocationRepo: Repository<OrderPaymentAllocationEntity>,
     @InjectRepository(OrderChangeRecordEntity)
     private readonly changeRepo: Repository<OrderChangeRecordEntity>,
-    @InjectRepository(OrderBuyerConfirmationEntity)
-    private readonly confirmationRepo: Repository<OrderBuyerConfirmationEntity>,
     @InjectRepository(CrmOpportunityEntity)
     private readonly oppRepo: Repository<CrmOpportunityEntity>,
     @InjectDataSource()
@@ -104,39 +102,27 @@ export class OrderSalesOrderService {
    * 兜底并发重复提交，冻结成交行快照、锁定汇率并将商机推进为成交。
    */
   async convertFromQuote(dto: ConvertQuoteToOrderDto, userId: string): Promise<ConvertQuoteToOrderVo> {
-    const quote = await this.quoteRepo.findOne({ where: { id: dto.sourceQuoteId } })
-    if (!quote) {
-      throw businessError(OrderErrorCode.QUOTE_NOT_EXISTS.message, {
-        code: OrderErrorCode.QUOTE_NOT_EXISTS,
-      })
-    }
-    await this.siteScopeService.assertRecordAccess(userId, {
-      siteId: quote.siteId,
-      ownerId: quote.ownerId,
-      creatorId: quote.creator,
-    })
-
-    await this.assertQuoteConvertible(quote)
-
-    const existing = await this.orderRepo.findOne({ where: { sourceQuoteId: quote.id } })
-    if (existing) {
-      return {
-        id: existing.id,
-        orderNo: existing.orderNo,
-        sourceQuoteId: quote.id,
-        idempotentReused: true,
-      }
-    }
-
-    const quoteItems = await this.quoteItemRepo.find({
-      where: { quoteId: quote.id },
-      order: { lineNo: 'ASC' },
-    })
-
-    const baseCurrency = quote.currency
-    const now = new Date()
     const insertedOrder = await this.dataSource.transaction(async (manager: EntityManager) => {
       const txOrderRepo = manager.getRepository(OrderSalesOrderEntity)
+      const quote = await manager.getRepository(OrderQuoteEntity).findOne({
+        where: { id: dto.sourceQuoteId },
+        lock: { mode: 'pessimistic_write' },
+      })
+      if (!quote)
+        throw businessError(OrderErrorCode.QUOTE_NOT_EXISTS.message, { code: OrderErrorCode.QUOTE_NOT_EXISTS })
+      await this.siteScopeService.assertRecordAccess(userId, {
+        siteId: quote.siteId, ownerId: quote.ownerId, creatorId: quote.creator,
+      }, manager)
+      const existingOrder = await txOrderRepo.findOne({ where: { sourceQuoteId: quote.id } })
+      if (existingOrder)
+        return { order: existingOrder, idempotent: true as const }
+      await this.assertQuoteConvertible(quote, manager)
+      const quoteItems = await manager.getRepository(OrderQuoteItemEntity).find({
+        where: { quoteId: quote.id },
+        order: { lineNo: 'ASC' },
+      })
+      const baseCurrency = quote.currency
+      const now = new Date()
       const totalAmount = toNumber(quote.totalAmount)
 
       const insertResult = await txOrderRepo
@@ -215,16 +201,16 @@ export class OrderSalesOrderService {
     })
 
     if (insertedOrder.idempotent) {
-      this.logger.log(`报价 ${quote.quoteGroupNo} v${quote.versionNo} 重复转单，复用订单 ${insertedOrder.order.orderNo}`)
+      this.logger.log(`报价 ${dto.sourceQuoteId} 重复转单，复用订单 ${insertedOrder.order.orderNo}`)
     }
     else {
-      this.logger.log(`报价 ${quote.quoteGroupNo} v${quote.versionNo} 转单成功：${insertedOrder.order.orderNo}（成交汇率 1:1）`)
+      this.logger.log(`报价 ${dto.sourceQuoteId} 转单成功：${insertedOrder.order.orderNo}（成交汇率 1:1）`)
     }
 
     return {
       id: insertedOrder.order.id,
       orderNo: insertedOrder.order.orderNo,
-      sourceQuoteId: quote.id,
+      sourceQuoteId: dto.sourceQuoteId,
       idempotentReused: insertedOrder.idempotent,
     }
   }
@@ -238,18 +224,13 @@ export class OrderSalesOrderService {
         code: SystemErrorCode.SCOPE_RECORD_FORBIDDEN,
       })
     }
-    if (dto.siteId) {
+    if (dto.siteId && scope.hasExplicitSiteRestriction) {
       await this.siteScopeService.assertSiteAccess(userId, dto.siteId)
     }
 
     const qb = this.orderRepo.createQueryBuilder('o').orderBy('o.updateTime', 'DESC')
 
-    if (!scope.isAllScope && scope.allowedSiteIds !== 'ALL') {
-      if (scope.allowedSiteIds.length === 0) {
-        return { list: [], total: 0 }
-      }
-      qb.andWhere('o.siteId IN (:...allowedSites)', { allowedSites: scope.allowedSiteIds })
-    }
+    applyOrderScope(qb, scope)
 
     if (dto.siteId)
       qb.andWhere('o.siteId = :siteId', { siteId: dto.siteId })
@@ -439,9 +420,12 @@ export class OrderSalesOrderService {
       })
     }
 
-    order.orderStatus = ORDER_MAIN_STATUS.CLOSED
-    order.closedAt = new Date()
-    await this.orderRepo.save(order)
+    // 关单检查期间若有收退款或取消，保留新流水并让调用方重查。
+    const result = await this.orderRepo.update({
+      id, orderStatus: ORDER_MAIN_STATUS.IN_PROGRESS, paidAmount: order.paidAmount, refundedAmount: order.refundedAmount,
+    }, { orderStatus: ORDER_MAIN_STATUS.CLOSED, closedAt: new Date() })
+    if (result.affected !== 1)
+      throw businessError('订单状态或收退款已变动，请重新检查关单条件', { code: OrderErrorCode.ORDER_CLOSE_CHECK_FAILED })
     this.logger.log(`订单 ${order.orderNo} 结案关单${dto.remark ? `：${dto.remark}` : ''}（操作人 ${userId}）`)
   }
 
@@ -450,9 +434,9 @@ export class OrderSalesOrderService {
   /**
    * 转单资格校验：
    * 草稿/待审批/待发送/已撤回版本不可转单；已替代/已过期（或已发出但超有效期）版本
-   * 须持有「无需/已通过」或「复核放行」的最新买家确认记录。
+   * 须主管复核放行。有效版本同样须有买家确认证据。
    */
-  private async assertQuoteConvertible(quote: OrderQuoteEntity): Promise<void> {
+  private async assertQuoteConvertible(quote: OrderQuoteEntity, manager: EntityManager): Promise<void> {
     const draftStatuses = [
       ORDER_QUOTE_STATUS.DRAFT,
       ORDER_QUOTE_STATUS.PENDING_APPROVAL,
@@ -467,18 +451,18 @@ export class OrderSalesOrderService {
 
     const staleVersion = quote.status !== ORDER_QUOTE_STATUS.SENT
       || (quote.validUntil && quote.validUntil.getTime() < Date.now())
-    if (!staleVersion) {
-      return
-    }
-
-    const latest = await this.confirmationRepo.findOne({
+    const latest = await manager.getRepository(OrderBuyerConfirmationEntity).findOne({
       where: { quoteId: quote.id },
-      order: { createTime: 'DESC' },
+      order: { createTime: 'DESC', id: 'DESC' },
+      lock: { mode: 'pessimistic_read' },
     })
-    const reviewPassed = latest
-      && (latest.reviewStatus === ORDER_CONFIRMATION_REVIEW_STATUS.PASSED
-        || latest.reviewStatus === ORDER_CONFIRMATION_REVIEW_STATUS.REVIEW_APPROVED)
-    if (!reviewPassed) {
+    if (!latest || !hasBuyerEvidence(latest, quote)) {
+      const code = staleVersion ? OrderErrorCode.QUOTE_CONFIRM_REVIEW_REQUIRED : OrderErrorCode.QUOTE_EVIDENCE_REQUIRED
+      throw businessError(code.message, { code })
+    }
+    const requiresReview = staleVersion || latest.requiresManagerReview
+    const expected = requiresReview ? ORDER_CONFIRMATION_REVIEW_STATUS.REVIEW_APPROVED : ORDER_CONFIRMATION_REVIEW_STATUS.PASSED
+    if (latest.reviewStatus !== expected) {
       throw businessError(OrderErrorCode.QUOTE_CONFIRM_REVIEW_REQUIRED.message, {
         code: OrderErrorCode.QUOTE_CONFIRM_REVIEW_REQUIRED,
       })
@@ -551,7 +535,7 @@ export class OrderSalesOrderService {
 
     // 2. 应收全额核销或差额已批准结清
     const netPaid = toNumber(order.paidAmount) - toNumber(order.refundedAmount)
-    const plansSettled = plans.length > 0
+    const plansSettled = toNumber(order.refundedAmount) === 0 && plans.length > 0
       && plans.every(plan => plan.status === ORDER_RECEIVABLE_STATUS.SETTLED)
     const paidUp = toNumber(order.totalBaseAmount) > 0
       && netPaid + ORDER_QTY_EPSILON >= toNumber(order.totalBaseAmount)

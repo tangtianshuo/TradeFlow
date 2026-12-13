@@ -147,7 +147,7 @@
     <el-form label-width="108px">
       <template v-if="confirmMode === 'register'">
         <el-form-item label="确认方式">
-          <el-select v-model="confirmForm.evidenceType" style="width: 100%">
+          <el-select v-model="confirmForm.evidenceType" style="width: 100%" @change="confirmForm.file = null">
             <el-option
               v-for="item in ORDER_CONFIRMATION_EVIDENCE_OPTIONS"
               :key="item.value"
@@ -156,17 +156,15 @@
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="关联邮件 ID">
+        <el-form-item v-if="confirmForm.evidenceType === ORDER_CONFIRMATION_EVIDENCE_TYPE.MAIL_REPLY" label="关联邮件 ID" required>
           <el-input
             v-model="confirmForm.mailMessageId"
-            placeholder="邮件回复确认时可填写 MailMessage ID"
+            placeholder="邮件回复确认时必填"
           />
         </el-form-item>
-        <el-form-item label="附件存储 Key">
-          <el-input
-            v-model="confirmForm.evidenceStorageKey"
-            placeholder="例如 private/order/confirmations/pi_signed.pdf"
-          />
+        <el-form-item v-else label="确认凭证" required>
+          <input :key="confirmForm.evidenceType" type="file" accept="application/pdf,image/jpeg,image/png" @change="chooseEvidence">
+          <div>支持 PDF、JPEG、PNG，单个文件最多 5 MiB。</div>
         </el-form-item>
         <el-form-item label="说明备注">
           <el-input
@@ -345,7 +343,7 @@ const confirmMode = ref<'register' | 'review'>('register')
 const confirmForm = reactive({
   evidenceType: ORDER_CONFIRMATION_EVIDENCE_TYPE.SIGNED_PI as OrderConfirmationEvidenceType,
   mailMessageId: '',
-  evidenceStorageKey: '',
+  file: null as File | null,
   note: '',
 })
 const reviewForm = reactive({
@@ -477,7 +475,7 @@ function openRegisterConfirmation(quote: OrderQuoteVO): void {
   confirmMode.value = 'register'
   confirmForm.evidenceType = ORDER_CONFIRMATION_EVIDENCE_TYPE.SIGNED_PI
   confirmForm.mailMessageId = ''
-  confirmForm.evidenceStorageKey = ''
+  confirmForm.file = null
   confirmForm.note = ''
   confirmVisible.value = true
 }
@@ -490,6 +488,29 @@ function openReviewConfirmation(quote: OrderQuoteVO): void {
   confirmVisible.value = true
 }
 
+function chooseEvidence(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  confirmForm.file = null
+  if (!file)
+    return
+  if (!file.size || file.size > 5 * 1024 * 1024) {
+    input.value = ''
+    ElMessage.warning('请选择非空且不超过 5 MiB 的凭证')
+    return
+  }
+  confirmForm.file = file
+}
+
+function readEvidence(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1]!)
+    reader.onerror = () => reject(new Error('无法读取确认凭证'))
+    reader.readAsDataURL(file)
+  })
+}
+
 async function submitConfirmation(): Promise<void> {
   if (!activeQuote.value) {
     return
@@ -497,10 +518,15 @@ async function submitConfirmation(): Promise<void> {
   submitting.value = true
   try {
     if (confirmMode.value === 'register') {
+      const byMail = confirmForm.evidenceType === ORDER_CONFIRMATION_EVIDENCE_TYPE.MAIL_REPLY
+      if (byMail ? !confirmForm.mailMessageId.trim() : !confirmForm.file) {
+        ElMessage.warning(byMail ? '请填写买家回复邮件 ID' : '请上传买家确认凭证')
+        return
+      }
       await registerBuyerConfirmationApi(activeQuote.value.id, {
         evidenceType: confirmForm.evidenceType,
-        mailMessageId: confirmForm.mailMessageId.trim() || undefined,
-        evidenceStorageKey: confirmForm.evidenceStorageKey.trim() || undefined,
+        mailMessageId: byMail ? confirmForm.mailMessageId.trim() : undefined,
+        evidenceBase64: byMail ? undefined : await readEvidence(confirmForm.file!),
         confirmedAt: Date.now(),
         note: confirmForm.note.trim() || undefined,
       })

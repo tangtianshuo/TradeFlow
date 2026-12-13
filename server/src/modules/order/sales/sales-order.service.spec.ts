@@ -135,6 +135,10 @@ function buildHarness(order: OrderSalesOrderEntity = buildOrder()) {
   const currentOrder = order
 
   const orderRepo = {
+    update: jest.fn((_where: unknown, changes: Partial<OrderSalesOrderEntity>) => {
+      Object.assign(currentOrder, changes)
+      return Promise.resolve({ affected: 1 })
+    }),
     findOne: jest.fn<(...args: unknown[]) => Promise<OrderSalesOrderEntity | null>>()
       .mockImplementation((criteria?: { where?: { sourceQuoteId?: string } }) => {
         if (criteria?.where?.sourceQuoteId) {
@@ -220,7 +224,7 @@ function buildHarness(order: OrderSalesOrderEntity = buildOrder()) {
         .mockResolvedValue({ identifiers: [{ id: ORDER_ID }] }),
     }),
     findOne: jest.fn<(...args: unknown[]) => Promise<OrderSalesOrderEntity | null>>()
-      .mockImplementation(() => Promise.resolve(insertedOrder ?? null)),
+      .mockImplementation(() => Promise.resolve(insertedOrder)),
     save: jest.fn((entity: OrderSalesOrderEntity) => Promise.resolve(entity)),
   }
   const txItemRepo = {
@@ -237,6 +241,9 @@ function buildHarness(order: OrderSalesOrderEntity = buildOrder()) {
 
   const repoMap = new Map<unknown, unknown>([
     [OrderSalesOrderEntity, txOrderRepo],
+    [OrderQuoteEntity, quoteRepo],
+    [OrderQuoteItemEntity, quoteItemRepo],
+    [OrderBuyerConfirmationEntity, confirmationRepo],
     [OrderSalesOrderItemEntity, txItemRepo],
     [CrmOpportunityEntity, txOppRepo],
   ])
@@ -292,13 +299,11 @@ function buildHarness(order: OrderSalesOrderEntity = buildOrder()) {
     orderRepo as unknown as Repository<OrderSalesOrderEntity>,
     itemRepo as unknown as Repository<OrderSalesOrderItemEntity>,
     quoteRepo as unknown as Repository<OrderQuoteEntity>,
-    quoteItemRepo as unknown as Repository<OrderQuoteItemEntity>,
     { find: jest.fn<(...args: unknown[]) => Promise<never[]>>().mockResolvedValue([]) } as never,
     documentRepo as unknown as Repository<OrderDocumentEntity>,
     planRepo as unknown as Repository<OrderReceivablePlanEntity>,
     allocationRepo as unknown as Repository<OrderPaymentAllocationEntity>,
     changeRepo as unknown as Repository<OrderChangeRecordEntity>,
-    confirmationRepo as unknown as Repository<OrderBuyerConfirmationEntity>,
     oppRepo as unknown as Repository<CrmOpportunityEntity>,
     dataSource,
     siteScopeService as unknown as SiteScopeService,
@@ -338,13 +343,11 @@ function buildHarness(order: OrderSalesOrderEntity = buildOrder()) {
         orderRepo as unknown as Repository<OrderSalesOrderEntity>,
         itemRepo as unknown as Repository<OrderSalesOrderItemEntity>,
         quoteRepo as unknown as Repository<OrderQuoteEntity>,
-        quoteItemRepo as unknown as Repository<OrderQuoteItemEntity>,
         { find: jest.fn<(...args: unknown[]) => Promise<never[]>>().mockResolvedValue([]) } as never,
         documentRepo as unknown as Repository<OrderDocumentEntity>,
         planRepo as unknown as Repository<OrderReceivablePlanEntity>,
         allocationRepo as unknown as Repository<OrderPaymentAllocationEntity>,
         changeRepo as unknown as Repository<OrderChangeRecordEntity>,
-        confirmationRepo as unknown as Repository<OrderBuyerConfirmationEntity>,
         oppRepo as unknown as Repository<CrmOpportunityEntity>,
         dataSource,
         siteScopeService as unknown as SiteScopeService,
@@ -371,6 +374,7 @@ function buildHarness(order: OrderSalesOrderEntity = buildOrder()) {
       })
     },
     setInsertedOrder(entity: OrderSalesOrderEntity | null) {
+      txOrderRepo.findOne.mockResolvedValueOnce(null)
       insertedOrder = entity
     },
   }
@@ -392,7 +396,31 @@ describe('OrderSalesOrderService 报价幂等转单', () => {
     h = buildHarness()
   })
 
+  it('有效报价无确认或确认缺凭证不能直接转单', async () => {
+    for (const latest of [null, Object.assign(new OrderBuyerConfirmationEntity(), { reviewStatus: 0 })]) {
+      h.confirmationRepo.findOne.mockResolvedValue(latest)
+      await expect(h.service.convertFromQuote(buildConvertDto(), USER_ID)).rejects.toMatchObject({
+        code: OrderErrorCode.QUOTE_EVIDENCE_REQUIRED.code,
+      })
+    }
+    expect(h.txItemRepo.save).not.toHaveBeenCalled()
+    expect(h.txOppRepo.save).not.toHaveBeenCalled()
+  })
+
+  it('过期前登记的普通确认不能代替主管复核', async () => {
+    h.quoteRepo.findOne.mockResolvedValue(buildQuote({ validUntil: new Date(0) }))
+    h.confirmationRepo.findOne.mockResolvedValue(Object.assign(new OrderBuyerConfirmationEntity(), {
+      reviewStatus: 0, evidenceType: 1, mailMessageId: 'mail-id',
+    }))
+    await expect(h.service.convertFromQuote(buildConvertDto(), USER_ID)).rejects.toMatchObject({
+      code: OrderErrorCode.QUOTE_CONFIRM_REVIEW_REQUIRED.code,
+    })
+  })
+
   it('正常转单：冻结成交行快照、锁定 1:1 汇率并把商机推进为成交', async () => {
+    h.confirmationRepo.findOne.mockResolvedValue(Object.assign(new OrderBuyerConfirmationEntity(), {
+      quoteId: QUOTE_ID, evidenceType: 1, mailMessageId: 'mail-id', reviewStatus: ORDER_CONFIRMATION_REVIEW_STATUS.PASSED,
+    }))
     h.setInsertResult(true)
     h.setInsertedOrder(buildOrder())
 
@@ -416,16 +444,7 @@ describe('OrderSalesOrderService 报价幂等转单', () => {
   })
 
   it('同一报价重复转单直接复用既有订单并标记幂等复用', async () => {
-    h.orderRepo.findOne.mockResolvedValueOnce(null) // 幂等预检未命中
-    h.orderRepo.findOne.mockImplementation((criteria?: { where?: { sourceQuoteId?: string } }) => {
-      if (criteria?.where?.sourceQuoteId) {
-        return Promise.resolve(buildOrder({ id: EXISTING_ORDER_ID, orderNo: 'SO-20261211-EXIST' }))
-      }
-      return Promise.resolve(h.currentOrder)
-    })
-    h.setInsertResult(false)
-    h.setInsertedOrder(buildOrder({ id: EXISTING_ORDER_ID, orderNo: 'SO-20261211-EXIST' }))
-
+    h.txOrderRepo.findOne.mockResolvedValueOnce(buildOrder({ id: EXISTING_ORDER_ID, orderNo: 'SO-20261211-EXIST' }))
     const result = await h.service.convertFromQuote(buildConvertDto(), USER_ID)
 
     expect(result.idempotentReused).toBe(true)
@@ -454,6 +473,8 @@ describe('OrderSalesOrderService 报价幂等转单', () => {
     h.confirmationRepo.findOne.mockResolvedValue(
       Object.assign(new OrderBuyerConfirmationEntity(), {
         id: CONFIRMATION_ID,
+        evidenceType: 2,
+        evidenceStorageKey: `private/order/confirmations/${SITE_ID}/${QUOTE_ID}/pi.pdf`,
         quoteId: QUOTE_ID,
         reviewStatus: ORDER_CONFIRMATION_REVIEW_STATUS.REVIEW_APPROVED,
       }),
@@ -518,6 +539,23 @@ describe('OrderSalesOrderService 关单检查与执行', () => {
 
     const check = await h.service.getCloseCheck(ORDER_ID, USER_ID)
     expect(check.checks.find(item => item.key === 'fulfillment')?.passed).toBe(true)
+  })
+
+  it('历史计划已结清但退款导致净实收不足，补收前拒绝关单', async () => {
+    h.currentOrder.refundedAmount = '2000.00'
+    h.planRepo.find.mockResolvedValue([Object.assign(new OrderReceivablePlanEntity(), { status: ORDER_RECEIVABLE_STATUS.SETTLED })])
+    const check = await h.service.getCloseCheck(ORDER_ID, USER_ID)
+    expect(check.checks.find(item => item.key === 'payment')?.blockingReason).toContain('2000.00')
+    await expect(h.service.close(ORDER_ID, {}, USER_ID)).rejects.toMatchObject({ code: OrderErrorCode.ORDER_CLOSE_CHECK_FAILED.code })
+    expect(h.orderRepo.update).not.toHaveBeenCalled()
+    h.currentOrder.paidAmount = '13000.00'
+    expect((await h.service.getCloseCheck(ORDER_ID, USER_ID)).canClose).toBe(true)
+  })
+
+  it('关单写入前余额已变更，拒绝使用旧检查结果', async () => {
+    h.orderRepo.update.mockResolvedValue({ affected: 0 })
+    await expect(h.service.close(ORDER_ID, {}, USER_ID)).rejects.toMatchObject({ code: OrderErrorCode.ORDER_CLOSE_CHECK_FAILED.code })
+    expect(h.orderRepo.update).toHaveBeenCalledWith(expect.objectContaining({ paidAmount: '11000.00', refundedAmount: '0.00' }), expect.anything())
   })
 
   it('应收未结清时收款检查不通过并携带缺口金额', async () => {

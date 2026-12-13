@@ -7,7 +7,7 @@
 import { Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In } from 'typeorm'
-import type { Repository } from 'typeorm'
+import type { EntityManager, Repository } from 'typeorm'
 
 import { businessError } from '../../../common/exceptions/business-error'
 import { DeptEntity } from '../entities/dept.entity'
@@ -57,7 +57,18 @@ export class SiteScopeService {
   ) {}
 
   /** 计算当前用户的实时数据范围上下文（无启用角色或异常配置一律 fail-closed） */
-  async getScopeContext(userId: string): Promise<DataScopeContext> {
+  async getScopeContext(userId: string, manager?: EntityManager): Promise<DataScopeContext> {
+    // 在已有的事务连接上核验权限，避免持有订单锁时再从连接池申请连接。
+    if (manager) {
+      const transactional = new SiteScopeService(
+        manager.getRepository(UserEntity),
+        manager.getRepository(UserRoleEntity),
+        manager.getRepository(RoleEntity),
+        manager.getRepository(DeptEntity),
+        manager.getRepository(UserSiteScopeEntity),
+      )
+      return transactional.getScopeContext(userId)
+    }
     const user = await this.userRepository.findOne({ where: { id: userId } })
     if (!user?.status)
       return this.buildDeniedContext(userId)
@@ -136,8 +147,8 @@ export class SiteScopeService {
   }
 
   /** 断言用户有权访问指定业务记录，越权时抛 403 SCOPE_RECORD_FORBIDDEN */
-  async assertRecordAccess(userId: string, resource: ScopedResource): Promise<void> {
-    const ctx = await this.getScopeContext(userId)
+  async assertRecordAccess(userId: string, resource: ScopedResource, manager?: EntityManager): Promise<void> {
+    const ctx = await this.getScopeContext(userId, manager)
     if (!ctx.hasValidScope)
       throw this.recordForbiddenError()
 
@@ -164,6 +175,8 @@ export class SiteScopeService {
     if (ctx.effectiveScope === DATA_SCOPE_SELF) {
       const owner = resource.ownerId ?? resource.creatorId
       if (!owner || owner !== userId)
+        throw this.recordForbiddenError()
+      if (ctx.hasExplicitSiteRestriction && resource.siteId && ctx.allowedSiteIds !== 'ALL' && !ctx.allowedSiteIds.includes(resource.siteId))
         throw this.recordForbiddenError()
       return
     }

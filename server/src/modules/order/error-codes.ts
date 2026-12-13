@@ -39,6 +39,8 @@ export const OrderErrorCode = {
   /** 当前报价版本状态不允许该操作 */
   QUOTE_STATUS_INVALID: new ErrorCode(800100007, '当前报价版本状态不允许该操作'),
 
+  QUOTE_EVIDENCE_REQUIRED: new ErrorCode(800100008, '请先登记当前报价版本的买家确认邮件或私有凭证'),
+
   // ===== 子域 002：订单履约 =====
   /** 销售订单不存在 */
   ORDER_NOT_EXISTS: new ErrorCode(800200000, '销售订单不存在'),
@@ -66,4 +68,7 @@ export const OrderErrorCode = {
   RECEIPT_CURRENCY_MISMATCH: new ErrorCode(800300003, '核销币种与应收节点币种不一致'),
   /** 改单变更记录不存在或已审批处理 */
   ORDER_CHANGE_NOT_EXISTS: new ErrorCode(800300004, '改单变更记录不存在或已审批处理'),
+  REFUND_ALLOCATION_FORBIDDEN: new ErrorCode(800300005, '退款不能用于核销应收计划'),
+  REFUND_EXCEEDED: new ErrorCode(800300006, '退款金额超过订单净实收'),
+  PLAN_ALLOCATION_INVALID: new ErrorCode(800300007, '核销计划重复或分摊超过该计划剩余应收'),
 } as const

@@ -96,6 +96,8 @@ export interface CrmBrandMailSendResult {
 }
 
 export interface CrmMailPort {
+  /** 确认邮件必须属于当前站点、商机，且当前操作人可访问。 */
+  verifyBuyerReply?(messageId: string, siteId: string, opportunityId: string, userId: string): Promise<boolean>
   /** 检查邮箱是否命中全局抑制名单（退订/硬退信/投诉） */
   checkSuppression(email: string): Promise<CrmMailSuppressionResult>
   /** 一对一品牌邮箱入队发送 */

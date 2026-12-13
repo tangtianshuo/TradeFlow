@@ -105,19 +105,38 @@ describe('Order 报价、转单与订单履约规则及接口契约', () => {
     expect(totals.itemsSubtotal).toBe(277.5)
     expect(totals.totalAmount).toBe(427.5)
 
+    expect(canConvertQuoteToOrder(ORDER_QUOTE_STATUS.SENT, null)).toBe(false)
+    const confirmed = {
+      quoteId: 'q1',
+      requiresManagerReview: false,
+      reviewStatus: ORDER_CONFIRMATION_REVIEW_STATUS.PASSED,
+      evidenceType: ORDER_CONFIRMATION_EVIDENCE_TYPE.MAIL_REPLY,
+      mailMessageId: 'mail-id',
+      evidenceStorageKey: null,
+    }
+    expect(canConvertQuoteToOrder(ORDER_QUOTE_STATUS.SENT, confirmed)).toBe(true)
+    expect(canConvertQuoteToOrder(ORDER_QUOTE_STATUS.SENT, confirmed, 1000, 2000)).toBe(false)
     expect(requiresManagerReviewForQuote(ORDER_QUOTE_STATUS.SUPERSEDED)).toBe(true)
     expect(requiresManagerReviewForQuote(ORDER_QUOTE_STATUS.SENT, 1000, 2000)).toBe(true)
     expect(requiresManagerReviewForQuote(ORDER_QUOTE_STATUS.SENT, 3000, 2000)).toBe(false)
 
     expect(
       canConvertQuoteToOrder(ORDER_QUOTE_STATUS.SUPERSEDED, {
+        quoteId: 'q1',
         requiresManagerReview: true,
+        evidenceType: ORDER_CONFIRMATION_EVIDENCE_TYPE.SIGNED_PI,
+        mailMessageId: null,
+        evidenceStorageKey: 'private/order/confirmations/site/q1/test.pdf',
         reviewStatus: ORDER_CONFIRMATION_REVIEW_STATUS.PENDING_REVIEW,
       }),
     ).toBe(false)
     expect(
       canConvertQuoteToOrder(ORDER_QUOTE_STATUS.SUPERSEDED, {
+        quoteId: 'q1',
         requiresManagerReview: true,
+        evidenceType: ORDER_CONFIRMATION_EVIDENCE_TYPE.SIGNED_PI,
+        mailMessageId: null,
+        evidenceStorageKey: 'private/order/confirmations/site/q1/test.pdf',
         reviewStatus: ORDER_CONFIRMATION_REVIEW_STATUS.REVIEW_APPROVED,
       }),
     ).toBe(true)

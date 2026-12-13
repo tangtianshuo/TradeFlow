@@ -7,7 +7,7 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
 import { In } from 'typeorm'
-import type { DataSource, Repository } from 'typeorm'
+import type { DataSource, EntityManager, Repository } from 'typeorm'
 
 import { businessError } from '../../../common/exceptions/business-error'
 import { SiteScopeService } from '../../system/scope/site-scope.service'
@@ -118,22 +118,18 @@ export class OrderFinanceService {
     dto: PaymentReceiptCreateDto,
     userId: string,
   ): Promise<OrderPaymentReceiptVo> {
-    const order = await this.getExists(orderId)
-    await this.assertRecordAccess(userId, order)
-    if (order.orderStatus !== ORDER_MAIN_STATUS.IN_PROGRESS) {
-      throw businessError('仅进行中的订单允许登记收退款', { code: OrderErrorCode.ORDER_STATUS_INVALID })
-    }
     if (!(dto.fxRate > 0)) {
       throw businessError(OrderErrorCode.FX_RATE_INVALID.message, { code: OrderErrorCode.FX_RATE_INVALID })
     }
 
-    const baseCurrency = order.baseCurrency
     const baseAmount = computeBaseAmount(dto.originalAmount, dto.fxRate)
     if (baseAmount === null) {
       throw businessError(OrderErrorCode.FX_RATE_INVALID.message, { code: OrderErrorCode.FX_RATE_INVALID })
     }
 
-    const plansById = await this.loadAllocationPlans(orderId, dto)
+    if (dto.receiptType === ORDER_RECEIPT_TYPE.REFUND && dto.allocations?.length) {
+      throw businessError(OrderErrorCode.REFUND_ALLOCATION_FORBIDDEN.message, { code: OrderErrorCode.REFUND_ALLOCATION_FORBIDDEN })
+    }
     const totalAllocated = (dto.allocations ?? []).reduce((sum, alloc) => sum + alloc.allocatedAmount, 0)
     if (totalAllocated - ORDER_QTY_EPSILON > dto.originalAmount) {
       throw businessError(OrderErrorCode.RECEIPT_ALLOCATION_EXCEEDED.message, {
@@ -141,12 +137,25 @@ export class OrderFinanceService {
       })
     }
 
-    const receipt = await this.dataSource.transaction(async (manager) => {
+    const { receipt, plansById, order } = await this.dataSource.transaction(async (manager) => {
       const txReceiptRepo = manager.getRepository(OrderPaymentReceiptEntity)
       const txAllocationRepo = manager.getRepository(OrderPaymentAllocationEntity)
       const txPlanRepo = manager.getRepository(OrderReceivablePlanEntity)
       const txOrderRepo = manager.getRepository(OrderSalesOrderEntity)
 
+      // 同一订单的收退款串行记账，必须在拿到锁后读取累计值和各计划余额。
+      const order = await txOrderRepo.findOne({ where: { id: orderId }, lock: { mode: 'pessimistic_write' } })
+      if (!order)
+        throw businessError(OrderErrorCode.ORDER_NOT_EXISTS.message, { code: OrderErrorCode.ORDER_NOT_EXISTS })
+      await this.assertRecordAccess(userId, order, manager)
+      if (order.orderStatus !== ORDER_MAIN_STATUS.IN_PROGRESS)
+        throw businessError('仅进行中的订单允许登记收退款', { code: OrderErrorCode.ORDER_STATUS_INVALID })
+      if (dto.receiptType === ORDER_RECEIPT_TYPE.REFUND
+        && baseAmount > toNumber(order.paidAmount) - toNumber(order.refundedAmount) + ORDER_QTY_EPSILON) {
+        throw businessError(OrderErrorCode.REFUND_EXCEEDED.message, { code: OrderErrorCode.REFUND_EXCEEDED })
+      }
+      const baseCurrency = order.baseCurrency
+      const plansById = await this.loadAllocationPlans(txPlanRepo, orderId, dto)
       const saved = await txReceiptRepo.save(txReceiptRepo.create({
         orderId,
         receiptType: dto.receiptType,
@@ -185,11 +194,11 @@ export class OrderFinanceService {
       order.paymentStatus = this.resolvePaymentStatus(order)
       await txOrderRepo.save(order)
 
-      return saved
+      return { receipt: saved, plansById, order }
     })
 
     this.logger.log(
-      `订单 ${order.orderNo} ${dto.receiptType === ORDER_RECEIPT_TYPE.REFUND ? '退款支出' : '实收入账'} ${dto.originalAmount} ${dto.currency}（汇率 ${dto.fxRate}，折合 ${baseAmount} ${baseCurrency}）`,
+      `订单 ${order.orderNo} ${dto.receiptType === ORDER_RECEIPT_TYPE.REFUND ? '退款支出' : '实收入账'} ${dto.originalAmount} ${dto.currency}（汇率 ${dto.fxRate}，折合 ${baseAmount} ${order.baseCurrency}）`,
     )
     return this.toReceiptVo(
       receipt,
@@ -266,6 +275,7 @@ export class OrderFinanceService {
       })
     }
 
+    await this.assertRecordAccess(userId, await this.getExists(record.orderId))
     await this.dataSource.transaction(async (manager) => {
       const txChangeRepo = manager.getRepository(OrderChangeRecordEntity)
       const txOrderRepo = manager.getRepository(OrderSalesOrderEntity)
@@ -445,6 +455,7 @@ export class OrderFinanceService {
 
   /** 校验核销分配：节点归属当前订单、币种一致 */
   private async loadAllocationPlans(
+    planRepo: Repository<OrderReceivablePlanEntity>,
     orderId: string,
     dto: PaymentReceiptCreateDto,
   ): Promise<Map<string, OrderReceivablePlanEntity>> {
@@ -453,10 +464,12 @@ export class OrderFinanceService {
       return new Map()
     }
 
-    const plans = await this.planRepo.find({ where: { id: In(planIds) } })
+    if (new Set(planIds).size !== planIds.length)
+      throw businessError(OrderErrorCode.PLAN_ALLOCATION_INVALID.message, { code: OrderErrorCode.PLAN_ALLOCATION_INVALID })
+    const plans = await planRepo.find({ where: { orderId, id: In(planIds) } })
     const planMap = new Map(plans.map(plan => [plan.id, plan]))
-    for (const planId of planIds) {
-      const plan = planMap.get(planId)
+    for (const allocation of dto.allocations ?? []) {
+      const plan = planMap.get(allocation.planId)
       if (plan?.orderId !== orderId) {
         throw businessError(OrderErrorCode.RECEIPT_PLAN_NOT_EXISTS.message, {
           code: OrderErrorCode.RECEIPT_PLAN_NOT_EXISTS,
@@ -467,6 +480,8 @@ export class OrderFinanceService {
           code: OrderErrorCode.RECEIPT_CURRENCY_MISMATCH,
         })
       }
+      if (allocation.allocatedAmount > toNumber(plan.expectedAmount) - toNumber(plan.allocatedAmount) + ORDER_QTY_EPSILON)
+        throw businessError(OrderErrorCode.PLAN_ALLOCATION_INVALID.message, { code: OrderErrorCode.PLAN_ALLOCATION_INVALID })
     }
     return planMap
   }
@@ -562,11 +577,11 @@ export class OrderFinanceService {
     return order
   }
 
-  private async assertRecordAccess(userId: string, order: OrderSalesOrderEntity): Promise<void> {
+  private async assertRecordAccess(userId: string, order: OrderSalesOrderEntity, manager?: EntityManager): Promise<void> {
     await this.siteScopeService.assertRecordAccess(userId, {
       siteId: order.siteId,
       ownerId: order.ownerId,
       creatorId: order.creator,
-    })
+    }, manager)
   }
 }

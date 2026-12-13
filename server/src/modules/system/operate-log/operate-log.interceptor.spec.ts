@@ -88,10 +88,11 @@ describe('OperateLogInterceptor 成功路径', () => {
 
   it('password 键（含大小写变体）应掩敏后入库', async () => {
     const { interceptor, record } = makeInterceptor(OPTIONS)
-    const request = makeRequest({ body: { username: 'alice', password: 'secret', newPassword: 'n3w-p4ss' } })
+    const request = makeRequest({ body: { username: 'alice', password: 'secret', newPassword: 'n3w-p4ss', evidenceBase64: 'privateEvidence' } })
     await firstValueFrom(interceptor.intercept(makeContext(request), { handle: () => of('ok') }))
     const params = record.mock.calls[0][0].requestParams ?? ''
     expect(params).not.toContain('secret')
+    expect(params).not.toContain('privateEvidence')
     expect(params).not.toContain('n3w-p4ss')
     expect(params).toContain('******')
   })

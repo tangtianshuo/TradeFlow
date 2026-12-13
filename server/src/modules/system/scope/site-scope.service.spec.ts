@@ -253,6 +253,17 @@ describe('SiteScopeService 数据范围判定与 fail-closed 契约', () => {
     })
   })
 
+  it('本人负责的记录仍受已配置的站点范围限制', async () => {
+    const { service } = makeService({
+      users: [{ id: 'rep', status: true }],
+      userRoles: [{ userId: 'rep', roleId: 'r-rep' }],
+      roles: [{ id: 'r-rep', code: 'sales_rep', dataScope: DATA_SCOPE_SELF, status: true }],
+      siteScopes: [{ userId: 'rep', siteId: 'a' }],
+    })
+    await expect(service.assertRecordAccess('rep', { ownerId: 'rep', siteId: 'a' })).resolves.toBeUndefined()
+    await expect(service.assertRecordAccess('rep', { ownerId: 'rep', siteId: 'b' })).rejects.toMatchObject({ status: 403 })
+  })
+
   it('仅本人范围（dataScope=3）仅放行本人负责或创建的记录', async () => {
     const { service } = makeService({
       users: [{ id: 'rep', status: true, deptId: 'd1' }],

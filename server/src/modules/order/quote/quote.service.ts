@@ -6,6 +6,8 @@
  */
 import { Injectable, Inject, Logger } from '@nestjs/common'
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
+import { randomUUID } from 'node:crypto'
+import { In } from 'typeorm'
 import type { DataSource, EntityManager, Repository } from 'typeorm'
 
 import { QuotePdfRenderer } from './quote-pdf.renderer'
@@ -26,8 +28,12 @@ import { OrderSalesOrderEntity } from '../entities/order-sales-order.entity'
 import { OrderErrorCode } from '../error-codes'
 import { OrderNameResolver } from '../order-name.resolver'
 import type { OrderNameMaps } from '../order-name.resolver'
+import { applyOrderScope } from '../order-scope'
 import {
+  ORDER_CONFIRMATION_EVIDENCE_TYPE,
   ORDER_CONFIRMATION_REVIEW_STATUS,
+  ORDER_CONFIRMATION_PREFIX,
+  ORDER_EVIDENCE_MAX_BYTES,
   ORDER_PDF_DOC_KIND,
   ORDER_PDF_TEMPLATE_LANG,
   ORDER_QUOTE_APPROVAL_STATUS,
@@ -39,6 +45,7 @@ import {
   computeLineAmount,
   computeQuoteTotals,
   generateOrderBizNo,
+  hasBuyerEvidence,
   isQuoteVersionFrozen,
   requiresManagerReviewForQuote,
   requiresQuoteApproval,
@@ -97,20 +104,13 @@ export class OrderQuoteService {
         code: SystemErrorCode.SCOPE_RECORD_FORBIDDEN,
       })
     }
-    if (dto.siteId) {
+    if (dto.siteId && scope.hasExplicitSiteRestriction) {
       await this.siteScopeService.assertSiteAccess(userId, dto.siteId)
     }
 
     const qb = this.quoteRepo.createQueryBuilder('q').orderBy('q.updateTime', 'DESC')
 
-    if (!scope.isAllScope) {
-      if (scope.allowedSiteIds !== 'ALL') {
-        if (scope.allowedSiteIds.length === 0) {
-          return { list: [], total: 0 }
-        }
-        qb.andWhere('q.siteId IN (:...allowedSites)', { allowedSites: scope.allowedSiteIds })
-      }
-    }
+    applyOrderScope(qb, scope)
 
     if (dto.siteId)
       qb.andWhere('q.siteId = :siteId', { siteId: dto.siteId })
@@ -131,15 +131,31 @@ export class OrderQuoteService {
       .take(dto.pageSize)
       .getManyAndCount()
 
+    // 在分页后批量读取每个报价的最新确认，避免逐行查询或关联导致总数膨胀。
+    const latest = records.length
+      ? await this.confirmationRepo.createQueryBuilder('c')
+          .distinctOn(['c.quoteId'])
+          .where({ quoteId: In(records.map(row => row.id)) })
+          .orderBy('c.quoteId', 'ASC')
+          .addOrderBy('c.createTime', 'DESC')
+          .addOrderBy('c.id', 'DESC')
+          .getMany()
+      : []
+    const byQuote = new Map(latest.map(row => [row.quoteId, row]))
     const maps = await this.nameResolver.loadMaps({
       siteIds: records.map(r => r.siteId),
       accountIds: records.map(r => r.accountId),
-      userIds: records.map(r => r.ownerId),
+      userIds: [...records.map(r => r.ownerId), ...latest.map(c => c.reviewedBy)],
       opportunityIds: records.map(r => r.opportunityId),
     })
 
     return {
-      list: records.map(quote => this.toVo(quote, maps)),
+      list: records.map((quote) => {
+        const confirmation = byQuote.get(quote.id)
+        const vo = this.toVo(quote, maps)
+        vo.latestConfirmation = confirmation ? this.toConfirmationVo(confirmation, maps) : null
+        return vo
+      }),
       total,
     }
   }
@@ -152,7 +168,7 @@ export class OrderQuoteService {
     const [items, approvals, confirmations, siblings, convertedOrder] = await Promise.all([
       this.quoteItemRepo.find({ where: { quoteId: id }, order: { lineNo: 'ASC' } }),
       this.approvalRepo.find({ where: { quoteId: id }, order: { createTime: 'DESC' } }),
-      this.confirmationRepo.find({ where: { quoteId: id }, order: { createTime: 'DESC' } }),
+      this.confirmationRepo.find({ where: { quoteId: id }, order: { createTime: 'DESC', id: 'DESC' } }),
       this.quoteRepo.find({
         where: { quoteGroupNo: quote.quoteGroupNo },
         order: { versionNo: 'ASC' },
@@ -499,18 +515,52 @@ export class OrderQuoteService {
       })
     }
 
+    const byMail = dto.evidenceType === ORDER_CONFIRMATION_EVIDENCE_TYPE.MAIL_REPLY
+    let key = dto.evidenceStorageKey?.trim() ?? null
+    let uploaded = false
+    if (dto.evidenceBase64 !== undefined && dto.evidenceBase64 !== null) {
+      if (byMail || key || dto.mailMessageId)
+        throw businessError('请只提供一种确认凭证', { code: OrderErrorCode.QUOTE_EVIDENCE_REQUIRED })
+      const bytes = Buffer.from(dto.evidenceBase64, 'base64')
+      const extension = bytes.subarray(0, 5).toString() === '%PDF-'
+        ? 'pdf'
+        : bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+          ? 'png'
+          : bytes.subarray(0, 3).toString('hex') === 'ffd8ff' ? 'jpg' : null
+      if (!extension || bytes.length > ORDER_EVIDENCE_MAX_BYTES || bytes.toString('base64') !== dto.evidenceBase64)
+        throw businessError('确认凭证须为 5 MiB 以内的 PDF、JPEG 或 PNG 文件', { code: OrderErrorCode.QUOTE_EVIDENCE_REQUIRED })
+      key = `${ORDER_CONFIRMATION_PREFIX}/${quote.siteId}/${quote.id}/${randomUUID()}.${extension}`
+      await this.storageService.putObject(key, bytes)
+      uploaded = true
+    }
+    else {
+      const verified = hasBuyerEvidence(dto, quote) && (byMail
+        ? !key && await this.mailPortRegistry.getPort()?.verifyBuyerReply?.(dto.mailMessageId!, quote.siteId, quote.opportunityId, userId)
+        : !dto.mailMessageId && await this.storageService.exists(key!))
+      if (!verified)
+        throw businessError(OrderErrorCode.QUOTE_EVIDENCE_REQUIRED.message, { code: OrderErrorCode.QUOTE_EVIDENCE_REQUIRED })
+    }
     const requiresReview = requiresManagerReviewForQuote(quote.status, quote.validUntil)
-    const created = await this.confirmationRepo.save(this.confirmationRepo.create({
+    const confirmation = this.confirmationRepo.create({
       quoteId: quote.id,
       evidenceType: dto.evidenceType,
-      mailMessageId: dto.mailMessageId ?? null,
-      evidenceStorageKey: dto.evidenceStorageKey ?? null,
+      mailMessageId: byMail ? dto.mailMessageId! : null,
+      evidenceStorageKey: byMail ? null : key,
       requiresManagerReview: requiresReview,
       reviewStatus: requiresReview
         ? ORDER_CONFIRMATION_REVIEW_STATUS.PENDING_REVIEW
         : ORDER_CONFIRMATION_REVIEW_STATUS.PASSED,
       confirmedAt: dto.confirmedAt ? new Date(dto.confirmedAt) : new Date(),
-    }))
+    })
+    let created: OrderBuyerConfirmationEntity
+    try {
+      created = await this.confirmationRepo.save(confirmation)
+    }
+    catch (error) {
+      if (uploaded && key)
+        await this.storageService.deleteObject(key).catch(() => this.logger.warn(`清理未登记的报价凭证失败：${key}`))
+      throw error
+    }
 
     if (dto.note?.trim()) {
       this.logger.log(
@@ -536,6 +586,7 @@ export class OrderQuoteService {
       })
     }
 
+    await this.assertRecordAccess(userId, await this.getExists(confirmation.quoteId))
     confirmation.reviewStatus = dto.approved
       ? ORDER_CONFIRMATION_REVIEW_STATUS.REVIEW_APPROVED
       : ORDER_CONFIRMATION_REVIEW_STATUS.REVIEW_REJECTED

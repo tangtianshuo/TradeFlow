@@ -37,6 +37,7 @@ import { OrderFulfillmentBatchController } from './fulfillment/fulfillment.contr
 import { OrderFulfillmentService } from './fulfillment/fulfillment.service'
 import { OrderNameResolver } from './order-name.resolver'
 import {
+  ORDER_CONFIRMATION_PREFIX,
   ORDER_DOCUMENTS_PREFIX,
   ORDER_QUOTE_PDF_PREFIX,
 } from './order.constants'
@@ -100,6 +101,8 @@ export class OrderModule implements OnModuleInit {
   constructor(
     @InjectRepository(OrderQuoteEntity)
     private readonly quoteRepo: Repository<OrderQuoteEntity>,
+    @InjectRepository(OrderBuyerConfirmationEntity)
+    private readonly confirmationRepo: Repository<OrderBuyerConfirmationEntity>,
     @InjectRepository(OrderDocumentEntity)
     private readonly documentRepo: Repository<OrderDocumentEntity>,
     @InjectRepository(OrderSalesOrderEntity)
@@ -159,6 +162,23 @@ export class OrderModule implements OnModuleInit {
         catch {
           return false
         }
+      },
+    })
+
+    this.storageAccessPolicyRegistry.register({
+      prefix: ORDER_CONFIRMATION_PREFIX,
+      verify: async ({ userId, key }) => {
+        const codes = await permissionService.getUserPermissionCodes(userId)
+        if (!codes.includes(ORDER_PERMISSION_CODES.QUOTE_QUERY))
+          return false
+        const confirmation = await this.confirmationRepo.findOne({ where: { evidenceStorageKey: key } })
+        if (!confirmation)
+          return false
+        const quote = await this.quoteRepo.findOne({ where: { id: confirmation.quoteId } })
+        if (!quote || !key.startsWith(`${ORDER_CONFIRMATION_PREFIX}/${quote.siteId}/${quote.id}/`))
+          return false
+        await siteScopeService.assertRecordAccess(userId, { siteId: quote.siteId, ownerId: quote.ownerId, creatorId: quote.creator })
+        return true
       },
     })
 

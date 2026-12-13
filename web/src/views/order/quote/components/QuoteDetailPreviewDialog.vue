@@ -169,6 +169,12 @@
               <template #evidenceType="{ row }">
                 {{ getConfirmationEvidenceLabel(row.evidenceType) }}
               </template>
+              <template #evidenceStorageKey="{ row }">
+                <el-button v-if="row.evidenceStorageKey" link type="primary" @click="downloadFile(row.evidenceStorageKey)">
+                  下载凭证
+                </el-button>
+                <span v-else>{{ row.mailMessageId || '—' }}</span>
+              </template>
               <template #reviewStatus="{ row }">
                 <el-tag :type="getConfirmationReviewStatusMeta(row.reviewStatus).tagType" size="small">
                   {{ getConfirmationReviewStatusMeta(row.reviewStatus).label }}
@@ -240,7 +246,7 @@ const approvalColumns: N1TableColumn[] = [
 
 const confirmationColumns: N1TableColumn[] = [
   { field: 'evidenceType', title: '确认方式', width: 125, slot: 'evidenceType' },
-  { field: 'evidenceStorageKey', title: '附件/凭证 Key', minWidth: 180 },
+  { field: 'evidenceStorageKey', title: '附件或邮件 ID', minWidth: 180, slot: 'evidenceStorageKey' },
   { field: 'reviewStatus', title: '旧版复核状态', width: 125, slot: 'reviewStatus' },
   { field: 'reviewedByName', title: '复核人', width: 110 },
   { field: 'confirmedAt', title: '确认时间', minWidth: 155, formatter: dateTimeFormatter },
@@ -324,14 +330,18 @@ async function downloadPdf(): Promise<void> {
     return
   }
   const filename = `${detail.value.quoteGroupNo}_v${detail.value.versionNo}.pdf`
-  const blob = await downloadOrderPrivateFileApi(detail.value.pdfStorageKey, filename)
+  await downloadFile(detail.value.pdfStorageKey, filename)
+}
+
+async function downloadFile(key: string, filename = key.split('/').pop() || 'evidence'): Promise<void> {
+  const blob = await downloadOrderPrivateFileApi(key, filename)
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
   link.download = filename
   link.click()
   URL.revokeObjectURL(url)
-  ElMessage.success('已开始下载报价 PDF')
+  ElMessage.success('已开始下载文件')
 }
 
 defineExpose({ open })
