@@ -3,6 +3,8 @@ import type { Repository } from 'typeorm'
 
 import { MailInboundService } from './inbound.service'
 import type { StorageService } from '../../../common/storage/storage.interface'
+import { OutboxTaskEntity } from '../../../worker/entities/outbox-task.entity'
+import type { OutboxService } from '../../../worker/outbox.service'
 import { CrmContactEntity } from '../../crm/entities/crm-contact.entity'
 import type { CrmIntakeService } from '../../crm/intake/intake.service'
 import { MailAttachmentEntity } from '../entities/mail-attachment.entity'
@@ -102,6 +104,9 @@ function buildService(overrides?: {
     }),
   }
 
+  const outboxService = {
+    enqueue: jest.fn(() => Promise.resolve({ task: new OutboxTaskEntity(), deduplicated: false })),
+  }
   const service = new MailInboundService(
     messageRepo as unknown as Repository<MailMessageEntity>,
     threadRepo as unknown as Repository<MailThreadEntity>,
@@ -111,11 +116,12 @@ function buildService(overrides?: {
     suppressionRepo as unknown as Repository<MailSuppressionListEntity>,
     contactRepo as unknown as Repository<CrmContactEntity>,
     dataSource as never,
+    outboxService as unknown as OutboxService,
     overrides?.storageService ?? ({ putObject: jest.fn(() => Promise.resolve({ key: `k`, size: 1, isPublic: false })) } as unknown as StorageService),
     overrides?.crmIntakeService as unknown as CrmIntakeService,
   )
 
-  return { service, messageRepo, threadRepo, unassignedRepo, suppressionRepo, contactRepo, routeRuleRepo, dataSource }
+  return { service, outboxService, messageRepo, threadRepo, unassignedRepo, suppressionRepo, contactRepo, routeRuleRepo, dataSource }
 }
 
 const mailbox = {
@@ -187,6 +193,36 @@ describe('收信归档管线', () => {
     expect(intakeInput.email).toBe('buyer@example.com')
     expect(intakeInput.messageBody).toBe('请发最新报价')
     expect(unassignedRepo.create).not.toHaveBeenCalled()
+  })
+
+  it('转交 CRM 受理失败应入队受理重试任务而非静默归档', async () => {
+    const messageRepo = createRepoMock<MailMessageEntity>()
+    ;(messageRepo.findOne as ReturnType<typeof jest.fn>).mockResolvedValue(null)
+    const routeRuleRepo = createRepoMock<MailRouteRuleEntity>()
+    ;(routeRuleRepo.find as ReturnType<typeof jest.fn>).mockResolvedValue(enabledRules)
+    const crmIntakeService = { intake: jest.fn(() => Promise.reject(new Error('SLA 策略缺失'))) }
+    const { service, outboxService } = buildService({
+      messageRepo,
+      routeRuleRepo,
+      crmIntakeService,
+      tx: { messages: messageRepo, threads: createRepoMock<MailThreadEntity>(), inboundRecords: createRepoMock<MailInboundRecordEntity>() },
+    })
+
+    const stats = await service.syncFolder({
+      mailbox,
+      folder: 'INBOX',
+      selfAddresses: ['sales@brand.com'],
+      messages: [buildParsed()],
+    })
+
+    expect(stats.archived).toBe(1)
+    expect(outboxService.enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      taskType: 'mail.inbound.intake_retry',
+      idempotencyKey: expect.stringContaining('mail:intake:'),
+      isOutbound: false,
+    }))
+    const payload = (outboxService.enqueue as ReturnType<typeof jest.fn>).mock.calls[0]?.[0] as { payload: { siteId?: string } }
+    expect(payload.payload.siteId).toBe('site-a')
   })
 
   it('未命中路由的业务来信应进入待归站队列', async () => {

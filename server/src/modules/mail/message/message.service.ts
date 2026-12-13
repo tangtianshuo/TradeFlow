@@ -4,7 +4,7 @@
  *
  * 描述: 业务邮件服务：线程分页与详情（数据范围过滤）、CRM 品牌发信入队、撤销、UNKNOWN 核查与待归站队列裁决
  */
-import { Injectable, Optional } from '@nestjs/common'
+import { Injectable, Logger, Optional } from '@nestjs/common'
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
 import { DataSource, In } from 'typeorm'
 import type { EntityManager, Repository } from 'typeorm'
@@ -43,6 +43,7 @@ import { MailSuppressionListEntity } from '../entities/mail-suppression-list.ent
 import { MailThreadEntity } from '../entities/mail-thread.entity'
 import { MailUnassignedQueueEntity } from '../entities/mail-unassigned-queue.entity'
 import { MailErrorCode } from '../error-codes'
+import type { IntakeRetryPayload } from '../inbound/intake-retry.handler'
 import {
   MAIL_DELIVERY_STATUS,
   MAIL_DIRECTION,
@@ -58,6 +59,8 @@ import {
 
 @Injectable()
 export class MailMessageService {
+  private readonly logger = new Logger(MailMessageService.name)
+
   constructor(
     @InjectRepository(MailThreadEntity)
     private readonly threadRepo: Repository<MailThreadEntity>,
@@ -424,6 +427,7 @@ export class MailMessageService {
     if (dto.action === 'ASSIGN_SITE') {
       if (!dto.siteId)
         throw businessError('归站处理必须指定目标站点')
+      const resolvedSiteId: string = dto.siteId
       if (message) {
         message.siteId = dto.siteId
         message.updater = userId
@@ -434,8 +438,11 @@ export class MailMessageService {
         await this.messageRepo.save(message)
 
         const thread = await this.threadRepo.findOne({ where: { id: message.threadId } })
-        if (thread && dto.ownerId) {
-          thread.ownerId = dto.ownerId
+        if (thread) {
+          // 人工归站同步线程站点归属：消息、线程、询盘三者的站点保持一致
+          thread.siteId = dto.siteId
+          if (dto.ownerId)
+            thread.ownerId = dto.ownerId
           await this.threadRepo.save(thread)
         }
       }
@@ -446,7 +453,7 @@ export class MailMessageService {
       queue.resolvedAt = new Date()
       await this.unassignedRepo.save(queue)
 
-      // 转交 CRM 统一受理引擎建询盘与分单（降级容忍：CRM 服务未装配时仅完成归站归档）
+      // 转交 CRM 统一受理引擎建询盘与分单；失败入队异步重试，不再静默丢弃（避免漏单）
       if (message && this.crmIntakeService && message.messageKind === MAIL_MESSAGE_KIND.BUSINESS) {
         const fromName = normalizeEmailAddress(message.fromAddress).split('@')[0] ?? ''
         const intakeInput: UnifiedIntakeInput = {
@@ -460,7 +467,24 @@ export class MailMessageService {
           preferredOwnerId: dto.ownerId ?? null,
           receivedAt: message.sentOrReceivedAt,
         }
-        await this.crmIntakeService.intake(intakeInput).catch(() => undefined)
+        await this.crmIntakeService.intake(intakeInput).catch(async (err: unknown) => {
+          const reason = err instanceof Error ? err.message : String(err)
+          this.logger.warn(`人工归站转交 CRM 受理失败，已入队异步重试 [messageId=${message.id}]：${reason}`)
+          await this.outboxService.enqueue({
+            taskType: MAIL_OUTBOX_TASKS.INTAKE_RETRY,
+            idempotencyKey: `mail:intake:${message.id}`,
+            payload: {
+              mailMessageId: message.id,
+              siteId: resolvedSiteId,
+              actorId: userId,
+              preferredOwnerId: dto.ownerId ?? null,
+            } satisfies IntakeRetryPayload,
+            isOutbound: false,
+          }).catch((enqueueErr: unknown) => {
+            const enqueueMsg = enqueueErr instanceof Error ? enqueueErr.message : String(enqueueErr)
+            this.logger.error(`受理重试任务入队失败，需人工核查 [messageId=${message.id}]：${enqueueMsg}`)
+          })
+        })
       }
       return
     }

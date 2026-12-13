@@ -10,9 +10,11 @@ import type { Repository } from 'typeorm'
 
 import type { OutboxTaskEntity } from '../../../worker/entities/outbox-task.entity'
 import type { OutboxTaskHandler, OutboxTaskOutcome } from '../../../worker/worker-handler.registry'
+import { CrmFirstResponseService } from '../../crm/intake/first-response.service'
 import { MailMailboxEntity } from '../entities/mail-mailbox.entity'
 import { MailMessageEntity } from '../entities/mail-message.entity'
 import { MailSenderIdentityEntity } from '../entities/mail-sender-identity.entity'
+import { MailThreadEntity } from '../entities/mail-thread.entity'
 import { MAIL_DELIVERY_STATUS } from '../mail.constants'
 import { MailMailboxService } from '../mailbox/mailbox.service'
 import { MailMessageService } from '../message/message.service'
@@ -31,6 +33,8 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
   constructor(
     @InjectRepository(MailMessageEntity)
     private readonly messageRepo: Repository<MailMessageEntity>,
+    @InjectRepository(MailThreadEntity)
+    private readonly threadRepo: Repository<MailThreadEntity>,
     @InjectRepository(MailMailboxEntity)
     private readonly mailboxRepo: Repository<MailMailboxEntity>,
     @InjectRepository(MailSenderIdentityEntity)
@@ -39,6 +43,7 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
     private readonly messageService: MailMessageService,
     @Inject(MAIL_SMTP_CLIENT)
     private readonly smtpClient: MailSmtpClient,
+    private readonly firstResponseService: CrmFirstResponseService,
   ) {}
 
   async handle(task: OutboxTaskEntity): Promise<OutboxTaskOutcome> {
@@ -53,8 +58,11 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
       return { outcome: 'succeeded', result: { skipped: true, reason: '邮件记录不存在' } }
     }
 
-    // 发送前复核 1：排队窗口期间已撤销或状态漂移的任务不再发信
-    if (message.deliveryStatus !== MAIL_DELIVERY_STATUS.QUEUED) {
+    // 发送前复核 1：QUEUED 正常发送；FAILED 允许按退避重试（临时性失败）；
+    // 其余状态（已接受 / 已取消 / 结果未知冻结）不再发信，防止重复投递
+    const retryable = message.deliveryStatus === MAIL_DELIVERY_STATUS.QUEUED
+      || message.deliveryStatus === MAIL_DELIVERY_STATUS.FAILED
+    if (!retryable) {
       return {
         outcome: 'succeeded',
         result: { skipped: true, reason: `投递前状态复核拦截（当前状态 ${message.deliveryStatus}）` },
@@ -105,15 +113,16 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
       })
 
       message.deliveryStatus = MAIL_DELIVERY_STATUS.SMTP_ACCEPTED
+      const acceptedAt = new Date()
       message.routingEvidence = {
         ...message.routingEvidence,
-        acceptedAt: new Date().toISOString(),
+        acceptedAt: acceptedAt.toISOString(),
         smtpMessageId: result.messageId || null,
       }
       await this.messageRepo.save(message)
 
-      // 回调 CRM 首复：出站成功即视为负责人已完成一次触达（由 CRM 侧消费该事件标记）
-      this.notifyCrmFirstReply(message)
+      // 回调 CRM 首复：出站成功即视为负责人已完成一次触达；失败只留证据不阻断发信主流程
+      await this.notifyCrmFirstReply(message, acceptedAt)
 
       return {
         outcome: 'succeeded',
@@ -155,10 +164,30 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
     }
   }
 
-  /** SMTP_ACCEPTED 即可核实发送证据；CRM 首复标记由推荐/售后任务自行消费 mailMessageId */
-  private notifyCrmFirstReply(message: MailMessageEntity): void {
+  /** SMTP_ACCEPTED 即可核实发送证据：回调 CRM 记录首复（取最早一次真实对外发信），关闭对应超时待办 */
+  private async notifyCrmFirstReply(message: MailMessageEntity, acceptedAt: Date): Promise<void> {
     this.logger.log(
       `品牌发信已被 SMTP 服务端接受 [messageId=${message.id}, threadId=${message.threadId}]`,
     )
+    try {
+      const thread = await this.threadRepo.findOne({ where: { id: message.threadId } })
+      if (!thread?.opportunityId) {
+        this.logger.debug(`邮件线程未关联商机，跳过首复回写 [messageId=${message.id}]`)
+        return
+      }
+      const result = await this.firstResponseService.recordVerifiedFirstResponse({
+        opportunityId: thread.opportunityId,
+        respondedAt: acceptedAt,
+        evidenceType: 'SMTP_ACCEPTED',
+        mailMessageId: message.id,
+      })
+      this.logger.log(
+        `CRM 首复回写${result.updated ? '成功' : '跳过（已有更早记录）'} [opportunityId=${thread.opportunityId}, messageId=${message.id}]`,
+      )
+    }
+    catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      this.logger.warn(`CRM 首复回写失败（不阻断发信）[messageId=${message.id}]：${msg}`)
+    }
   }
 }

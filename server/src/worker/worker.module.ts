@@ -35,6 +35,7 @@ import { GrowthGscSyncHandler } from '../modules/growth/gsc/gsc-sync.handler'
 import { MailEspBatchSendHandler } from '../modules/mail/delivery/esp-batch-send.handler'
 import { MailSmtpSendHandler } from '../modules/mail/delivery/smtp-send.handler'
 import { MailImapSyncHandler } from '../modules/mail/inbound/imap-sync.handler'
+import { MailIntakeRetryHandler } from '../modules/mail/inbound/intake-retry.handler'
 import { MailModule } from '../modules/mail/mail.module'
 import { MailboxSyncPeriodicSource } from '../modules/mail/mailbox/mailbox-periodic.source'
 import { NotificationModule } from '../modules/notification/notification.module'
@@ -76,6 +77,7 @@ export class WorkerModule implements OnModuleInit {
     private readonly crmRecommendationScanDueHandler: CrmRecommendationScanDueHandler,
     private readonly notificationWecomSendHandler: NotificationWecomSendHandler,
     private readonly mailImapSyncHandler: MailImapSyncHandler,
+    private readonly mailIntakeRetryHandler: MailIntakeRetryHandler,
     private readonly mailSmtpSendHandler: MailSmtpSendHandler,
     private readonly mailEspBatchSendHandler: MailEspBatchSendHandler,
     private readonly orderReceivableOverdueHandler: OrderReceivableOverdueHandler,
@@ -94,6 +96,7 @@ export class WorkerModule implements OnModuleInit {
     this.registry.register(this.crmRecommendationScanDueHandler)
     this.registry.register(this.notificationWecomSendHandler)
     this.registry.register(this.mailImapSyncHandler)
+    this.registry.register(this.mailIntakeRetryHandler)
     this.registry.register(this.mailSmtpSendHandler)
     this.registry.register(this.mailEspBatchSendHandler)
     this.registry.register(this.orderReceivableOverdueHandler)

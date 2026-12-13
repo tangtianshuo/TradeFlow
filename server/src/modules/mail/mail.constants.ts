@@ -148,6 +148,8 @@ export const MAIL_OUTBOX_TASKS = {
   SMTP_SEND: 'mail.smtp.send',
   /** 授权群发逐收件人投递，发送前复核未取消与抑制名单 */
   ESP_BATCH_SEND: 'mail.esp.batch_send',
+  /** 邮件转 CRM 受理失败后的异步重试（幂等键 mail:intake:{messageId}） */
+  INTAKE_RETRY: 'mail.inbound.intake_retry',
 } as const
 
 /** Webhook 签名时间窗（毫秒）：超出视为重放拒绝 */

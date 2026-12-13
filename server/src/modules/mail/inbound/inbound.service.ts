@@ -9,9 +9,11 @@ import { InjectRepository } from '@nestjs/typeorm'
 import { DataSource, In } from 'typeorm'
 import type { EntityManager, Repository } from 'typeorm'
 
+import type { IntakeRetryPayload } from './intake-retry.handler'
 import type { StorageService } from '../../../common/storage/storage.interface'
 import { STORAGE_SERVICE } from '../../../common/storage/storage.interface'
 import { normalizeStorageKey } from '../../../common/storage/storage.interface'
+import { OutboxService } from '../../../worker/outbox.service'
 import { CRM_INQUIRY_SOURCE } from '../../crm/crm.constants'
 import { CrmContactEntity } from '../../crm/entities/crm-contact.entity'
 import type { UnifiedIntakeInput } from '../../crm/intake/intake.service'
@@ -24,6 +26,7 @@ import { MailRouteRuleEntity } from '../entities/mail-route-rule.entity'
 import { MailSuppressionListEntity } from '../entities/mail-suppression-list.entity'
 import { MailThreadEntity } from '../entities/mail-thread.entity'
 import { MailUnassignedQueueEntity } from '../entities/mail-unassigned-queue.entity'
+import { MAIL_OUTBOX_TASKS } from '../mail.constants'
 import {
   MAIL_ATTACHMENTS_PREFIX,
   MAIL_DELIVERY_STATUS,
@@ -75,6 +78,7 @@ export class MailInboundService {
     @InjectRepository(CrmContactEntity)
     private readonly contactRepo: Repository<CrmContactEntity>,
     private readonly dataSource: DataSource,
+    private readonly outboxService: OutboxService,
     @Inject(STORAGE_SERVICE)
     @Optional()
     private readonly storageService?: StorageService,
@@ -322,9 +326,19 @@ export class MailInboundService {
         sourceMailMessageId: messageId,
         receivedAt: parsed.sentOrReceivedAt,
       }
-      await this.crmIntakeService.intake(intakeInput).catch((err: unknown) => {
+      await this.crmIntakeService.intake(intakeInput).catch(async (err: unknown) => {
         const message = err instanceof Error ? err.message : String(err)
-        this.logger.warn(`邮箱入站转交 CRM 受理失败（已保留归档）[messageId=${messageId}]：${message}`)
+        this.logger.warn(`邮箱入站转交 CRM 受理失败，已入队异步重试 [messageId=${messageId}]：${message}`)
+        // 受理失败不能只留归档：入队重试任务按退避重试，避免后续同步因指纹去重跳过而永久漏单
+        await this.outboxService.enqueue({
+          taskType: MAIL_OUTBOX_TASKS.INTAKE_RETRY,
+          idempotencyKey: `mail:intake:${messageId}`,
+          payload: { mailMessageId: messageId, siteId: siteId! } satisfies IntakeRetryPayload,
+          isOutbound: false,
+        }).catch((enqueueErr: unknown) => {
+          const enqueueMsg = enqueueErr instanceof Error ? enqueueErr.message : String(enqueueErr)
+          this.logger.error(`受理重试任务入队失败，需人工核查 [messageId=${messageId}]：${enqueueMsg}`)
+        })
       })
     }
 

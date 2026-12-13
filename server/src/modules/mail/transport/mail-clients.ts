@@ -66,6 +66,8 @@ export interface ImapFetchInput extends MailTransportConfig {
   folder: string
   /** 起始 UID（拉取 lastUid + 1 之后的新邮件） */
   lastUid: number
+  /** 内部日期下限（首次接入或游标重置时限定回溯窗口，防止一次加载全量历史） */
+  sinceDate?: Date
 }
 
 /** IMAP 客户端接口：连通性验证与增量拉取 */
@@ -297,10 +299,14 @@ export class ImapFlowMailClient implements MailImapClient {
     try {
       await client.connect()
       lock = await client.getMailboxLock(input.folder)
-      // UID 序列 n:* 语义包含服务端当前最高 UID（可能小于 n），逐封按 uid > lastUid 二次过滤
+      // UID 序列 n:* 语义包含服务端当前最高 UID（可能小于 n），逐封按 uid > lastUid 二次过滤；
+      // 指定 sinceDate 时叠加内部日期下限（首次接入回溯窗口），双重收敛拉取范围
       const range = `${input.lastUid + 1}:*`
+      const criteria: Record<string, unknown> = { uid: range }
+      if (input.sinceDate)
+        criteria.since = input.sinceDate
       for await (const msg of client.fetch(
-        { uid: range },
+        criteria,
         { uid: true, envelope: true, source: true, internalDate: true },
       )) {
         if (msg.uid <= input.lastUid || !msg.source)

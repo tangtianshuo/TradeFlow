@@ -100,10 +100,15 @@ export class MailImapSyncHandler implements OutboxTaskHandler {
     }
 
     const lookbackDays = lastUid === 0 ? input.mailbox.initialLookbackDays : null
+    // 首次接入或游标重置时按回溯窗口收敛拉取范围，防止一次加载全量历史邮件
+    const sinceDate = lookbackDays
+      ? new Date(Date.now() - lookbackDays * 24 * 60 * 60 * 1000)
+      : undefined
     const messages = await this.imapClient.fetchSince({
       ...input.config,
       folder: input.folder,
       lastUid,
+      sinceDate,
     })
 
     const stats = await this.inboundService.syncFolder({

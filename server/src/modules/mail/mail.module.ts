@@ -35,6 +35,7 @@ import { MailThreadEntity } from './entities/mail-thread.entity'
 import { MailUnassignedQueueEntity } from './entities/mail-unassigned-queue.entity'
 import { MailImapSyncHandler } from './inbound/imap-sync.handler'
 import { MailInboundService } from './inbound/inbound.service'
+import { MailIntakeRetryHandler } from './inbound/intake-retry.handler'
 import { MailCrmPortService } from './mail-crm-port.service'
 import {
   MAIL_ATTACHMENTS_PREFIX,
@@ -58,6 +59,7 @@ import {
 } from './transport/mail-clients'
 import { CrmAccountEntity } from '../crm/entities/crm-account.entity'
 import { CrmContactEntity } from '../crm/entities/crm-contact.entity'
+import { CrmInquiryEntity } from '../crm/entities/crm-inquiry.entity'
 import { CrmOpportunityEntity } from '../crm/entities/crm-opportunity.entity'
 import { CrmIntakeService } from '../crm/intake/intake.service'
 import { UserEntity } from '../system/entities/user.entity'
@@ -83,6 +85,7 @@ const MAIL_ENTITIES = [
   UserEntity,
   CrmAccountEntity,
   CrmContactEntity,
+  CrmInquiryEntity,
   CrmOpportunityEntity,
   OutboxTaskEntity,
 ]
@@ -105,6 +108,7 @@ const MAIL_ENTITIES = [
     MailCrmPortService,
     MailboxSyncPeriodicSource,
     MailImapSyncHandler,
+    MailIntakeRetryHandler,
     MailSmtpSendHandler,
     MailEspBatchSendHandler,
     ImapFlowMailClient,
@@ -123,6 +127,7 @@ const MAIL_ENTITIES = [
     MailboxSyncPeriodicSource,
     MailInboundService,
     MailImapSyncHandler,
+    MailIntakeRetryHandler,
     MailSmtpSendHandler,
     MailEspBatchSendHandler,
   ],
