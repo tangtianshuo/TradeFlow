@@ -4,8 +4,12 @@
 FROM node:22-alpine AS build
 WORKDIR /app
 
-# pnpm 与开发环境对齐（pnpm 11 的 lockfile 须同代 pnpm 消费）；git 供 root 的 lefthook prepare 使用
-RUN npm install -g pnpm@11.6.0 && apk add --no-cache git
+# npm 注册源可经构建参数覆盖（国内构建机传 --build-arg NPM_REGISTRY=https://registry.npmmirror.com 提速；
+# pnpm install 沿用同配置）
+ARG NPM_REGISTRY=https://registry.npmjs.org
+RUN npm config set registry "$NPM_REGISTRY" \
+  # pnpm 与开发环境对齐（pnpm 11 的 lockfile 须同代 pnpm 消费）；git 供 root 的 lefthook prepare 使用
+  && npm install -g pnpm@11.6.0 && apk add --no-cache git
 
 # 先拷包清单再安装，命中层缓存
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -36,7 +40,8 @@ RUN pnpm --filter server run build
 FROM node:22-alpine AS prod-deps
 WORKDIR /app
 
-RUN npm install -g pnpm@11.6.0
+ARG NPM_REGISTRY=https://registry.npmjs.org
+RUN npm config set registry "$NPM_REGISTRY" && npm install -g pnpm@11.6.0
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY server/package.json server/package.json

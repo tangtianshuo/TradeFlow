@@ -43,8 +43,10 @@ SIGNATURE_SECRET=$(grep '^SIGNATURE_SECRET=' "$ENV_FILE" | cut -d= -f2-)
 echo "== 构建镜像 $IMAGE =="
 # BuildKit 构建（docker 29 无 buildx 插件时 legacy builder 会挂死；更低版本无内置 BuildKit 时移除本行）
 export DOCKER_BUILDKIT=1
+# 国内构建机走 npmmirror 注册源提速（Dockerfile 的 ARG NPM_REGISTRY 默认官方源）
 docker build -t "$IMAGE" -t tradeflow:latest \
-  --build-arg VITE_SIGN_SECRET="$SIGNATURE_SECRET" .
+  --build-arg VITE_SIGN_SECRET="$SIGNATURE_SECRET" \
+  --build-arg NPM_REGISTRY=https://registry.npmmirror.com .
 
 # 3. 拉起编排（TRAFEFLOW_IMAGE 经 shell 环境注入插值，优先于 --env-file）
 echo "== 拉起编排 =="
