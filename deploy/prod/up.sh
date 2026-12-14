@@ -41,6 +41,8 @@ IMAGE=tradeflow:shanghai-$SHORT_SHA
 SIGNATURE_SECRET=$(grep '^SIGNATURE_SECRET=' "$ENV_FILE" | cut -d= -f2-)
 
 echo "== 构建镜像 $IMAGE =="
+# BuildKit 构建（docker 29 无 buildx 插件时 legacy builder 会挂死；更低版本无内置 BuildKit 时移除本行）
+export DOCKER_BUILDKIT=1
 docker build -t "$IMAGE" -t tradeflow:latest \
   --build-arg VITE_SIGN_SECRET="$SIGNATURE_SECRET" .
 
