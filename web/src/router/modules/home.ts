@@ -13,6 +13,6 @@ export const homeRoutes: RouteRecordRaw[] = [
     path: 'home',
     name: 'Home',
     component: HomeView,
-    meta: { title: '首页', icon: 'home' },
+    meta: { title: '工作台', icon: 'home' },
   },
 ]
