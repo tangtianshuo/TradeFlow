@@ -8,7 +8,8 @@
 name: tradeflow
 services:
   postgres:
-    image: postgres:16-alpine
+    # 版本随目标服务器镜像可得性（国内拉取 16-alpine 不稳）；与服务端编排一致性以本文件为准
+    image: postgres:17-bookworm
     container_name: tradeflow-postgres
     restart: unless-stopped
     # 不映射宿主端口：仅 compose 网络内可达，运维经 docker exec 进入
@@ -39,6 +40,9 @@ services:
       RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY}
       RUSTFS_CORS_ALLOWED_ORIGINS: "*"
       RUSTFS_CONSOLE_CORS_ALLOWED_ORIGINS: "*"
+    ports:
+      # 仅本机映射：建桶脚本（up.sh 的 python3 + boto3）与运维使用，不对外
+      - "127.0.0.1:9000:9000"
     volumes:
       - tradeflow_s3_data:/data
     mem_limit: 256m

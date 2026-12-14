@@ -49,20 +49,45 @@ echo "== 拉起编排 =="
 export TRAFEFLOW_IMAGE="$IMAGE"
 $COMPOSE up -d
 
-# 4. S3 桶就绪（幂等；aws-cli 一次性容器走 compose 网络，等 s3 就绪后再建桶）
+# 4. S3 桶就绪（幂等；宿主机 python3 + boto3 经 127.0.0.1:9000 访问——国内服务器拉不到
+#    amazon/aws-cli 镜像，改用 python 生态；boto3 装在一次性 venv，不污染系统环境）
 BUCKET=$(grep '^S3_BUCKET=' "$ENV_FILE" | cut -d= -f2-)
 S3_KEY=$(grep '^S3_ACCESS_KEY_ID=' "$ENV_FILE" | cut -d= -f2-)
 S3_SECRET=$(grep '^S3_SECRET_ACCESS_KEY=' "$ENV_FILE" | cut -d= -f2-)
-AWSCLI="docker run --rm --network tradeflow_default -e AWS_ACCESS_KEY_ID=$S3_KEY -e AWS_SECRET_ACCESS_KEY=$S3_SECRET amazon/aws-cli --region us-east-1 --endpoint-url http://s3:9000"
 echo "== S3 桶就绪（$BUCKET）=="
 i=0
-until $AWSCLI s3 ls >/dev/null 2>&1 || [ $i -ge 30 ]; do
+until curl -s -o /dev/null --max-time 3 http://127.0.0.1:9000/ || [ $i -ge 30 ]; do
   sleep 2
   i=$((i + 2))
 done
-if ! $AWSCLI s3 ls 2>/dev/null | grep -q "$BUCKET"; then
-  $AWSCLI s3 mb "s3://$BUCKET"
+PY_BIN=python3
+if ! $PY_BIN -c "import boto3" 2>/dev/null; then
+  echo "安装 boto3（一次性 venv + 阿里 PyPI 源）"
+  $PY_BIN -m venv /tmp/tf-s3env 2>/dev/null || {
+    command -v apt-get >/dev/null 2>&1 && sudo apt-get install -y python3-venv >/dev/null
+    $PY_BIN -m venv /tmp/tf-s3env
+  }
+  /tmp/tf-s3env/bin/pip install -q -i https://mirrors.aliyun.com/pypi/simple boto3
+  PY_BIN=/tmp/tf-s3env/bin/python3
 fi
+$PY_BIN - <<PYEOF
+import boto3, botocore
+
+s3 = boto3.client(
+    "s3", endpoint_url="http://127.0.0.1:9000", region_name="us-east-1",
+    aws_access_key_id="$S3_KEY", aws_secret_access_key="$S3_SECRET",
+)
+try:
+    s3.head_bucket(Bucket="$BUCKET")
+    print("桶已存在")
+except botocore.exceptions.ClientError as e:
+    code = e.response.get("Error", {}).get("Code", "")
+    if code in ("404", "NoSuchBucket"):
+        s3.create_bucket(Bucket="$BUCKET")
+        print("桶已创建")
+    else:
+        raise
+PYEOF
 
 # 5. 等待 app 健康（启动期自动完成迁移）
 echo "== 等待 app 健康 =="

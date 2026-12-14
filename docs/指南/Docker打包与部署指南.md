@@ -179,12 +179,20 @@ E2E_BASE_URL=http://localhost:8080 pnpm test:e2e:web
 
 ## 10. 生产单机部署（prod 编排）
 
-云服务器单机生产形态（如上海服务器）：基础设施与应用同编排，PostgreSQL 16 + RustFS S3 + 三角色共 5 服务，数据落命名卷持久化（`tradeflow_pg_data` / `tradeflow_s3_data`）。与 §4 底座形态的差异：
+云服务器单机生产形态（如上海服务器）：基础设施与应用同编排，PostgreSQL + RustFS S3 + 三角色共 5 服务，数据落命名卷持久化（`tradeflow_pg_data` / `tradeflow_s3_data`）。与 §4 底座形态的差异：
 
 1. **无需外部数据库**：PostgreSQL 编排内自起，`DB_HOST` 填服务名 `postgres`（compose 网络互访），不映射宿主端口——仅编排内可达，运维经 `docker exec tradeflow-postgres psql ...` 进入。
 2. **各服务设内存上限**（`mem_limit`）：postgres 512m / s3 256m / app 768m / worker 512m / storefront 512m，小规格服务器与既有业务共存时防单服务拖垮整机。
 3. **端口直出**：app `8080`、storefront `3100` 绑 `0.0.0.0`（无全局网关时按 `IP:端口` 访问；安全组需放行两端口）。后续上域名时收紧回 `127.0.0.1` 并前置网关（Caddy / nginx）做同源反代，storefront 的 `NUXT_PUBLIC_API_BASE` 相应改为 `/api`。
 4. **密钥自动化**：`deploy/prod/up.sh` 首次运行时自模板生成 `server.env`，逐键注入 `openssl rand -hex` 随机密钥（`chmod 600`）；`VITE_SIGN_SECRET` 构建期从该文件读取注入，保证与 `SIGNATURE_SECRET` 同源一致。
+5. **国内网络适配**：镜像按 commit 短 SHA 打 tag（`tradeflow:shanghai-<短SHA>`）；S3 桶创建经宿主机 `python3 + boto3`（一次性 venv + 阿里 PyPI 源，RustFS 映射 `127.0.0.1:9000` 供其访问）——国内拉不到 `amazon/aws-cli` 镜像时的等价路径；源码送达推荐 `git bundle` 离线传输（国内服务器直连 GitHub clone 常不通）：
+   ```bash
+   # 本机：打包 → 传输 → 服务器解开为带 git 元数据的仓库目录（后续镜像 tag 可取 commit）
+   git bundle create /tmp/tradeflow.bundle main
+   scp /tmp/tradeflow.bundle server:/tmp/
+   # 服务器：
+   git clone /tmp/tradeflow.bundle -b main /opt/tradeflow
+   ```
 
 ```bash
 # 服务器上（git clone 仓库后整目录执行；日常发布重跑即可，镜像按 HEAD 重打 tag）
