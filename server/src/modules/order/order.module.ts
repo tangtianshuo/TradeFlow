@@ -103,6 +103,8 @@ const ORDER_ENTITIES = [
     OrderNameResolver,
     OrderCrmLookupProvider,
   ],
+  // Outbox 处理器由 WorkerModule 注入登记（见 worker.module.spec 的装配契约守护）
+  exports: [OrderQuoteMailSendHandler, OrderReceivableOverdueHandler],
 })
 export class OrderModule implements OnModuleInit {
   constructor(
