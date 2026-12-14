@@ -345,15 +345,17 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
   })
 
   it('买家来源无 UTM 快照时应显式归入未知分组并标注中文标签', async () => {
+    // buyerSource 聚合链的 qb 单留引用，用于排序别名的引号契约断言（见用例末尾）
+    const buyerSourceQb = createQb({
+      rawMany: [
+        { channel: '', inquiryCount: '2', validCount: '1', wonCount: '0' },
+        { channel: 'google', inquiryCount: '6', validCount: '5', wonCount: '2' },
+      ],
+    })
     inquiryRepo = createRepoMock(
       createQb({ rawOne: null }),
       createQb({ rawOne: null }),
-      createQb({
-        rawMany: [
-          { channel: '', inquiryCount: '2', validCount: '1', wonCount: '0' },
-          { channel: 'google', inquiryCount: '6', validCount: '5', wonCount: '2' },
-        ],
-      }),
+      buyerSourceQb,
     )
     orderRepoMocks = [
       { createQueryBuilder: jest.fn() },
@@ -391,6 +393,9 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
     expect(vo.buyerSources[1]).toMatchObject({ channel: 'google', label: 'google', inquiryCount: 6 })
     // order 模块接入前成交金额不冒算
     expect(vo.buyerSources[1].orderBaseAmount).toBeNull()
+    // 契约守护：真实 PG 会把未加引号的标识符折叠为小写，ORDER BY 引用驼峰输出别名必须带引号
+    // （回归守护：裸别名曾在真库触发 column "inquirycount" does not exist 500）
+    expect(buyerSourceQb.orderBy).toHaveBeenCalledWith('"inquiryCount"', 'DESC')
   })
 
   // ===== 履约与资金毛利 =====

@@ -340,7 +340,8 @@ export class AnalyticsDashboardService {
           windowEnd: window.endAt,
         })
         .groupBy(BUYER_CHANNEL_EXPR)
-        .orderBy('inquiryCount', 'DESC'),
+        // 输出别名为驼峰（带引号定名），排序引用必须同样带引号——PG 会把未加引号的标识符折叠为小写导致列不存在
+        .orderBy('"inquiryCount"', 'DESC'),
       'i.siteId',
       scope,
     ).getRawMany<Record<string, unknown>>()
