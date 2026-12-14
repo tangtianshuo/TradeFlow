@@ -45,32 +45,32 @@ describe('权限点注册表', () => {
 })
 
 describe('权限注册表多模块聚合', () => {
-  const DEMO_POINTS = [
-    { code: 'demo:product:query', label: '商品查询' },
-    { code: 'demo:product:create', label: '商品新增' },
+  const SAMPLE_POINTS = [
+    { code: 'pim:product:query', label: '商品查询' },
+    { code: 'pim:product:create', label: '商品新增' },
   ] as const
 
   it('业务模块注册后全集与写入侧校验应同时扩容', () => {
     const registry = new PermissionRegistry()
-    registry.registerModule({ module: 'demo', points: DEMO_POINTS })
-    expect(registry.allCodes()).toContain('demo:product:query')
-    expect(registry.allCodes().length).toBe(SYSTEM_PERMISSIONS.length + DEMO_POINTS.length)
-    expect(registry.contains('demo:product:create')).toBe(true)
-    expect(registry.allPoints().map(point => point.code)).toContain('demo:product:query')
+    registry.registerModule({ module: 'pim', points: SAMPLE_POINTS })
+    expect(registry.allCodes()).toContain('pim:product:query')
+    expect(registry.allCodes().length).toBe(SYSTEM_PERMISSIONS.length + SAMPLE_POINTS.length)
+    expect(registry.contains('pim:product:create')).toBe(true)
+    expect(registry.allPoints().map(point => point.code)).toContain('pim:product:query')
   })
 
   it('应拒绝重复注册的同名模块', () => {
     const registry = new PermissionRegistry()
-    registry.registerModule({ module: 'demo', points: DEMO_POINTS })
-    expect(() => registry.registerModule({ module: 'demo', points: DEMO_POINTS })).toThrow('重复注册')
+    registry.registerModule({ module: 'pim', points: SAMPLE_POINTS })
+    expect(() => registry.registerModule({ module: 'pim', points: SAMPLE_POINTS })).toThrow('重复注册')
   })
 
   it('应拒绝清单内重复的权限串（全局唯一契约，防加行手误）', () => {
     const registry = new PermissionRegistry()
     expect(() =>
       registry.registerModule({
-        module: 'demo',
-        points: [{ code: 'demo:product:query', label: '商品查询' }, { code: 'demo:product:query', label: '重复项' }],
+        module: 'pim',
+        points: [{ code: 'pim:product:query', label: '商品查询' }, { code: 'pim:product:query', label: '重复项' }],
       }),
     ).toThrow('重复登记')
   })
@@ -80,7 +80,7 @@ describe('权限注册表多模块聚合', () => {
     expect(() =>
       registry.registerModule({
         module: 'other',
-        points: [{ code: 'demo:item:query', label: '串段' }],
+        points: [{ code: 'pim:item:query', label: '串段' }],
       }),
     ).toThrow('首段必须等于模块名')
   })

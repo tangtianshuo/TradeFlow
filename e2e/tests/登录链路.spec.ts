@@ -10,12 +10,12 @@ test.beforeEach(async ({ request }) => {
 })
 
 test.describe('登录链路', () => {
-  test('登录成功：进入首页并显示用户昵称', async ({ page }) => {
+  test('登录成功：进入工作台并显示用户昵称', async ({ page }) => {
     await page.goto('/login')
     await loginViaUi(page, 'admin', 'admin123')
 
-    // 落首页 + 顶栏用户区显示种子账号昵称（.user-entry 为选择器契约）
-    await expect(page.getByRole('heading', { name: 'TradeFlow' })).toBeVisible()
+    // 落工作台（问候标题区）+ 顶栏用户区显示种子账号昵称（.user-entry 为选择器契约）
+    await expect(page.locator('.home__title')).toBeVisible()
     await expect(page.locator('.user-entry').getByText('系统管理员')).toBeVisible()
   })
 
@@ -29,20 +29,20 @@ test.describe('登录链路', () => {
   })
 
   test('未登录访问受保护页重定向登录页，登录后回跳原址', async ({ page }) => {
-    await page.goto('/demo/product')
+    await page.goto('/pim/product')
 
     // 守卫拦截：跳登录页并回带 redirect（地址栏 query 为未编码形态）
-    await expect(page).toHaveURL(/\/login\?redirect=\/demo\/product/)
+    await expect(page).toHaveURL(/\/login\?redirect=\/pim\/product/)
 
-    // 登录后回跳原址（admin 为 super_admin 全集，商品页可见）
+    // 登录后回跳原址（admin 为 super_admin 全集，产品页可见）
     await loginViaUi(page, 'admin', 'admin123')
-    await expect(page.getByPlaceholder('名称模糊匹配')).toBeVisible()
+    await expect(page.getByPlaceholder('SPU 编码 / 中英文名称')).toBeVisible()
   })
 
   test('退出登录：确认后回登录页，再访问受保护页要求重新登录', async ({ page }) => {
     await page.goto('/login')
     await loginViaUi(page, 'admin', 'admin123')
-    await expect(page.getByRole('heading', { name: 'TradeFlow' })).toBeVisible()
+    await expect(page.locator('.home__title')).toBeVisible()
 
     // 用户下拉退出（confirm 确认）
     await page.locator('.user-entry').click()
@@ -51,7 +51,7 @@ test.describe('登录链路', () => {
 
     await expect(page).toHaveURL(/\/login/)
     // 登出后再直链受保护页：重新要求登录
-    await page.goto('/demo/product')
+    await page.goto('/pim/product')
     await expect(page).toHaveURL(/\/login\?redirect=/)
   })
 })

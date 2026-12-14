@@ -13,7 +13,6 @@ import DefaultLayout from '@/layouts/default/index.vue'
 import { analyticsRoutes } from './modules/analytics'
 import { cmsRoutes } from './modules/cms'
 import { crmRoutes } from './modules/crm'
-import { demoRoutes } from './modules/demo'
 import { growthRoutes } from './modules/growth'
 import { homeRoutes } from './modules/home'
 import { mailRoutes } from './modules/mail'
@@ -54,7 +53,6 @@ export const layoutChildren: RouteRecordRaw[] = [
   ...notificationRoutes,
   ...analyticsRoutes,
   ...systemRoutes,
-  ...demoRoutes,
   ...profileRoutes,
   {
     // 刷新中转：进入即回跳原址（页签「刷新页签」经此强制重建组件实例）

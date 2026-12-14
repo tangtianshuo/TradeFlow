@@ -31,7 +31,6 @@ import configuration from './config/configuration'
 import { AnalyticsModule } from './modules/analytics/analytics.module'
 import { CmsModule } from './modules/cms/cms.module'
 import { CrmModule } from './modules/crm/crm.module'
-import { DemoModule } from './modules/demo/demo.module'
 import { GrowthModule } from './modules/growth/growth.module'
 import { MailModule } from './modules/mail/mail.module'
 import { NotificationModule } from './modules/notification/notification.module'
@@ -107,8 +106,6 @@ import { OutboxModule } from './worker/outbox.module'
     OrderModule,
     // 经营看板（Stage 4）：跨模块只读聚合与每日快照
     AnalyticsModule,
-    // 开发示例：示例商品单表 CRUD（业务模块样板，接入权限注册表的多模块聚合）
-    DemoModule,
   ],
   controllers: [AppController],
   providers: [

@@ -226,7 +226,6 @@ describe('Auth (e2e)', () => {
         expect(body.data?.permissions).toContain(SYSTEM_PERMISSION_CODES.USER_QUERY)
         expect(body.data?.permissions).toContain(SYSTEM_PERMISSION_CODES.DICT_QUERY)
         expect(body.data?.permissions).toContain(SYSTEM_PERMISSION_CODES.OUTBOX_QUERY)
-        expect(body.data?.permissions).toContain('demo:product:query')
         expect(body.data?.permissions).toContain('pim:product:query')
         expect(body.data?.permissions).toContain('cms:site:query')
         expect(body.data?.permissions).toContain('growth:campaign:query')

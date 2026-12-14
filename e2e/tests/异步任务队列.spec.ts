@@ -189,7 +189,7 @@ async function setupOutboxRoutes(
 
 test.describe('异步任务队列', () => {
   test('无 system:outbox:query 权限时直链 /system/outbox 跳 404', async ({ page }) => {
-    await mockAuthState(page, ['demo:product:query'])
+    await mockAuthState(page, ['pim:product:query'])
     await page.goto('/system/outbox')
 
     await expect(page.getByText('404')).toBeVisible()
