@@ -36,6 +36,9 @@ flowchart TB
 | `deploy/server.env.example` | 外置运行配置模板（复制为 `server.env` 后修改，放 `/opt/n1/`） |
 | `deploy/nginx-gateway.conf.example` | 服务器全局 nginx 站点配置示例（纯转发到容器 8080） |
 | `deploy/deploy.sh` | 部署阶段执行脚本：`docker load` + `docker compose up -d` + 清理悬空层 |
+| `deploy/prod/docker-compose.yml` | 生产单机编排：PostgreSQL + RustFS S3 + 三角色（见 §10） |
+| `deploy/prod/server.env.example` | 生产运行配置模板（实例 `server.env` 不入库） |
+| `deploy/prod/up.sh` | 生产单机一键部署：生成配置（随机密钥）→ 构建镜像 → 拉起 → 建桶 → 冒烟 |
 | `deploy/docker-compose.uat.yml` | 本地 UAT 编排：单镜像三角色（app / worker / storefront），见 §9 |
 | `deploy/uat/server.env.example` | 本地 UAT 运行配置模板（实例 `server.env` 不入库） |
 | `deploy/uat/up.sh` | 本地 UAT 一键启动：生成配置 → 就绪库与桶 → 拉起编排 → 冒烟输出 |
@@ -173,3 +176,21 @@ E2E_BASE_URL=http://localhost:8080 pnpm test:e2e:web
 ```
 
 销毁重建（数据库隔离设计下可随时干净重来）：`docker compose -f deploy/docker-compose.uat.yml down -v && docker exec tradeflow-postgres psql -U tradeflow -d postgres -c "DROP DATABASE tradeflow_uat"`（S3 桶同理删除）。
+
+## 10. 生产单机部署（prod 编排）
+
+云服务器单机生产形态（如上海服务器）：基础设施与应用同编排，PostgreSQL 16 + RustFS S3 + 三角色共 5 服务，数据落命名卷持久化（`tradeflow_pg_data` / `tradeflow_s3_data`）。与 §4 底座形态的差异：
+
+1. **无需外部数据库**：PostgreSQL 编排内自起，`DB_HOST` 填服务名 `postgres`（compose 网络互访），不映射宿主端口——仅编排内可达，运维经 `docker exec tradeflow-postgres psql ...` 进入。
+2. **各服务设内存上限**（`mem_limit`）：postgres 512m / s3 256m / app 768m / worker 512m / storefront 512m，小规格服务器与既有业务共存时防单服务拖垮整机。
+3. **端口直出**：app `8080`、storefront `3100` 绑 `0.0.0.0`（无全局网关时按 `IP:端口` 访问；安全组需放行两端口）。后续上域名时收紧回 `127.0.0.1` 并前置网关（Caddy / nginx）做同源反代，storefront 的 `NUXT_PUBLIC_API_BASE` 相应改为 `/api`。
+4. **密钥自动化**：`deploy/prod/up.sh` 首次运行时自模板生成 `server.env`，逐键注入 `openssl rand -hex` 随机密钥（`chmod 600`）；`VITE_SIGN_SECRET` 构建期从该文件读取注入，保证与 `SIGNATURE_SECRET` 同源一致。
+
+```bash
+# 服务器上（git clone 仓库后整目录执行；日常发布重跑即可，镜像按 HEAD 重打 tag）
+sh deploy/prod/up.sh
+```
+
+- 镜像 tag：`tradeflow:shanghai-<commit 短 SHA>`（回滚：改 `docker-compose.yml` 引用历史 tag 或 `docker tag` 后 `$COMPOSE up -d`）。
+- 冒烟：`/api/health` 返回健康信息；管理后台 `HTTP 200`；storefront 全新库无站点时返回 4xx（站点不存在语义）属预期。
+- 迁移在 app 容器启动期自动执行（失败即退出、由 `restart: unless-stopped` 重试，故障显性化）。

@@ -1,0 +1,108 @@
+# TradeFlow 生产单机编排（云服务器 Docker 形态）：PostgreSQL + RustFS S3 + 三角色单镜像
+# 与本地 UAT 编排（docker-compose.uat.yml）同构，差异：
+#   1. 基础设施纳入同一编排（生产服务器通常无既有 PostgreSQL / S3）
+#   2. 各服务设内存上限（小规格云服务器上与既有业务共存，防单服务拖垮整机）
+#   3. app / storefront 端口绑 0.0.0.0 直出公网（无全局网关时按 IP + 端口访问；后续上域名可收紧回 127.0.0.1 并前置网关）
+# 使用：见 up.sh（首次生成配置 → 构建镜像 → 拉起 → 冒烟）
+# 插值凭证（postgres / s3 服务）经 --env-file 注入：up.sh 已带，手动操作时须同带
+name: tradeflow
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: tradeflow-postgres
+    restart: unless-stopped
+    # 不映射宿主端口：仅 compose 网络内可达，运维经 docker exec 进入
+    environment:
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_DATABASE}
+    volumes:
+      - tradeflow_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME} -d ${DB_DATABASE}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 512m
+
+  s3:
+    image: rustfs/rustfs:latest
+    container_name: tradeflow-s3
+    restart: unless-stopped
+    environment:
+      RUSTFS_ADDRESS: ":9000"
+      # 控制台仅编排内可达；需要 Web 控制台时临时 docker port 映射查看
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_VOLUMES: "/data"
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY}
+      RUSTFS_CORS_ALLOWED_ORIGINS: "*"
+      RUSTFS_CONSOLE_CORS_ALLOWED_ORIGINS: "*"
+    volumes:
+      - tradeflow_s3_data:/data
+    mem_limit: 256m
+
+  app:
+    image: ${TRAFEFLOW_IMAGE:-tradeflow:latest}
+    container_name: tradeflow-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_started
+    ports:
+      # 管理后台（web 静态资源）+ API（/api 反代），直出公网
+      - "8080:80"
+    env_file:
+      - ./server.env
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+    mem_limit: 768m
+
+  worker:
+    image: ${TRAFEFLOW_IMAGE:-tradeflow:latest}
+    container_name: tradeflow-worker
+    restart: unless-stopped
+    # PG Outbox Worker：依赖 app 完成迁移并就绪后启动
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      TF_ROLE: worker
+    env_file:
+      - ./server.env
+    mem_limit: 512m
+
+  storefront:
+    image: ${TRAFEFLOW_IMAGE:-tradeflow:latest}
+    container_name: tradeflow-storefront
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      # 独立站 SSR（Nuxt），直出公网；站点解析按请求 Host 匹配
+      - "3100:3100"
+    env_file:
+      - ./server.env
+    environment:
+      TF_ROLE: storefront
+      # nitro node-server 监听端口与绑定地址（容器内 3100）
+      PORT: "3100"
+      HOST: "0.0.0.0"
+      # SSR 服务端直连后端：compose 网络内以服务名访问（容器内 NestJS 直接监听 3000）
+      NUXT_API_INTERNAL_BASE: "http://app:3000/api"
+      # 浏览器侧 API 基址：IP + 端口形态下跨 origin 直打管理后台的 /api（后端 CORS 已全局启用）；
+      # 上域名改同源反代后调整为 /api
+      NUXT_PUBLIC_API_BASE: "http://123.206.121.79:8080/api"
+    mem_limit: 512m
+
+volumes:
+  tradeflow_pg_data:
+  tradeflow_s3_data:

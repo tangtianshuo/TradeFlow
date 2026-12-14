@@ -42,5 +42,6 @@ logs/
 .DS_Store
 Thumbs.db
 
-# 本地 UAT 运行配置（自模板生成，实例不入库）
+# 本地 UAT / 生产运行配置（自模板生成，实例不入库）
 deploy/uat/server.env
+deploy/prod/server.env
