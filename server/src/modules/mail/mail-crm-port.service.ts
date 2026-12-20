@@ -4,8 +4,9 @@
  *
  * 描述: CRM 邮件端口适配器：实现 CrmMailPort（全局抑制检查、一对一品牌发信入队与撤销）并启动期反向注册
  */
-import { Injectable, Logger } from '@nestjs/common'
+import { Inject, Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
+import { createHash } from 'node:crypto'
 import type { EntityManager } from 'typeorm'
 import type { Repository } from 'typeorm'
 
@@ -23,6 +24,7 @@ import {
 import { normalizeEmailAddress, sanitizeMailHtml } from './mail.utils'
 import { MailMessageService } from './message/message.service'
 import { businessError } from '../../common/exceptions/business-error'
+import { STORAGE_SERVICE, type StorageService } from '../../common/storage/storage.interface'
 import type {
   CrmBrandMailSendInput,
   CrmBrandMailSendResult,
@@ -42,6 +44,7 @@ export class MailCrmPortService implements CrmMailPort {
     @InjectRepository(MailSenderIdentityEntity)
     private readonly senderIdentityRepo: Repository<MailSenderIdentityEntity>,
     private readonly messageService: MailMessageService,
+    @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
   ) {}
 
   async verifyBuyerReply(messageId: string, siteId: string, opportunityId: string, userId: string): Promise<boolean> {
@@ -68,6 +71,8 @@ export class MailCrmPortService implements CrmMailPort {
     manager?: EntityManager,
   ): Promise<CrmBrandMailSendResult> {
     const identity = await this.resolveSenderIdentity(input.siteId, input.senderIdentityId, manager)
+    const reply = input.quoteReply
+    if (reply && (identity.mailboxId !== reply.mailboxId || identity.fromEmail !== reply.from)) throw businessError('原发信身份已变更')
     const toEmail = normalizeEmailAddress(input.toEmail)
     await this.messageService.assertRecipientsNotSuppressed([toEmail])
 
@@ -82,8 +87,8 @@ export class MailCrmPortService implements CrmMailPort {
           mailboxId: identity.mailboxId,
           siteId: input.siteId,
           rfcMessageId: null,
-          inReplyTo: null,
-          referencesIds: [],
+          inReplyTo: reply?.rfc ?? null,
+          referencesIds: reply?.rfc ? [reply.rfc] : [],
           dedupFingerprint: `crm:${now.getTime()}:${toEmail}`,
           direction: MAIL_DIRECTION.CRM_OUTBOUND,
           messageKind: MAIL_MESSAGE_KIND.BUSINESS,
@@ -97,7 +102,9 @@ export class MailCrmPortService implements CrmMailPort {
             senderIdentityId: identity.id,
             replyToEmail: identity.replyToEmail,
             origin: 'CRM',
+            ...(reply ? { pricingLetterId: reply.letterId, pricingReplyId: reply.replyId, pricingOpportunityId: reply.opportunityId } : {}),
             recommendationTaskId: input.recommendationTaskId,
+            ...(input.attachmentSha256 ? { pdfSha256: input.attachmentSha256 } : {}),
             contactId: input.contactId,
             accountId: input.accountId,
           },
@@ -114,6 +121,8 @@ export class MailCrmPortService implements CrmMailPort {
 
       // 出站附件（如报价 PDF）：登记到消息附件表并引用原存储键，SMTP 发送时由处理器读取
       if (input.attachmentStorageKey?.trim()) {
+        const pdf = await this.storage.getObject(input.attachmentStorageKey.trim())
+        if (!pdf.length || (input.attachmentSha256 && createHash('sha256').update(pdf).digest('hex') !== input.attachmentSha256)) throw businessError('报价附件已变化，请重新生成')
         await em.getRepository(MailAttachmentEntity).save(
           em.getRepository(MailAttachmentEntity).create({
             messageId: message.id,
@@ -121,6 +130,7 @@ export class MailCrmPortService implements CrmMailPort {
             fileName: (input.attachmentFileName?.trim() ?? 'attachment').slice(0, 200),
             storageKey: input.attachmentStorageKey.trim(),
             mimeType: 'application/pdf',
+            fileSize: String(pdf.length),
             scanStatus: MAIL_ATTACHMENT_SCAN_STATUS.SAFE,
           }),
         )
@@ -202,6 +212,11 @@ export class MailCrmPortService implements CrmMailPort {
   ): Promise<MailThreadEntity> {
     const repo = manager ? manager.getRepository(MailThreadEntity) : this.threadRepo
 
+    if (input.quoteReply) {
+      const target = await repo.findOneBy({ id: input.quoteReply.threadId, siteId: input.siteId, ownerId: input.ownerId, accountId: input.accountId, contactId: input.contactId!, opportunityId: input.quoteReply.opportunityId })
+      if (!target) throw businessError('报价会话或商机已变化')
+      return target
+    }
     if (input.contactId) {
       const existing = await repo.findOne({
         where: { siteId: input.siteId, contactId: input.contactId },

@@ -6,14 +6,18 @@
  */
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
+import { createHash } from 'node:crypto'
 import type { Repository } from 'typeorm'
 
+import { isLetter, canDeliverLetter } from './letter-delivery'
+import { canDeliverPricing } from './pricing-delivery'
 import { isQuoteMail, saveDelivery } from './quote-delivery'
 import { STORAGE_SERVICE } from '../../../common/storage/storage.interface'
 import type { StorageService } from '../../../common/storage/storage.interface'
 import type { OutboxTaskEntity } from '../../../worker/entities/outbox-task.entity'
 import type { OutboxTaskHandler, OutboxTaskOutcome } from '../../../worker/worker-handler.registry'
 import { CrmFirstResponseService } from '../../crm/intake/first-response.service'
+import { LetterPolicy } from '../../growth/prospect/letter-policy'
 import { MailAttachmentEntity } from '../entities/mail-attachment.entity'
 import { MailMailboxEntity } from '../entities/mail-mailbox.entity'
 import { MailMessageEntity } from '../entities/mail-message.entity'
@@ -52,6 +56,7 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
     private readonly firstResponseService: CrmFirstResponseService,
     @Inject(STORAGE_SERVICE)
     private readonly storageService: StorageService,
+    private readonly letterPolicy?: LetterPolicy,
   ) {}
 
   async handle(task: OutboxTaskEntity): Promise<OutboxTaskOutcome> {
@@ -98,9 +103,21 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
     }
 
     const identity = await this.senderIdentityRepo.findOne({
-      where: { fromEmail: message.fromAddress, mailboxId: message.mailboxId },
+      where: { fromEmail: message.fromAddress, mailboxId: message.mailboxId, ...(isLetter(message) || message.routingEvidence?.pricingLetterId ? { id: String(message.routingEvidence.senderIdentityId) } : {}) },
     })
     const mailbox = await this.mailboxRepo.findOne({ where: { id: message.mailboxId } })
+    if (message.routingEvidence?.pricingLetterId && (!mailbox?.isEnabled || !this.letterPolicy || !await canDeliverPricing(this.messageRepo.manager, message, identity, this.letterPolicy))) {
+      message.deliveryStatus = MAIL_DELIVERY_STATUS.CANCELLED
+      message.routingEvidence = { ...message.routingEvidence, failureReason: '报价或询价已变化，请重新核对' }
+      await saveDelivery(this.messageRepo, message, previous)
+      return { outcome: 'succeeded', result: { skipped: true } }
+    }
+    if (isLetter(message) && (!mailbox?.isEnabled || !this.letterPolicy || !await canDeliverLetter(this.messageRepo.manager, message, identity, this.letterPolicy))) {
+      message.deliveryStatus = MAIL_DELIVERY_STATUS.CANCELLED
+      message.routingEvidence = { ...message.routingEvidence, failureReason: '开发信投递前复核未通过' }
+      await saveDelivery(this.messageRepo, message, previous)
+      return { outcome: 'succeeded', result: { skipped: true } }
+    }
     if (!mailbox?.isEnabled) {
       message.deliveryStatus = MAIL_DELIVERY_STATUS.FAILED
       message.routingEvidence = { ...message.routingEvidence, failureReason: '物理邮箱不存在或已停用' }
@@ -111,10 +128,12 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
     const smtpConfig = this.mailboxService.buildSmtpConfig(mailbox)
     try {
       const attachments = await this.loadOutboundAttachments(message.id)
-      // 报价邮件在网络调用前先认领，进程中断时等待人工核查，避免重发。
-      if (isQuoteMail(message)) {
-        if (!attachments?.length)
+      // 报价和开发信在网络调用前先认领，进程中断时等待人工核查，避免重发。
+      if (isQuoteMail(message) || isLetter(message)) {
+        if (isQuoteMail(message) && !attachments?.length)
           throw new Error('报价邮件缺少附件，已停止投递')
+        if (message.routingEvidence.pdfSha256 && (attachments?.length !== 1 || createHash('sha256').update(attachments[0].content).digest('hex') !== message.routingEvidence.pdfSha256))
+          throw new Error('报价邮件附件校验失败，已停止投递')
         const claimed = await this.messageRepo.update({ id: message.id, deliveryStatus: previous }, { deliveryStatus: MAIL_DELIVERY_STATUS.UNKNOWN })
         if (!claimed.affected)
           return { outcome: 'succeeded', result: { skipped: true } }
@@ -145,7 +164,7 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
       await saveDelivery(this.messageRepo, message, MAIL_DELIVERY_STATUS.UNKNOWN, acceptedAt)
 
       // 回调 CRM 首复：出站成功即视为负责人已完成一次触达；失败只留证据不阻断发信主流程
-      await this.notifyCrmFirstReply(message, acceptedAt)
+      if (!isLetter(message)) await this.notifyCrmFirstReply(message, acceptedAt)
 
       return {
         outcome: 'succeeded',

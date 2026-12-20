@@ -12,6 +12,9 @@
         <span>从采购公告、官网和美国海运记录发现企业</span>
       </div>
       <div class="tools">
+        <el-button v-if="auth.hasPermission('growth:prospect:settings')" @click="showSettings = true">
+          服务配置
+        </el-button>
         <el-select v-model="siteId" placeholder="选择站点" style="width: 200px" @change="switchSite">
           <el-option v-for="s in options?.sites" :key="s.id" :label="s.name" :value="s.id" />
         </el-select>
@@ -25,6 +28,7 @@
         </el-button>
       </div>
     </header>
+    <ServiceSettings v-if="showSettings && auth.hasPermission('growth:prospect:settings')" @changed="refreshOptions" @close="showSettings = false" />
     <el-empty
       v-if="!siteId"
       :description="options ? '暂无可用站点，请先创建站点或申请权限' : '正在读取站点…'"
@@ -33,6 +37,9 @@
       <el-tabs v-model="tab" @tab-change="resetPage">
         <el-tab-pane label="潜客工作台" name="pool" />
         <el-tab-pane label="获客任务" name="runs" />
+        <el-tab-pane v-if="canFollow" label="智能跟单" name="follow" />
+        <el-tab-pane v-if="canPrice" label="智能报价" name="pricing" />
+        <el-tab-pane v-if="auth.hasPermission('growth:prospect:metrics')" label="转化与成本" name="metrics" />
         <el-tab-pane label="数据源" name="sources" />
       </el-tabs>
       <section v-if="tab === 'pool'">
@@ -193,6 +200,9 @@
           </template>
         </N1Table>
       </section>
+      <FollowQueue v-else-if="tab==='follow'" :key="siteId" :site-id="siteId" />
+      <PricingQueue v-else-if="tab==='pricing'" :key="siteId" :site-id="siteId" />
+      <FollowReport v-else-if="tab==='metrics'" :key="siteId" :site-id="siteId" />
       <section v-else-if="options" class="providers">
         <article v-for="(label, key) in sources" :key="key">
           <el-tag :type="enabled(key) ? 'success' : 'info'">
@@ -218,7 +228,7 @@
         </div>
       </section>
       <el-pagination
-        v-if="tab !== 'sources' && total"
+        v-if="(tab==='pool'||tab==='runs') && total"
         v-model:current-page="page"
         :page-size="size"
         layout="total,prev,pager,next"
@@ -308,17 +318,33 @@ import {
 import type { PageResult } from '@/api/http'
 import N1Table from '@/components/N1Table/index.vue'
 import type { N1TableColumn } from '@/components/N1Table/types'
+import { useAuthStore } from '@/stores/auth'
 
 import EvidenceDrawer from './EvidenceDrawer.vue'
+import FollowQueue from './FollowQueue.vue'
+import FollowReport from './FollowReport.vue'
+import PricingQueue from './PricingQueue.vue'
 import RunDialog from './RunDialog.vue'
+import ServiceSettings from './ServiceSettings.vue'
 
 defineOptions({ name: 'GrowthProspect' })
+const auth = useAuthStore()
+const canFollow = ['growth:prospect:follow','crm:account:query','mail:message:query'].every(p => auth.hasPermission(p))
 const descriptions = {
   ted: '按采购分类与国家查找欧洲招标和授标公告。',
   tavily: '按本地语言检索产品、经销商与渠道网站。',
   importyeti: '按产品查美国进口商和历史提单匹配情况。',
 }
 const options = ref<Options>()
+const showSettings = ref(false)
+async function refreshOptions() {
+  try {
+    options.value = await prospects.options()
+  } catch {
+    // 请求层提示刷新错误，保留当前站点和筛选。
+  }
+}
+const canPrice=canFollow && ['growth:prospect:quote','crm:inquiry:query','crm:opportunity:query','order:quote:query'].every(p=>auth.hasPermission(p))
 const siteId = ref('')
 const tab = ref('pool')
 const keyword = ref('')

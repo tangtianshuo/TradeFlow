@@ -80,7 +80,7 @@ export class HunterService implements OutboxTaskHandler {
       people.map(c => c.email),
     )
     return {
-      enabled: this.client.enabled,
+      enabled: await this.client.enabled(),
       daily: this.client.daily,
       domain: p.hunterDomain,
       searchedAt: p.searchedAt,
@@ -104,7 +104,7 @@ export class HunterService implements OutboxTaskHandler {
 
   async enqueue(user: string, id: string, q: HunterDto) {
     const p = await this.access(user, id)
-    if (!this.client.enabled) throw businessError('请先配置 Hunter 密钥及额度')
+    if (!await this.client.enabled()) throw businessError('请先配置 Hunter 密钥及额度')
     if (!q.confirmSpend) throw businessError('请先确认 Hunter 点数消耗')
     const domain = corporateDomain(q.domain)
     const reserved = q.candidateId ? 5 : 10
@@ -132,7 +132,7 @@ export class HunterService implements OutboxTaskHandler {
       if (q.candidateId) {
         const person = this.people(current).find(c => c.id === q.candidateId)
         if (!person || domain !== current.hunterDomain) throw businessError('候选已变化，请刷新')
-        if (person.joined || eligible(person)) throw businessError('已入库或验证仍有效，无需重复扣点')
+        if (eligible(person)) throw businessError('验证仍有效，无需重复扣点')
         if ((await blocked(m, [person.email])).size) throw businessError('邮箱已受抑制')
       }
       else if (
@@ -208,7 +208,7 @@ export class HunterService implements OutboxTaskHandler {
         day(job.createTime) !== day(new Date())
         || p.siteId !== job.siteId
         || p.status === 'ignored'
-        || !this.client.enabled
+        || !await this.client.enabled()
       )
         throw new HunterFailure('任务跨日、潜客不可用或 Hunter 已停用')
       const people = this.people(p)

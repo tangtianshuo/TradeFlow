@@ -81,7 +81,7 @@ export class QuotePdfRenderer {
    * 有 CJK 字体时输出完整中文；缺失时降级为英文标签 + 净化文本，保证导出永不失败。
    */
   async render(input: QuotePdfRenderInput, envFontPath?: string | null): Promise<{ buffer: Buffer, sha256: string }> {
-    const fontPath = resolveCjkFontPath(envFontPath)
+    const fontPath = resolveCjkFontPath(envFontPath ?? process.env.ORDER_PDF_CJK_FONT)
     const t = (en: string, zh: string): string => this.pickLabel(input.templateLang, en, zh, fontPath !== null)
     const write = (text: string): string => (fontPath ? text : sanitizePdfText(text))
 
@@ -97,15 +97,25 @@ export class QuotePdfRenderer {
     })
 
     if (fontPath) {
-      doc.font(fontPath)
+      // TTC 集合需要指定 PostScript 字体名，否则 PDFKit 无法建立字形子集。
+      const families: Record<string, string> = {
+        'STHeiti Light.ttc': 'STHeitiSC-Light',
+        'PingFang.ttc': 'PingFangSC-Regular',
+        'Hiragino Sans GB.ttc': 'HiraginoSansGB-W3',
+        'NotoSansCJK-Regular.ttc': 'NotoSansCJKsc-Regular',
+        'wqy-zenhei.ttc': 'WenQuanYiZenHei',
+      }
+      const family = process.env.ORDER_PDF_CJK_FAMILY ?? families[fontPath.split('/').pop()!]
+      if (family)doc.font(fontPath, family)
+      else doc.font(fontPath)
     }
 
     const titleEn = input.docKind === 'PI' ? 'PROFORMA INVOICE' : 'SALES QUOTATION'
     const titleZh = input.docKind === 'PI' ? '形式发票' : '报价单'
-    doc.fontSize(18).text(write(`${t(titleEn, titleZh)}`), { align: 'center' })
+    doc.fillColor('#105c57').fontSize(18).text(write(`${t(titleEn, titleZh)}`), { align: 'center' })
     doc.moveDown(0.5)
 
-    doc.fontSize(10)
+    doc.fillColor('#223342').fontSize(10)
     const headerRows: [string, string][] = [
       [t('Quote No.', '报价编号'), `${input.quoteGroupNo}  v${input.versionNo}`],
       [t('Issue Date', '出具日期'), this.formatDate(input.issueDate)],
@@ -131,7 +141,7 @@ export class QuotePdfRenderer {
     doc.fontSize(10)
     doc.moveDown(1.5)
     doc.fillColor('gray').text(
-      write(t('This document is electronically generated and valid without signature.', '本单据由系统生成，加盖签章后正式生效。')),
+      write(t('Please reference the document number in your reply.', '回复时请注明单据编号。')),
       { align: 'center' },
     )
     doc.fillColor('black')
@@ -163,7 +173,7 @@ export class QuotePdfRenderer {
     const columns: { label: string, width: number, align?: 'right' }[] = [
       { label: t('#', '行号'), width: 30 },
       { label: t('SKU/OEM', '型号'), width: 90 },
-      { label: t('Item Name', '品名'), width: 150 },
+      { label: t('Item Name', '品名'), width: 130 },
       { label: t('Qty', '数量'), width: 60, align: 'right' },
       { label: t('Unit', '单位'), width: 45 },
       { label: t('Unit Price', '单价'), width: 75, align: 'right' },
@@ -171,20 +181,29 @@ export class QuotePdfRenderer {
     ]
 
     doc.fontSize(9)
-    doc.text(write(columns.map(col => col.label.padEnd(Math.floor(col.width / 6))).join(' ')))
-    doc.moveTo(doc.page.margins.left, doc.y).lineTo(doc.page.width - doc.page.margins.right, doc.y).stroke()
-    for (const item of input.items) {
-      const cells = [
-        String(item.lineNo),
-        item.skuCode ?? 'OEM',
-        item.itemName.slice(0, 24),
-        String(item.quantity),
-        item.unit,
-        item.unitPrice.toFixed(4),
-        item.lineAmount.toFixed(2),
-      ]
-      doc.text(write(cells.join('  ')))
+    const draw = (cells: string[], header = false) => {
+      const height = Math.max(...cells.map((cell, i) => doc.heightOfString(write(cell), { width: columns[i].width - 8 }))) + 16
+      if (doc.y + height > doc.page.height - doc.page.margins.bottom) {
+        doc.addPage()
+        if (!header)draw(columns.map(c => c.label), true)
+      }
+      let x = doc.page.margins.left
+      const y = doc.y
+      const width = columns.reduce((sum, c) => sum + c.width, 0)
+      if (header)doc.rect(x, y, width, height).fill('#105c57')
+      doc.fillColor(header ? 'white' : '#223342')
+      cells.forEach((cell, i) => {
+        const col = columns[i]
+        doc.text(write(cell), x + 4, y + 7, { width: col.width - 8, align: col.align ?? 'left' })
+        x += col.width
+      })
+      doc.x = doc.page.margins.left
+      doc.y = y + height
+      doc.moveTo(doc.x, doc.y).lineTo(x, doc.y).stroke('#d9e4e3')
     }
+    draw(columns.map(c => c.label), true)
+    for (const item of input.items)draw([String(item.lineNo), item.skuCode ?? 'OEM', item.itemName, String(item.quantity), item.unit, item.unitPrice.toFixed(4), item.lineAmount.toFixed(2)])
+    if (doc.y + 145 > doc.page.height - doc.page.margins.bottom)doc.addPage()
   }
 
   private formatDate(date: Date): string {

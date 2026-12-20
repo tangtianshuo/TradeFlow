@@ -12,6 +12,9 @@ import { CRM_TODO_STATUS } from '../crm.constants'
 @Entity('crm_todo')
 @Index('idx_crm_todo_assignee_status', ['assigneeId', 'status', 'dueAt'])
 export class CrmTodoEntity extends BaseEntity {
+  @Column({ type: 'uuid', nullable: true })
+  mailThreadId: string | null
+
   /** 所属站点 ID */
   @Column({ type: 'uuid' })
   siteId: string

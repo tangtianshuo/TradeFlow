@@ -9,6 +9,7 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
 import { DataSource, In } from 'typeorm'
 import type { EntityManager, Repository } from 'typeorm'
 
+import { OutboxTaskEntity, OutboxTaskStatus } from '../../../worker/entities/outbox-task.entity'
 import { saveDelivery } from '../delivery/quote-delivery'
 import type {
   MailAttachmentVo,
@@ -36,6 +37,7 @@ import { UserEntity } from '../../system/entities/user.entity'
 import { SystemErrorCode } from '../../system/error-codes'
 import { SiteScopeService } from '../../system/scope/site-scope.service'
 import { DATA_SCOPE_SELF, DATA_SCOPE_TEAM } from '../../system/system.constants'
+import { isLetter } from '../delivery/letter-delivery'
 import { MailAttachmentEntity } from '../entities/mail-attachment.entity'
 import { MailMailboxEntity } from '../entities/mail-mailbox.entity'
 import { MailMessageEntity } from '../entities/mail-message.entity'
@@ -213,7 +215,7 @@ export class MailMessageService {
    * CRM 品牌对客发信（设计文档 §3.3）：校验发信身份与抑制名单 → 归并线程 →
    * 消息 QUEUED 与 Outbox 任务同事务入队（mail.smtp.send，isOutbound=true）。
    */
-  async send(dto: MailSendMessageDto, operatorId: string): Promise<MailMessageVo> {
+  async send(dto: MailSendMessageDto, operatorId: string, letter?: { manager: EntityManager, letterId: string, accountId: string, contactId: string, bodyText: string, second?: boolean }): Promise<MailMessageVo> {
     const identity = await this.senderIdentityRepo.findOne({
       where: { id: dto.senderIdentityId, siteId: dto.siteId },
     })
@@ -233,9 +235,13 @@ export class MailMessageService {
     const now = new Date()
     const sanitizedHtml = sanitizeMailHtml(dto.bodyHtml) ?? ''
 
-    const saved = await this.dataSource.transaction(async (manager) => {
+    const enqueue = async (manager: EntityManager) => {
       const thread = await this.resolveThreadForSend(manager, dto, operatorId, now, mailboxId)
 
+      if (letter) {
+        thread.accountId = letter.accountId
+        thread.contactId = letter.contactId
+      }
       const message = await manager.getRepository(MailMessageEntity).save(
         manager.getRepository(MailMessageEntity).create({
           threadId: thread.id,
@@ -251,9 +257,10 @@ export class MailMessageService {
           toAddresses: normalizedTo,
           ccAddresses: normalizedCc,
           subject: dto.subject.trim(),
-          bodyText: null,
+          bodyText: letter?.bodyText ?? null,
           bodyHtmlSanitized: sanitizedHtml,
           routingEvidence: {
+            ...(letter ? { prospectLetterId: letter.letterId, secondLetter: !!letter.second } : {}),
             senderIdentityId: identity.id,
             replyToEmail: identity.replyToEmail,
           },
@@ -288,8 +295,8 @@ export class MailMessageService {
       }
       await manager.getRepository(MailMessageEntity).save(message)
       return message
-    })
-
+    }
+    const saved = letter ? await enqueue(letter.manager) : await this.dataSource.transaction(enqueue)
     return this.toMessageVo(saved)
   }
 
@@ -323,6 +330,11 @@ export class MailMessageService {
       })
     }
 
+    // 开发信在 SMTP 调用前已抢占为 UNKNOWN，投递进行中禁止人工重放。
+    if (isLetter(message) && await this.dataSource.manager.existsBy(OutboxTaskEntity, {
+      id: String(message.routingEvidence.outboxTaskId),
+      status: OutboxTaskStatus.PROCESSING,
+    })) throw businessError('邮件仍在投递，请稍后核查')
     const now = new Date()
     if (dto.resolution === 'MARK_SENT') {
       message.deliveryStatus = MAIL_DELIVERY_STATUS.SMTP_ACCEPTED

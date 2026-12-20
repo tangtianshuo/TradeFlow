@@ -23,6 +23,7 @@ import type { PageResult } from '../../../common/interfaces/page-result.interfac
 import { RequirePermissions } from '../../system/permissions'
 import { CRM_PERMISSION_CODES } from '../permissions'
 import {
+  WorkbenchQuery,
   InquiryPageDto,
   InquiryReassignDto,
   InquiryValidityDto,
@@ -47,8 +48,15 @@ export class CrmInquiryController {
   @ApiOperation({ summary: '我的工作台：待接单、待首复、逾期跟进与个人待办' })
   @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_QUERY)
   @Get('workbench')
-  async getWorkbench(@CurrentUser() user: AuthUser): Promise<WorkbenchVo> {
-    return this.inquiryService.getWorkbench(user.id)
+  async getWorkbench(@CurrentUser() user: AuthUser, @Query() query: WorkbenchQuery): Promise<WorkbenchVo> {
+    return this.inquiryService.getWorkbench(user.id, query)
+  }
+
+  @ApiOperation({ summary: '完成本人开发信跟进并记录结果' })
+  @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_QUERY)
+  @Post('workbench/:id/complete')
+  complete(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.inquiryService.completeLetter(user.id, id)
   }
 
   @ApiOperation({ summary: '主管团队队列：公海、争议裁决与超时概览' })

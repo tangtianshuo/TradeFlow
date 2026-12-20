@@ -77,6 +77,7 @@ export function getCrmTodoStatusMeta(status: number | undefined): CrmStatusMeta 
 }
 
 export interface CrmTodoVO {
+  mailThreadId?: string | null
   id: string
   siteId: string
   siteName?: string | null
@@ -155,8 +156,14 @@ export interface CrmTeamQueueQueryParam extends Partial<PageParam> {
 export async function getCrmWorkbenchApi(
   params: CrmWorkbenchQueryParam = {},
 ): Promise<CrmWorkbenchVO> {
-  const { data } = await http.get<CrmWorkbenchVO>('/crm/workbench', { params })
-  return data!
+  const { data } = await http.get<{ summary: CrmWorkbenchSummaryVO; todoPage: PageResult<CrmTodoVO> }>(
+    '/crm/workbench', { params },
+  )
+  return { summary: data.summary, todos: data.todoPage }
+}
+
+export async function completeLetterTodo(id: string) {
+  await http.post(`/crm/workbench/${id}/complete`)
 }
 
 /** 查询主管团队队列 */

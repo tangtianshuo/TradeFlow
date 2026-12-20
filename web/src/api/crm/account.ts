@@ -262,8 +262,8 @@ export async function getAccountPageApi(
 
 /** 获取客户详情（含联系人、多项目商机与时间线） */
 export async function getAccountDetailApi(id: string): Promise<CrmAccountDetailVO> {
-  const { data } = await http.get<CrmAccountDetailVO>(`/crm/accounts/${id}`)
-  return data!
+  const { data } = await http.get<CrmAccountDetailVO & { timeline?: CrmActivityLogVO[] }>(`/crm/accounts/${id}`)
+  return { ...data, activities: data.timeline ?? data.activities ?? [] }
 }
 
 /** 更新客户档案 */

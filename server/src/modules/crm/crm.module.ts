@@ -138,6 +138,7 @@ const CRM_ENTITIES = [
     CrmRecommendationScanDueHandler,
   ],
   exports: [
+    CrmRoutingService,
     TypeOrmModule,
     CrmIntakeService,
     CrmFirstResponseService,

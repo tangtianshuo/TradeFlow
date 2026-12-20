@@ -106,7 +106,8 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 
 import type { CmsSiteVO } from '@/api/cms/site'
 import { getSitePageApi } from '@/api/cms/site'
@@ -149,7 +150,16 @@ const queryParam = reactive({
   deliveryStatus: undefined as MailDeliveryStatus | undefined,
 })
 
+const route = useRoute()
+function openLinked() {
+  const id = route.query.threadId
+  if (route.name === 'MailThread' && typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id)) {
+    void drawerRef.value?.openThread(id)
+  }
+}
+watch(() => route.query.threadId, openLinked)
 onMounted(() => {
+  openLinked()
   loadSites()
   loadTable()
 })

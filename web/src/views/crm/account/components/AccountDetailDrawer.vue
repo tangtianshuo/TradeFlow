@@ -122,7 +122,7 @@
                 <el-tag size="small" type="info">
                   {{ act.activityType }}
                 </el-tag>
-                <span class="timeline-actor">{{ act.actorName || '系统' }}</span>
+                <span class="timeline-actor">{{ act.actorName || (act.actorId?'销售人员':'系统') }}</span>
               </div>
               <div class="timeline-summary">
                 {{ act.summary }}

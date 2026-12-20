@@ -7,11 +7,13 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common'
 import { ApiOperation, ApiTags } from '@nestjs/swagger'
 
+import { HunterService } from './hunter.service'
+import { GenerateLetter, EditLetter, SendLetter } from './letter.dto'
 import { CurrentUser, type AuthUser } from '../../../common/decorators/current-user.decorator'
 import { OperateLog } from '../../../common/decorators/operate-log.decorator'
 import { RequirePermissions } from '../../system/permissions'
 import { GROWTH_PERMISSION_CODES as P } from '../permissions'
-import { HunterService } from './hunter.service'
+import { LetterService } from './letter.service'
 import { ProspectCrmService } from './prospect-crm.service'
 import { AcceptDto, HunterDto, PoolDto, ReviewDto, RunDto, SitePageDto } from './prospect.dto'
 import { ProspectService } from './prospect.service'
@@ -23,7 +25,36 @@ export class ProspectController {
     private readonly service: ProspectService,
     private readonly hunter: HunterService,
     private readonly crm: ProspectCrmService,
+    private readonly letters: LetterService,
   ) {}
+
+  @ApiOperation({ summary: '查看开发信与跟进状态' })
+  @RequirePermissions(P.PROSPECT_LETTER)
+  @Get(':id/outreach/:candidate')
+  viewLetter(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('candidate', ParseUUIDPipe) candidate: string) {
+    return this.letters.view(user.id, id, candidate)
+  }
+
+  @ApiOperation({ summary: '生成采购开发信草稿' })
+  @RequirePermissions(P.PROSPECT_LETTER)
+  @Post(':id/outreach/:candidate/generate')
+  generateLetter(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('candidate', ParseUUIDPipe) candidate: string, @Body() q: GenerateLetter) {
+    return this.letters.generate(user.id, id, candidate, q)
+  }
+
+  @ApiOperation({ summary: '保存开发信草稿' })
+  @RequirePermissions(P.PROSPECT_LETTER)
+  @Put(':id/outreach/:candidate')
+  editLetter(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('candidate', ParseUUIDPipe) candidate: string, @Body() q: EditLetter) {
+    return this.letters.edit(user.id, id, candidate, q)
+  }
+
+  @ApiOperation({ summary: '确认开发信并加入品牌发信队列' })
+  @RequirePermissions(P.PROSPECT_LETTER)
+  @Post(':id/outreach/:candidate/send')
+  sendLetter(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('candidate', ParseUUIDPipe) candidate: string, @Body() q: SendLetter) {
+    return this.letters.send(user.id, id, candidate, q)
+  }
 
   @ApiOperation({ summary: '查看已关联客户编号' })
   @RequirePermissions(P.PROSPECT_QUERY)

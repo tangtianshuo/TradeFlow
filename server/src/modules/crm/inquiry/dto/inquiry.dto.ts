@@ -234,6 +234,12 @@ export interface InquiryVo {
   attachments?: InquiryAttachmentVo[]
 }
 
+export class WorkbenchQuery extends PageParamDto {
+  @IsOptional() @IsUUID('4') siteId?: string
+  @IsOptional() @Type(() => Number) @IsIn([1, 2, 3, 4, 5]) todoType?: number
+  @IsOptional() @Type(() => Number) @IsIn([0, 1, 2]) status?: number
+  @IsOptional() @IsIn(['true', 'false']) overdueOnly?: string
+}
 export interface WorkbenchTodoVo {
   id: string
   siteId: string
@@ -251,6 +257,7 @@ export interface WorkbenchVo {
     pendingFirstReplyCount: number
     overdueFollowCount: number
     openTodoCount: number
+    afterSalesRepurchaseCount: number
   }
   pendingAcceptInquiries: InquiryVo[]
   pendingFirstReplyOpportunities: {
@@ -262,6 +269,7 @@ export interface WorkbenchVo {
     nextFollowAt: Date | null
   }[]
   todos: WorkbenchTodoVo[]
+  todoPage: { list: (WorkbenchTodoVo & { mailThreadId: string | null, createTime: Date, completedAt: Date | null, assigneeId: string, isOverdue: boolean })[], total: number }
 }
 
 export interface MatchReviewVo {

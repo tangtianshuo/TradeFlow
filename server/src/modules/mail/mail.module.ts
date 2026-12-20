@@ -12,6 +12,7 @@ import { OutboxTaskEntity } from '../../worker/entities/outbox-task.entity'
 import { CmsSiteEntity } from '../cms/entities/cms-site.entity'
 import { CrmMailPortRegistry } from '../crm/crm-ports.registry'
 import { CrmModule } from '../crm/crm.module'
+import { LetterPolicy } from '../growth/prospect/letter-policy'
 import { PermissionService } from '../system/permission.service'
 import { PermissionRegistry } from '../system/permissions'
 import { MailCampaignController } from './campaign/campaign.controller'
@@ -100,6 +101,7 @@ const MAIL_ENTITIES = [
     MailEspWebhookPublicController,
   ],
   providers: [
+    LetterPolicy,
     MailMailboxService,
     MailRouteService,
     MailMessageService,
@@ -119,6 +121,7 @@ const MAIL_ENTITIES = [
     { provide: MAIL_ESP_CLIENT, useExisting: HttpEspClient },
   ],
   exports: [
+    LetterPolicy,
     TypeOrmModule,
     MailMailboxService,
     MailMessageService,

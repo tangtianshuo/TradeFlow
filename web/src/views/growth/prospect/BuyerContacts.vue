@@ -55,7 +55,7 @@
           <div v-for="c in state.people" :key="c.id" class="person">
             <div class="line">
               <b>{{ c.name }} · {{ c.title }}</b>
-              <el-tag v-if="c.joined" type="success" size="small">
+              <el-tag v-if="c.joined && c.eligible" type="success" size="small">
                 已关联
               </el-tag>
               <el-tag v-else-if="c.blocked" type="danger" size="small">
@@ -80,13 +80,22 @@
             <div class="line">
               <span>{{ c.verifiedOn ? '核验日期 ' + c.verifiedOn : '未取得核验日期' }}</span>
               <el-button
-                v-if="!c.blocked && !c.joined && !c.eligible"
+                v-if="!c.blocked && !c.eligible"
                 type="primary"
                 link
                 :disabled="!state.enabled || !sameDomain || waiting || busy"
                 @click="ask(c)"
               >
                 验证邮箱
+              </el-button>
+              <el-button
+                v-if="c.joined && c.eligible && canWrite"
+                type="primary"
+                size="small"
+                :disabled="busy || waiting || !sameDomain"
+                @click="recipient = c"
+              >
+                写开发信
               </el-button>
               <el-button
                 v-if="canAccept && !c.blocked && !c.joined && c.eligible"
@@ -126,6 +135,7 @@
         {{ link.accountNo }} · {{ link.contactId ? '已关联采购联系人' : '已关联企业' }}
       </p>
     </template>
+    <LetterDialog v-if="recipient" :company-id="company.id" :person="recipient" @close="recipient = undefined" />
   </section>
 </template>
 <script setup lang="ts">
@@ -144,10 +154,14 @@ import {
 } from '@/api/growth/prospect'
 import { useAuthStore } from '@/stores/auth'
 
+import LetterDialog from './LetterDialog.vue'
+
 const props = defineProps<{ company: Company; disabled: boolean }>()
 const emit = defineEmits<{ joined: [] }>()
 const auth = useAuthStore()
 const router = useRouter()
+const recipient = ref<BuyerCandidate>()
+const canWrite = auth.hasPermission('growth:prospect:letter') && auth.hasPermission('crm:account:query')
 const canSearch = auth.hasPermission('growth:prospect:hunter')
 const canAccept = ['growth:prospect:accept', 'crm:account:query', 'crm:account:update'].every((code) =>
   auth.hasPermission(code),

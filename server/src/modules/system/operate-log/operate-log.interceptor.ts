@@ -101,14 +101,14 @@ export class OperateLogInterceptor implements NestInterceptor {
       entity.module = options.module
       entity.name = options.name
       entity.requestMethod = request.method
-      entity.requestUrl = this.truncate(request.originalUrl, 255) ?? ''
-      entity.requestParams = this.formatParams(request)
+      entity.requestUrl = this.truncate(options.omitParams ? request.originalUrl.split('?')[0] : request.originalUrl, 255) ?? ''
+      entity.requestParams = options.omitParams ? null : this.formatParams(request)
       entity.ip = client.ip
       entity.userAgent = this.truncate(client.userAgent, 500)
       entity.startTime = startTime
       entity.durationMs = Date.now() - startTime.getTime()
       entity.resultCode = resultCode
-      entity.resultMsg = this.truncate(resultMsg, RESULT_MSG_MAX_LENGTH)
+      entity.resultMsg = options.omitParams ? null : this.truncate(resultMsg, RESULT_MSG_MAX_LENGTH)
       this.operateLogService.record(entity)
     }
     catch (err) {

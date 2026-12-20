@@ -5,11 +5,11 @@
  * 描述: 采购岗位匹配、Hunter 域名检索与邮箱可投递性验证
  */
 import { Injectable } from '@nestjs/common'
-import { ConfigService } from '@nestjs/config'
 import { isEmail, isFQDN } from 'class-validator'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
+import { ProspectSettings } from './settings.service'
 import { businessError } from '../../../common/exceptions/business-error'
 import { parseEmailIdentity } from '../../crm/crm.utils'
 
@@ -154,27 +154,23 @@ export function candidates(rows: HunterEmail[], domain: string): Person[] {
 
 @Injectable()
 export class HunterClient {
-  constructor(private readonly config: ConfigService) {}
+  constructor(private readonly settings: ProspectSettings) {}
   get daily() {
-    const limit = Number(this.config.get('prospect.hunterLimit'))
-    return Number.isSafeInteger(limit) && limit > 0 ? limit : 0
+    return this.settings.daily('hunter')
   }
 
-  private get key() {
-    return this.config.get<string>('prospect.hunterKey')?.trim() ?? ''
-  }
-
-  get enabled() {
-    return !!this.key && this.key !== 'test-api-key' && this.daily > 0
+  async enabled() {
+    return Boolean(await this.settings.token('hunter'))
   }
 
   private async request(path: string, params: Record<string, string>) {
-    if (!this.enabled) throw new HunterFailure('Hunter 未启用')
     const url = new URL('https://api.hunter.io/v2/' + path)
     url.search = new URLSearchParams(params).toString()
     for (let i = 0; i < 2; i++) {
+      const key = await this.settings.token('hunter')
+      if (!key) throw new HunterFailure('Hunter 未启用')
       const response = await fetch(url, {
-        headers: { 'X-API-KEY': this.key, Accept: 'application/json' },
+        headers: { 'X-API-KEY': key, Accept: 'application/json' },
         signal: AbortSignal.timeout(25000),
         redirect: 'error',
       })

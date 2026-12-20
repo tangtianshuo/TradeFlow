@@ -11,6 +11,7 @@ import type { DataSource, Repository } from 'typeorm'
 
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
+import { MailThreadEntity } from '../../mail/entities/mail-thread.entity'
 import {
   NOTIFICATION_BIZ_TYPES,
   NOTIFICATION_EVENT_TYPES,
@@ -58,6 +59,7 @@ import type {
   MatchReviewVo,
   ResolveMatchReviewDto,
   TeamQueueVo,
+  WorkbenchQuery,
   WorkbenchVo,
 } from './dto/inquiry.dto'
 
@@ -90,7 +92,7 @@ export class CrmInquiryService {
   ) {}
 
   /** 我的工作台：待接单、待首复、逾期跟进与个人待办统计 */
-  async getWorkbench(userId: string): Promise<WorkbenchVo> {
+  async getWorkbench(userId: string, q: WorkbenchQuery): Promise<WorkbenchVo> {
     const scope = await this.siteScopeService.getScopeContext(userId)
     if (!scope.hasValidScope) {
       throw businessError(SystemErrorCode.SCOPE_SITE_FORBIDDEN.message, {
@@ -141,19 +143,30 @@ export class CrmInquiryService {
       },
     })
 
-    const todos = await this.todoRepo.find({
-      where: { assigneeId: userId, status: CRM_TODO_STATUS.PENDING },
-      order: { dueAt: 'ASC', createTime: 'DESC' },
-      take: 50,
-    })
+    const mine = this.todoRepo.createQueryBuilder('t').where('t.assigneeId=:userId', { userId })
+    if (scope.allowedSiteIds !== 'ALL') {
+      if (scope.allowedSiteIds.length) mine.andWhere('t.siteId IN (:...sites)', { sites: scope.allowedSiteIds })
+      else mine.andWhere('1=0')
+    }
+    const pending = mine.clone().andWhere('t.status=0')
+    const todos = await pending.clone().orderBy('t.dueAt', 'ASC').addOrderBy('t.createTime', 'DESC').take(50).getMany()
+    const filtered = mine.clone()
+    if (q.siteId) filtered.andWhere('t.siteId=:siteId', { siteId: q.siteId })
+    if (q.status != null) filtered.andWhere('t.status=:status', { status: q.status })
+    if (q.todoType) filtered.andWhere('t.todoType=:kind', { kind: q.todoType })
+    if (q.overdueOnly === 'true') filtered.andWhere('t.dueAt < :now AND t.status=0', { now })
+    const [rows, total] = await filtered.orderBy('t.dueAt', 'ASC').addOrderBy('t.createTime', 'DESC').addOrderBy('t.id', 'ASC').skip((q.pageNo - 1) * q.pageSize).take(q.pageSize).getManyAndCount()
+    const overdueLetters = await pending.clone().andWhere('t.mailThreadId IS NOT NULL AND t.dueAt < :now', { now }).getCount()
 
     return {
       summary: {
         pendingAcceptCount: pendingAcceptInquiries.length,
         pendingFirstReplyCount: pendingFirstReplyOpportunities.length,
-        overdueFollowCount,
-        openTodoCount: todos.length,
+        overdueFollowCount: overdueFollowCount + overdueLetters,
+        openTodoCount: await pending.getCount(),
+        afterSalesRepurchaseCount: await pending.clone().andWhere('t.todoType IN (:...kinds)', { kinds: [CRM_TODO_TYPE.AFTER_SALES, CRM_TODO_TYPE.REPURCHASE] }).getCount(),
       },
+      todoPage: { total, list: rows.map(t => ({ ...t, isOverdue: t.status === 0 && !!t.dueAt && t.dueAt < now })) },
       pendingAcceptInquiries: pendingAcceptInquiries.map(item => this.toInquiryVo(item)),
       pendingFirstReplyOpportunities: pendingFirstReplyOpportunities.map(opp => ({
         id: opp.id,
@@ -174,6 +187,20 @@ export class CrmInquiryService {
         status: t.status,
       })),
     }
+  }
+
+  async completeLetter(userId: string, id: string) {
+    await this.dataSource.transaction(async (m) => {
+      const todo = await m.findOne(CrmTodoEntity, { where: { id, assigneeId: userId, todoType: CRM_TODO_TYPE.FOLLOW_UP }, lock: { mode: 'pessimistic_write' } })
+      if (!todo?.mailThreadId || todo.status !== CRM_TODO_STATUS.PENDING) throw businessError('待办已处理或无权操作')
+      await this.siteScopeService.assertSiteAccess(userId, todo.siteId)
+      const thread = await m.findOneBy(MailThreadEntity, { id: todo.mailThreadId, siteId: todo.siteId })
+      if (!thread?.accountId) throw businessError('客户会话已变更，请核对')
+      await this.siteScopeService.assertRecordAccess(userId, { siteId: todo.siteId, ownerId: thread.ownerId, creatorId: thread.creator }, m)
+      const now = new Date()
+      await m.update(CrmTodoEntity, id, { status: CRM_TODO_STATUS.COMPLETED, completedAt: now })
+      await m.save(CrmActivityLogEntity, { accountId: thread.accountId, actorId: userId, occurredAt: now, activityType: 'prospect.followed', summary: '销售已完成开发信跟进', metadata: { threadId: thread.id, todoId: id } })
+    })
   }
 
   /** 主管团队队列：待分配公海、争议裁决、待审核匹配与 SLA 超时概览 */

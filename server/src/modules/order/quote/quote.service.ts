@@ -205,39 +205,48 @@ export class OrderQuoteService {
     await this.siteScopeService.assertSiteAccess(userId, dto.siteId)
     await this.assertAccountExists(dto.accountId)
 
-    const created = await this.dataSource.transaction(async (manager) => {
-      const quote = manager.getRepository(OrderQuoteEntity).create({
-        quoteGroupNo: generateOrderBizNo('QT'),
-        versionNo: 1,
-        opportunityId: dto.opportunityId,
-        siteId: dto.siteId,
-        accountId: dto.accountId ?? null,
-        ownerId: userId,
-        incoterm: dto.incoterm.trim().toUpperCase(),
-        namedPlace: dto.namedPlace?.trim() ?? '',
-        paymentTerms: dto.paymentTerms?.trim() ?? '',
-        leadTimeDays: dto.leadTimeDays,
-        validUntil: new Date(dto.validUntil),
-        currency: dto.currency.trim().toUpperCase(),
-        freightAmount: toMoneyString(dto.freightAmount),
-        sampleFee: toMoneyString(dto.sampleFee),
-        estimatedMarginRate: dto.estimatedMarginRate != null
-          ? toMoneyString(dto.estimatedMarginRate, 4)
-          : null,
-        status: ORDER_QUOTE_STATUS.DRAFT,
-      })
-
-      const totals = computeQuoteTotals(dto.items, dto.freightAmount, dto.sampleFee)
-      quote.totalAmount = toMoneyString(totals.totalAmount)
-      const saved = await manager.getRepository(OrderQuoteEntity).save(quote)
-
-      const itemEntities = await this.buildItemEntities(manager, saved.id, dto.items, totals.lineAmounts)
-      await manager.getRepository(OrderQuoteItemEntity).save(itemEntities)
-      return saved
-    })
-
+    const created = await this.dataSource.transaction(manager => this.createDraft(manager, dto, userId))
     this.logger.log(`新建报价草稿 ${created.quoteGroupNo} v${created.versionNo}（${created.id}）`)
     return this.getDetail(created.id, userId)
+  }
+
+  /** 交易内部使用，调用方在同一事务中校验站点、客户和商机归属。 */
+  async createDraft(manager: EntityManager, dto: QuoteSaveDto, userId: string, previous?: OrderQuoteEntity) {
+    if (previous) {
+      await this.lockVersion(manager, previous)
+      if (previous.status !== ORDER_QUOTE_STATUS.DRAFT) throw businessError('只能重新核算草稿')
+    }
+    const quote = manager.getRepository(OrderQuoteEntity).create({
+      id: previous?.id,
+      quoteGroupNo: previous?.quoteGroupNo ?? generateOrderBizNo('QT'),
+      pdfStorageKey: null, pdfSha256: null,
+      versionNo: 1,
+      opportunityId: dto.opportunityId,
+      siteId: dto.siteId,
+      accountId: dto.accountId ?? null,
+      ownerId: userId,
+      incoterm: dto.incoterm.trim().toUpperCase(),
+      namedPlace: dto.namedPlace?.trim() ?? '',
+      paymentTerms: dto.paymentTerms?.trim() ?? '',
+      leadTimeDays: dto.leadTimeDays,
+      validUntil: new Date(dto.validUntil),
+      currency: dto.currency.trim().toUpperCase(),
+      freightAmount: toMoneyString(dto.freightAmount),
+      sampleFee: toMoneyString(dto.sampleFee),
+      estimatedMarginRate: dto.estimatedMarginRate != null
+        ? toMoneyString(dto.estimatedMarginRate, 4)
+        : null,
+      status: ORDER_QUOTE_STATUS.DRAFT,
+    })
+
+    const totals = computeQuoteTotals(dto.items, dto.freightAmount, dto.sampleFee)
+    quote.totalAmount = toMoneyString(totals.totalAmount)
+    const saved = await manager.getRepository(OrderQuoteEntity).save(quote)
+
+    if (previous) await manager.delete(OrderQuoteItemEntity, { quoteId: previous.id })
+    const itemEntities = await this.buildItemEntities(manager, saved.id, dto.items, totals.lineAmounts)
+    await manager.getRepository(OrderQuoteItemEntity).save(itemEntities)
+    return saved
   }
 
   /** 编辑草稿或基于已发出报价派生 versionNo + 1 新版本（原版本自动置为已替代） */
@@ -332,10 +341,12 @@ export class OrderQuoteService {
     id: string,
     dto: QuoteGeneratePdfDto,
     userId: string,
+    expectedRevision?: number,
   ): Promise<OrderQuoteGeneratePdfResultVo> {
     const quote = await this.getExists(id)
     await this.assertRecordAccess(userId, quote)
 
+    if (expectedRevision !== undefined && quote.updateTime.getTime() !== expectedRevision) throw businessError('报价已变更，请刷新重试')
     return this.renderVersion(quote, dto)
   }
 
@@ -462,6 +473,11 @@ export class OrderQuoteService {
     const quote = await this.getExists(id)
     await this.assertRecordAccess(userId, quote)
 
+    this.assertSendable(quote)
+    await this.dispatch(quote, dto, userId)
+  }
+
+  assertSendable(quote: OrderQuoteEntity) {
     if (quote.status === ORDER_QUOTE_STATUS.PENDING_APPROVAL) {
       throw businessError('异常报价审批进行中，须主管审批后方可正式发出', {
         code: OrderErrorCode.QUOTE_APPROVAL_REQUIRED,
@@ -485,6 +501,10 @@ export class OrderQuoteService {
 
     if (quote.mailMessageId)
       throw businessError('邮件正在投递，请核查邮件状态', { code: OrderErrorCode.QUOTE_STATUS_INVALID })
+  }
+
+  private async dispatch(quote: OrderQuoteEntity, dto: QuoteSendDto, userId: string) {
+    const id = quote.id
     if (dto.channel === 'MAIL') {
       if (!this.mailPortRegistry.hasPort()) {
         throw businessError(OrderErrorCode.QUOTE_SEND_CHANNEL_UNAVAILABLE.message, {

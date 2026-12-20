@@ -46,6 +46,15 @@ function makeRequest(overrides: Record<string, unknown> = {}): Record<string, un
 
 const OPTIONS: OperateLogOptions = { module: '用户管理', name: '创建用户' }
 
+it('敏感配置接口不保留请求参数、查询串与错误详情', async () => {
+  const { interceptor, record } = makeInterceptor({ ...OPTIONS, omitParams: true })
+  const request = makeRequest({ body: { apiKey: 'sensitive' }, originalUrl: '/settings/hunter?key=sensitive' })
+  const next = { handle: () => throwError(() => new Error('sensitive')) }
+  await expect(firstValueFrom(interceptor.intercept(makeContext(request), next))).rejects.toThrow()
+  expect(record.mock.calls[0][0]).toMatchObject({ requestUrl: '/settings/hunter', requestParams: null, resultMsg: null })
+  expect(JSON.stringify(record.mock.calls)).not.toContain('sensitive')
+})
+
 describe('OperateLogInterceptor 无注解短路', () => {
   it('无 @OperateLog 注解的请求应直通且不触达日志服务', async () => {
     const { interceptor, record } = makeInterceptor(undefined)

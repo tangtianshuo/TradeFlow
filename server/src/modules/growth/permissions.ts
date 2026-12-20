@@ -2,7 +2,7 @@
  * 作者: Void
  * 创建: 2026-12-11
  *
- * 描述: 增长运营（growth）权限点代码注册表（共 18 项，接入方式见 docs/指南/新模块接入指南.md）
+ * 描述: 增长运营（growth）权限点代码注册表（共 23 项，接入方式见 docs/指南/新模块接入指南.md）
  */
 import type { PermissionPoint } from '../system/permissions'
 
@@ -10,6 +10,11 @@ import type { PermissionPoint } from '../system/permissions'
  * growth 模块权限点常量：Controller 与业务校验统一引用常量而非裸字符串。
  */
 export const GROWTH_PERMISSION_CODES = {
+  PROSPECT_SETTINGS: 'growth:prospect:settings',
+  PROSPECT_FOLLOW: 'growth:prospect:follow',
+  PROSPECT_QUOTE: 'growth:prospect:quote',
+  PROSPECT_METRICS: 'growth:prospect:metrics',
+  PROSPECT_LETTER: 'growth:prospect:letter',
   PROSPECT_HUNTER: 'growth:prospect:hunter',
   PROSPECT_ACCEPT: 'growth:prospect:accept',
   PROSPECT_QUERY: 'growth:prospect:query',
@@ -33,8 +38,13 @@ export const GROWTH_PERMISSION_CODES = {
 /** growth 模块注册名（权限串首段须与之相等，注册表启动期校验） */
 export const GROWTH_MODULE_NAME = 'growth'
 
-/** growth 模块全量权限点清单（18 项） */
+/** growth 模块全量权限点清单（23 项） */
 export const GROWTH_PERMISSIONS: readonly PermissionPoint[] = [
+  { code: GROWTH_PERMISSION_CODES.PROSPECT_SETTINGS, label: '管理全站获客密钥及 AI 回复分析' },
+  { code: GROWTH_PERMISSION_CODES.PROSPECT_FOLLOW, label: '智能跟单与回复研判' },
+  { code: GROWTH_PERMISSION_CODES.PROSPECT_QUOTE, label: '智能报价与自动转询盘' },
+  { code: GROWTH_PERMISSION_CODES.PROSPECT_METRICS, label: '本站获客转化与成本汇总' },
+  { code: GROWTH_PERMISSION_CODES.PROSPECT_LETTER, label: '采购开发信起草与审核' },
   { code: GROWTH_PERMISSION_CODES.PROSPECT_HUNTER, label: '采购联系人查询与邮箱验证（Hunter 扣点）' },
   { code: GROWTH_PERMISSION_CODES.PROSPECT_ACCEPT, label: '潜客加入 CRM' },
   { code: GROWTH_PERMISSION_CODES.PROSPECT_QUERY, label: '获客中心与采购证据查询' },

@@ -30,16 +30,34 @@ import { GrowthGscSyncHandler } from './gsc/gsc-sync.handler'
 import { GrowthGscController } from './gsc/gsc.controller'
 import { GrowthGscService } from './gsc/gsc.service'
 import { GROWTH_MODULE_NAME, GROWTH_PERMISSIONS } from './permissions'
+import { CrmModule } from '../crm/crm.module'
+import { MailModule } from '../mail/mail.module'
+import { OrderModule } from '../order/order.module'
+import { FollowMetrics } from './prospect/follow-metrics'
+import { FollowWriter } from './prospect/follow-writer'
+import { FollowController } from './prospect/follow.controller'
+import { FollowService } from './prospect/follow.service'
 import { HunterClient } from './prospect/hunter.client'
 import { HunterService } from './prospect/hunter.service'
+import { LetterWriter } from './prospect/letter-writer'
+import { ProspectLetter } from './prospect/letter.entity'
+import { LetterService } from './prospect/letter.service'
+import { PricingController } from './prospect/pricing.controller'
+import { PricingService } from './prospect/pricing.service'
 import { ProspectCrmService } from './prospect/prospect-crm.service'
 import { ProspectSources } from './prospect/prospect-sources'
 import { ProspectController } from './prospect/prospect.controller'
 import { HunterJob, Prospect, ProspectEvidence, ProspectRun } from './prospect/prospect.entity'
 import { ProspectHandler } from './prospect/prospect.handler'
 import { ProspectService } from './prospect/prospect.service'
+import { ProspectReply } from './prospect/reply.entity'
+import { RfqIntake } from './prospect/rfq-intake'
+import { ProspectSetting } from './prospect/setting.entity'
+import { ProspectSettingsController } from './prospect/settings.controller'
+import { ProspectSettings } from './prospect/settings.service'
 
 const GROWTH_ENTITIES = [
+  ProspectSetting, ProspectReply, ProspectLetter,
   HunterJob, Prospect, ProspectEvidence, ProspectRun,
   GrowthCampaignEntity,
   GrowthTrackingLinkEntity,
@@ -53,18 +71,20 @@ const GROWTH_ENTITIES = [
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature(GROWTH_ENTITIES),
+    TypeOrmModule.forFeature(GROWTH_ENTITIES), OrderModule, CrmModule,
+    MailModule,
     PimModule,
     CmsModule,
   ],
   controllers: [
-    ProspectController,
+    ProspectSettingsController, PricingController, FollowController, ProspectController,
     GrowthCampaignController,
     GrowthLeadClickPublicController,
     GrowthAiController,
     GrowthGscController,
   ],
   providers: [
+    ProspectSettings, PricingService, RfqIntake, FollowService, FollowMetrics, FollowWriter, LetterService, LetterWriter,
     HunterClient, HunterService, ProspectCrmService,
     ProspectSources, ProspectService, ProspectHandler,
     GrowthCampaignService,
@@ -80,6 +100,7 @@ const GROWTH_ENTITIES = [
     GrowthGscSyncHandler,
   ],
   exports: [
+    FollowWriter,
     HunterService,
     ProspectHandler,
     TypeOrmModule,

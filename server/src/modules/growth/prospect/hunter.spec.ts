@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config'
 import { candidates, corporateDomain, eligible, HunterClient } from './hunter.client'
 import { HunterService } from './hunter.service'
 import type { Prospect } from './prospect.entity'
+import { ProspectSettings } from './settings.service'
 
 const domain = 'buyer.example.org'
 const email = 'rin@' + domain
@@ -17,7 +18,12 @@ const row = {
   confidence: 93,
 }
 const person = candidates([row], domain)[0]
-const client = new HunterClient(new ConfigService({ prospect: { hunterKey: 'fixture', hunterLimit: 5 } }))
+const client = new HunterClient(environment({ prospect: { hunterKey: 'fixture', hunterLimit: 5 } }))
+function environment(values: Record<string, unknown>) {
+  const db = { getRepository: () => ({ findOne: () => null }) }
+  return new ProspectSettings(db as never, new ConfigService(values), {} as never)
+}
+
 afterEach(() => {
   jest.restoreAllMocks()
 })
@@ -95,7 +101,7 @@ describe('Hunter 采购岗位与邮箱验证', () => {
     const call = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('sensitive', { status: 429 }))
     await expect(client.search(domain)).rejects.toThrow('Hunter 返回 429，已限流或额度不足')
     for (const hunterKey of ['', 'test-api-key']) {
-      const off = new HunterClient(new ConfigService({ prospect: { hunterKey, hunterLimit: 1 } }))
+      const off = new HunterClient(environment({ prospect: { hunterKey, hunterLimit: 1 } }))
       await expect(off.search(domain)).rejects.toThrow('未启用')
     }
     expect(call).toHaveBeenCalledTimes(1)

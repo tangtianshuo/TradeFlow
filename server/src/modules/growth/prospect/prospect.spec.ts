@@ -5,6 +5,7 @@ import { identity, parseResults, ProspectSources, reservation } from './prospect
 import type { RunDto } from './prospect.dto'
 import { ProspectHandler } from './prospect.handler'
 import { ProspectService } from './prospect.service'
+import { ProspectSettings } from './settings.service'
 import { GROWTH_PERMISSION_CODES as P } from '../permissions'
 
 const input: RunDto = {
@@ -18,10 +19,15 @@ const input: RunDto = {
   confirmSpend: true,
 }
 const sources = new ProspectSources(
-  new ConfigService({
+  environment({
     prospect: { importyetiKey: 'test', importyetiLimit: 10, tavilyKey: 'test', tavilyLimit: 5 },
   }),
 )
+function environment(values: Record<string, unknown>) {
+  const db = { getRepository: () => ({ findOne: () => null }) }
+  return new ProspectSettings(db as never, new ConfigService(values), {} as never)
+}
+
 afterEach(() => {
   jest.restoreAllMocks()
 })
@@ -115,7 +121,7 @@ describe('采购来源的请求与证据', () => {
   })
   it('无有效配置时禁止外部调用', async () => {
     const call = jest.spyOn(global, 'fetch')
-    const client = new ProspectSources(new ConfigService({}))
+    const client = new ProspectSources(environment({}))
     await expect(client.search(input)).rejects.toThrow('未配置')
     expect(call).not.toHaveBeenCalled()
   })

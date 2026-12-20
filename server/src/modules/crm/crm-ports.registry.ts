@@ -79,6 +79,7 @@ export interface CrmMailSuppressionResult {
 }
 
 export interface CrmBrandMailSendInput {
+  quoteReply?: { threadId: string, opportunityId: string, letterId: string, replyId: string, rfc: string | null, mailboxId: string, from: string }
   recommendationTaskId: string
   siteId: string
   accountId: string
@@ -91,6 +92,7 @@ export interface CrmBrandMailSendInput {
   ownerId: string
   /** 出站附件的私有存储键（如报价 PDF），由 Mail 模块登记到消息附件并随 SMTP 发送 */
   attachmentStorageKey?: string | null
+  attachmentSha256?: string | null
   /** 附件展示文件名 */
   attachmentFileName?: string | null
 }

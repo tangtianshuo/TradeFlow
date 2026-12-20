@@ -485,11 +485,11 @@ async function submitSend(): Promise<void> {
   }
 }
 
-function openRegisterConfirmation(quote: OrderQuoteVO): void {
+function openRegisterConfirmation(quote: OrderQuoteVO, replyId?:string): void {
   activeQuote.value = quote
   confirmMode.value = 'register'
-  confirmForm.evidenceType = ORDER_CONFIRMATION_EVIDENCE_TYPE.SIGNED_PI
-  confirmForm.mailMessageId = ''
+  confirmForm.evidenceType = replyId?ORDER_CONFIRMATION_EVIDENCE_TYPE.MAIL_REPLY:ORDER_CONFIRMATION_EVIDENCE_TYPE.SIGNED_PI
+  confirmForm.mailMessageId = replyId??''
   confirmForm.file = null
   confirmForm.note = ''
   confirmVisible.value = true

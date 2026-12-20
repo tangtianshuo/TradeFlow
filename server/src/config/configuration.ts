@@ -44,6 +44,7 @@ export default () => ({
     synchronize: process.env.DB_SYNC === 'true',
   },
   prospect: {
+    replyAi: process.env.PROSPECT_REPLY_AI_ENABLED === 'true',
     hunterKey: process.env.HUNTER_API_KEY ?? '',
     hunterLimit: Number(process.env.PROSPECT_HUNTER_DAILY_CREDITS ?? 5),
     tavilyKey: process.env.TAVILY_API_KEY ?? '',

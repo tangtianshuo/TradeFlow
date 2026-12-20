@@ -5,11 +5,11 @@
  * 描述: 采购公告、公开网页和美国进口商检索与证据标准化
  */
 import { Injectable } from '@nestjs/common'
-import { ConfigService } from '@nestjs/config'
 import { isIP } from 'node:net'
 
 import type { RunDto, Source } from './prospect.dto'
 import type { Signal } from './prospect.entity'
+import { ProspectSettings } from './settings.service'
 
 type Row = Record<string, unknown>
 export interface Candidate {
@@ -197,20 +197,19 @@ export function parseResults(data: Row, input: RunDto): Discovery {
 
 @Injectable()
 export class ProspectSources {
-  constructor(private readonly config: ConfigService) {}
-  options(source: Source) {
-    const limit = Number(this.config.get('prospect.' + source + 'Limit'))
-    const daily = Number.isSafeInteger(limit) && limit > 0 ? limit : 0
-    return { enabled: source === 'ted' || Boolean(this.key(source) && daily), daily }
+  constructor(private readonly settings: ProspectSettings) {}
+  daily(source: Source) {
+    return source === 'ted' ? 0 : this.settings.daily(source)
   }
 
-  private key(source: Source) {
-    return this.config.get<string>('prospect.' + source + 'Key')?.trim() ?? ''
+  async options(source: Source) {
+    if (source === 'ted') return { enabled: true, daily: 0 }
+    return { enabled: Boolean(await this.settings.token(source)), daily: this.daily(source) }
   }
 
   async search(q: RunDto) {
-    if (!this.options(q.source).enabled) throw new SourceError('数据源未配置或额度已关闭')
-    const token = this.key(q.source)
+    const token = q.source === 'ted' ? '' : await this.settings.token(q.source)
+    if (q.source !== 'ted' && !token) throw new SourceError('数据源未配置或额度已关闭')
     let url: string
     let init: RequestInit
     if (q.source === 'ted') {

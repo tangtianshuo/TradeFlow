@@ -15,6 +15,7 @@ export interface OperateLogOptions {
   module: string
   /** 操作名（如「创建用户」） */
   name: string
+  omitParams?: boolean
 }
 
 /**
@@ -27,5 +28,5 @@ export interface OperateLogOptions {
  * @Post('create')
  * ```
  */
-export const OperateLog = (module: string, name: string): MethodDecorator & ClassDecorator =>
-  SetMetadata(OPERATE_LOG_METADATA, { module, name })
+export const OperateLog = (module: string, name: string, options?: Pick<OperateLogOptions, 'omitParams'>): MethodDecorator & ClassDecorator =>
+  SetMetadata(OPERATE_LOG_METADATA, { module, name, ...options })

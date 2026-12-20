@@ -207,6 +207,18 @@
           </el-tag>
         </template>
         <template #action="{ row }">
+          <template v-if="row.mailThreadId">
+            <el-button v-hasPermi="'mail:message:query'" link type="primary" @click="router.push({ name: 'MailThread', query: { threadId: row.mailThreadId } })">
+              查看会话
+            </el-button>
+            <el-popconfirm v-if="row.status === 0" title="确认已查看回复并完成本次跟进？" @confirm="completeFollow(row.id)">
+              <template #reference>
+                <el-button link type="success">
+                  完成跟进
+                </el-button>
+              </template>
+            </el-popconfirm>
+          </template>
           <el-button
             v-if="row.inquiryId && row.todoType === CRM_TODO_TYPE.PENDING_ACCEPT && row.status === 0"
             v-hasPermi="'crm:inquiry:claim'"
@@ -296,7 +308,7 @@
 
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onActivated, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import type { CmsSiteVO } from '@/api/cms/site'
@@ -318,6 +330,7 @@ import {
   getCrmTodoStatusMeta,
   getCrmTodoTypeMeta,
   getCrmWorkbenchApi,
+  completeLetterTodo,
 } from '@/api/crm/workbench'
 import N1Table from '@/components/N1Table/index.vue'
 import type { N1TableColumn } from '@/components/N1Table/types'
@@ -341,7 +354,7 @@ const myColumns: N1TableColumn[] = [
   { field: 'oppNo', title: '商机编号', minWidth: 150 },
   { field: 'title', title: '事项说明', minWidth: 220 },
   { field: 'status', title: '状态', width: 140, slot: 'status' },
-  { field: 'dueAt', title: 'SLA 截止时间', minWidth: 165, formatter: dateTimeFormatter },
+  { field: 'dueAt', title: '截止时间', minWidth: 165, formatter: dateTimeFormatter },
   { field: 'createTime', title: '创建时间', minWidth: 165, formatter: dateTimeFormatter },
   { field: 'action', title: '操作', width: 170, fixed: 'right', slot: 'action' },
 ]
@@ -381,9 +394,14 @@ const teamQuery = reactive({
   queueType: undefined as CrmTeamQueueItemVO['queueType'] | undefined,
 })
 
-onMounted(() => {
-  loadSites()
-  loadWorkbench()
+let loaded = false
+onMounted(async () => {
+  await loadSites()
+  await loadWorkbench()
+  loaded = true
+})
+onActivated(() => {
+  if (loaded && activeTab.value === 'mine') void loadWorkbench()
 })
 
 async function loadSites(): Promise<void> {
@@ -408,7 +426,9 @@ async function loadWorkbench(): Promise<void> {
       overdueOnly: myQuery.overdueOnly || undefined,
     })
     workbenchSummary.value = data.summary
-    myTodos.value = data.todos.list
+    myTodos.value = data.todos.list.map(t => ({
+      ...t, siteName: sites.value.find(s => s.id === t.siteId)?.name ?? t.siteName,
+    }))
     myTotal.value = data.todos.total
   }
   finally {
@@ -487,6 +507,12 @@ function handleTeamSizeChange(size: number): void {
   teamQuery.pageSize = size
   teamQuery.pageNo = 1
   loadTeamQueue()
+}
+
+async function completeFollow(id: string) {
+  await completeLetterTodo(id)
+  ElMessage.success('已完成跟进')
+  await loadWorkbench()
 }
 
 async function handleClaimInquiry(inquiryId: string): Promise<void> {

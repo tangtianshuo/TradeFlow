@@ -44,8 +44,8 @@ export class ProspectService {
     return {
       sites,
       products,
-      tavily: this.sources.options('tavily'),
-      importyeti: this.sources.options('importyeti'),
+      tavily: await this.sources.options('tavily'),
+      importyeti: await this.sources.options('importyeti'),
     }
   }
 
@@ -83,7 +83,7 @@ export class ProspectService {
     const extra: string[] = [P.PROSPECT_RUN]
     if (q.source === 'importyeti') extra.push(P.PROSPECT_IMPORT)
     await this.assertAccess(user, q.siteId, extra)
-    if (!this.sources.options(q.source).enabled) throw businessError('未配置数据源或每日额度已关闭')
+    if (!(await this.sources.options(q.source)).enabled) throw businessError('未配置数据源或每日额度已关闭')
     if (!q.productId) return ''
     const [product] = await this.products([q.siteId], q.productId)
     if (!product) throw businessError('请选择当前站点已上架的在售商品')
@@ -115,7 +115,7 @@ export class ProspectService {
  FROM growth_prospect_run WHERE source=$1 AND create_time >= date_trunc('day',now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai'`,
           [q.source],
         )
-        if (Number(usage.used) + reserved > this.sources.options(q.source).daily * 10)
+        if (Number(usage.used) + reserved > this.sources.daily(q.source) * 10)
           throw businessError('超过该来源今日点数上限，含排队与未对账任务')
       }
       await runs.insert({

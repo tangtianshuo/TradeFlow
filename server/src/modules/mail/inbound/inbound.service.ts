@@ -18,6 +18,7 @@ import { CRM_INQUIRY_SOURCE } from '../../crm/crm.constants'
 import { CrmContactEntity } from '../../crm/entities/crm-contact.entity'
 import type { UnifiedIntakeInput } from '../../crm/intake/intake.service'
 import { CrmIntakeService } from '../../crm/intake/intake.service'
+import { registerReply } from '../../growth/prospect/reply-record'
 import { MailAttachmentEntity } from '../entities/mail-attachment.entity'
 import { MailInboundRecordEntity } from '../entities/mail-inbound-record.entity'
 import type { MailMailboxEntity } from '../entities/mail-mailbox.entity'
@@ -264,6 +265,7 @@ export class MailInboundService {
             uid: parsed.uid,
             deliveredTo: parsed.headers['delivered-to'] ?? null,
             routeDecision: routeDecision.kind,
+            routeSiteId: siteId,
           },
           deliveryStatus: MAIL_DELIVERY_STATUS.RECEIVED_OR_DRAFT,
           sentOrReceivedAt: parsed.sentOrReceivedAt,
@@ -273,6 +275,9 @@ export class MailInboundService {
       thread.lastMessageAt = parsed.sentOrReceivedAt
       thread.messageCount += 1
       await txThreadRepo.save(thread)
+
+      if (replyChainThreadId && siteId && thread.siteId === siteId && !isSentFolder && classification.messageKind === MAIL_MESSAGE_KIND.BUSINESS)
+        await registerReply(manager, this.outboxService, thread, message)
 
       // 入站歧义/未命中路由：进入待归站人工队列（不漏单也不误路由）
       if (

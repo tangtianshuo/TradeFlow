@@ -1,0 +1,3326 @@
+{
+  "144": {
+    "country": "智利",
+    "denominator": 28304,
+    "paths": {
+      "awards[]": {
+        "sample_records": 28118,
+        "types": "array"
+      },
+      "awards[].date": {
+        "sample_records": 27547,
+        "types": "text"
+      },
+      "awards[].description": {
+        "sample_records": 28014,
+        "types": "text"
+      },
+      "awards[].documents[]": {
+        "sample_records": 26726,
+        "types": "array"
+      },
+      "awards[].documents[].description": {
+        "sample_records": 26726,
+        "types": "text"
+      },
+      "awards[].documents[].documentType": {
+        "sample_records": 26726,
+        "types": "text"
+      },
+      "awards[].documents[].format": {
+        "sample_records": 26726,
+        "types": "text"
+      },
+      "awards[].documents[].id": {
+        "sample_records": 26726,
+        "types": "text"
+      },
+      "awards[].documents[].language": {
+        "sample_records": 26726,
+        "types": "text"
+      },
+      "awards[].documents[].title": {
+        "sample_records": 26726,
+        "types": "text"
+      },
+      "awards[].documents[].url": {
+        "sample_records": 26726,
+        "types": "text"
+      },
+      "awards[].id": {
+        "sample_records": 28118,
+        "types": "text"
+      },
+      "awards[].items[]": {
+        "sample_records": 26727,
+        "types": "array"
+      },
+      "awards[].items[].classification": {
+        "sample_records": 9690,
+        "types": "object"
+      },
+      "awards[].items[].classification.id": {
+        "sample_records": 9690,
+        "types": "text"
+      },
+      "awards[].items[].classification.scheme": {
+        "sample_records": 9690,
+        "types": "text"
+      },
+      "awards[].items[].classification.uri": {
+        "sample_records": 9690,
+        "types": "text"
+      },
+      "awards[].items[].description": {
+        "sample_records": 26636,
+        "types": "text"
+      },
+      "awards[].items[].id": {
+        "sample_records": 26727,
+        "types": "text"
+      },
+      "awards[].items[].quantity": {
+        "sample_records": 26727,
+        "types": "number"
+      },
+      "awards[].items[].unit": {
+        "sample_records": 26727,
+        "types": "object"
+      },
+      "awards[].items[].unit.name": {
+        "sample_records": 16818,
+        "types": "text"
+      },
+      "awards[].items[].unit.value": {
+        "sample_records": 26727,
+        "types": "object"
+      },
+      "awards[].items[].unit.value.amount": {
+        "sample_records": 26727,
+        "types": "number"
+      },
+      "awards[].items[].unit.value.currency": {
+        "sample_records": 26720,
+        "types": "text"
+      },
+      "awards[].items[].unit.value.unitOfAccount": {
+        "sample_records": 7,
+        "types": "text"
+      },
+      "awards[].items[].valueBreakdown[]": {
+        "sample_records": 21803,
+        "types": "array"
+      },
+      "awards[].items[].valueBreakdown[].description": {
+        "sample_records": 21803,
+        "types": "text"
+      },
+      "awards[].items[].valueBreakdown[].id": {
+        "sample_records": 21803,
+        "types": "text"
+      },
+      "awards[].items[].valueBreakdown[].value": {
+        "sample_records": 21803,
+        "types": "object"
+      },
+      "awards[].items[].valueBreakdown[].value.amount": {
+        "sample_records": 21803,
+        "types": "number"
+      },
+      "awards[].items[].valueBreakdown[].value.currency": {
+        "sample_records": 21803,
+        "types": "text"
+      },
+      "awards[].status": {
+        "sample_records": 28115,
+        "types": "text"
+      },
+      "awards[].statusDetails": {
+        "sample_records": 5887,
+        "types": "text"
+      },
+      "awards[].suppliers[]": {
+        "sample_records": 26727,
+        "types": "array"
+      },
+      "awards[].suppliers[].id": {
+        "sample_records": 26727,
+        "types": "text"
+      },
+      "awards[].suppliers[].name": {
+        "sample_records": 26726,
+        "types": "text"
+      },
+      "awards[].title": {
+        "sample_records": 28118,
+        "types": "text"
+      },
+      "awards[].value": {
+        "sample_records": 26727,
+        "types": "object"
+      },
+      "awards[].value.amount": {
+        "sample_records": 26727,
+        "types": "number"
+      },
+      "awards[].value.amountGross": {
+        "sample_records": 21803,
+        "types": "number"
+      },
+      "awards[].value.currency": {
+        "sample_records": 26720,
+        "types": "text"
+      },
+      "awards[].value.unitOfAccount": {
+        "sample_records": 7,
+        "types": "text"
+      },
+      "awards[].valueBreakdown[]": {
+        "sample_records": 21803,
+        "types": "array"
+      },
+      "awards[].valueBreakdown[].description": {
+        "sample_records": 21803,
+        "types": "text"
+      },
+      "awards[].valueBreakdown[].id": {
+        "sample_records": 21803,
+        "types": "text"
+      },
+      "awards[].valueBreakdown[].value": {
+        "sample_records": 21803,
+        "types": "object"
+      },
+      "awards[].valueBreakdown[].value.amount": {
+        "sample_records": 21803,
+        "types": "number"
+      },
+      "awards[].valueBreakdown[].value.currency": {
+        "sample_records": 21803,
+        "types": "text"
+      },
+      "buyer": {
+        "sample_records": 24138,
+        "types": "object"
+      },
+      "buyer.id": {
+        "sample_records": 24138,
+        "types": "text"
+      },
+      "buyer.name": {
+        "sample_records": 24138,
+        "types": "text"
+      },
+      "contracts[]": {
+        "sample_records": 513,
+        "types": "array"
+      },
+      "contracts[].amendments[]": {
+        "sample_records": 2,
+        "types": "array"
+      },
+      "contracts[].amendments[].date": {
+        "sample_records": 2,
+        "types": "text"
+      },
+      "contracts[].amendments[].description": {
+        "sample_records": 2,
+        "types": "text"
+      },
+      "contracts[].amendments[].id": {
+        "sample_records": 2,
+        "types": "text"
+      },
+      "contracts[].awardID": {
+        "sample_records": 513,
+        "types": "text"
+      },
+      "contracts[].dateCreated": {
+        "sample_records": 513,
+        "types": "text"
+      },
+      "contracts[].description": {
+        "sample_records": 513,
+        "types": "text"
+      },
+      "contracts[].documents[]": {
+        "sample_records": 437,
+        "types": "array"
+      },
+      "contracts[].documents[].description": {
+        "sample_records": 437,
+        "types": "text"
+      },
+      "contracts[].documents[].documentType": {
+        "sample_records": 437,
+        "types": "text"
+      },
+      "contracts[].documents[].format": {
+        "sample_records": 437,
+        "types": "text"
+      },
+      "contracts[].documents[].id": {
+        "sample_records": 437,
+        "types": "text"
+      },
+      "contracts[].documents[].language": {
+        "sample_records": 437,
+        "types": "text"
+      },
+      "contracts[].documents[].title": {
+        "sample_records": 437,
+        "types": "text"
+      },
+      "contracts[].documents[].url": {
+        "sample_records": 437,
+        "types": "text"
+      },
+      "contracts[].id": {
+        "sample_records": 513,
+        "types": "text"
+      },
+      "contracts[].items[]": {
+        "sample_records": 513,
+        "types": "array"
+      },
+      "contracts[].items[].classification": {
+        "sample_records": 474,
+        "types": "object"
+      },
+      "contracts[].items[].classification.id": {
+        "sample_records": 474,
+        "types": "text"
+      },
+      "contracts[].items[].classification.scheme": {
+        "sample_records": 474,
+        "types": "text"
+      },
+      "contracts[].items[].classification.uri": {
+        "sample_records": 474,
+        "types": "text"
+      },
+      "contracts[].items[].description": {
+        "sample_records": 513,
+        "types": "text"
+      },
+      "contracts[].items[].id": {
+        "sample_records": 513,
+        "types": "text"
+      },
+      "contracts[].items[].quantity": {
+        "sample_records": 513,
+        "types": "number"
+      },
+      "contracts[].items[].unit": {
+        "sample_records": 474,
+        "types": "object"
+      },
+      "contracts[].items[].unit.name": {
+        "sample_records": 474,
+        "types": "text"
+      },
+      "contracts[].items[].unit.value": {
+        "sample_records": 474,
+        "types": "object"
+      },
+      "contracts[].items[].unit.value.amount": {
+        "sample_records": 474,
+        "types": "number"
+      },
+      "contracts[].items[].unit.value.currency": {
+        "sample_records": 474,
+        "types": "text"
+      },
+      "contracts[].items[].valueBreakdown[]": {
+        "sample_records": 39,
+        "types": "array"
+      },
+      "contracts[].items[].valueBreakdown[].description": {
+        "sample_records": 39,
+        "types": "text"
+      },
+      "contracts[].items[].valueBreakdown[].id": {
+        "sample_records": 39,
+        "types": "text"
+      },
+      "contracts[].items[].valueBreakdown[].value": {
+        "sample_records": 39,
+        "types": "object"
+      },
+      "contracts[].items[].valueBreakdown[].value.amount": {
+        "sample_records": 39,
+        "types": "number"
+      },
+      "contracts[].items[].valueBreakdown[].value.currency": {
+        "sample_records": 39,
+        "types": "text"
+      },
+      "contracts[].period": {
+        "sample_records": 513,
+        "types": "object"
+      },
+      "contracts[].period.durationInDays": {
+        "sample_records": 513,
+        "types": "number"
+      },
+      "contracts[].period.endDate": {
+        "sample_records": 513,
+        "types": "text"
+      },
+      "contracts[].period.startDate": {
+        "sample_records": 513,
+        "types": "text"
+      },
+      "contracts[].status": {
+        "sample_records": 513,
+        "types": "text"
+      },
+      "contracts[].suppliers[]": {
+        "sample_records": 474,
+        "types": "array"
+      },
+      "contracts[].suppliers[].id": {
+        "sample_records": 474,
+        "types": "text"
+      },
+      "contracts[].suppliers[].name": {
+        "sample_records": 474,
+        "types": "text"
+      },
+      "contracts[].title": {
+        "sample_records": 513,
+        "types": "text"
+      },
+      "contracts[].value": {
+        "sample_records": 513,
+        "types": "object"
+      },
+      "contracts[].value.amount": {
+        "sample_records": 513,
+        "types": "number"
+      },
+      "contracts[].value.amountGross": {
+        "sample_records": 39,
+        "types": "number"
+      },
+      "contracts[].value.currency": {
+        "sample_records": 513,
+        "types": "text"
+      },
+      "contracts[].valueBreakdown[]": {
+        "sample_records": 39,
+        "types": "array"
+      },
+      "contracts[].valueBreakdown[].description": {
+        "sample_records": 39,
+        "types": "text"
+      },
+      "contracts[].valueBreakdown[].id": {
+        "sample_records": 39,
+        "types": "text"
+      },
+      "contracts[].valueBreakdown[].value": {
+        "sample_records": 39,
+        "types": "object"
+      },
+      "contracts[].valueBreakdown[].value.amount": {
+        "sample_records": 39,
+        "types": "number"
+      },
+      "contracts[].valueBreakdown[].value.currency": {
+        "sample_records": 39,
+        "types": "text"
+      },
+      "date": {
+        "sample_records": 28304,
+        "types": "text"
+      },
+      "id": {
+        "sample_records": 28304,
+        "types": "text"
+      },
+      "initiationType": {
+        "sample_records": 28304,
+        "types": "text"
+      },
+      "language": {
+        "sample_records": 28304,
+        "types": "text"
+      },
+      "ocid": {
+        "sample_records": 28304,
+        "types": "text"
+      },
+      "parties[]": {
+        "sample_records": 28304,
+        "types": "array"
+      },
+      "parties[].additionalIdentifiers[]": {
+        "sample_records": 28304,
+        "types": "array"
+      },
+      "parties[].additionalIdentifiers[].id": {
+        "sample_records": 28304,
+        "types": "text"
+      },
+      "parties[].additionalIdentifiers[].legalName": {
+        "sample_records": 28304,
+        "types": "text"
+      },
+      "parties[].additionalIdentifiers[].scheme": {
+        "sample_records": 28304,
+        "types": "text"
+      },
+      "parties[].additionalIdentifiers[].uri": {
+        "sample_records": 28304,
+        "types": "text"
+      },
+      "parties[].address": {
+        "sample_records": 28304,
+        "types": "object"
+      },
+      "parties[].address.countryName": {
+        "sample_records": 28295,
+        "types": "text"
+      },
+      "parties[].address.region": {
+        "sample_records": 28304,
+        "types": "text"
+      },
+      "parties[].address.streetAddress": {
+        "sample_records": 28274,
+        "types": "text"
+      },
+      "parties[].contactPoint": {
+        "sample_records": 28304,
+        "types": "object"
+      },
+      "parties[].contactPoint.name": {
+        "sample_records": 28304,
+        "types": "text"
+      },
+      "parties[].details": {
+        "sample_records": 2891,
+        "types": "object"
+      },
+      "parties[].details.classifications[]": {
+        "sample_records": 1557,
+        "types": "array"
+      },
+      "parties[].details.classifications[].Description": {
+        "sample_records": 1557,
+        "types": "text"
+      },
+      "parties[].details.classifications[].Id": {
+        "sample_records": 1557,
+        "types": "text"
+      },
+      "parties[].details.classifications[].Scheme": {
+        "sample_records": 1557,
+        "types": "text"
+      },
+      "parties[].details.classifications[].Uri": {
+        "sample_records": 1557,
+        "types": "text"
+      },
+      "parties[].details.scale": {
+        "sample_records": 2063,
+        "types": "text"
+      },
+      "parties[].id": {
+        "sample_records": 28304,
+        "types": "text"
+      },
+      "parties[].identifier": {
+        "sample_records": 28304,
+        "types": "object"
+      },
+      "parties[].identifier.id": {
+        "sample_records": 28304,
+        "types": "text"
+      },
+      "parties[].identifier.legalName": {
+        "sample_records": 28304,
+        "types": "text"
+      },
+      "parties[].identifier.scheme": {
+        "sample_records": 28304,
+        "types": "text"
+      },
+      "parties[].name": {
+        "sample_records": 28304,
+        "types": "text"
+      },
+      "parties[].roles[]": {
+        "sample_records": 28304,
+        "types": "array"
+      },
+      "planning": {
+        "sample_records": 2159,
+        "types": "object"
+      },
+      "planning.budget": {
+        "sample_records": 2159,
+        "types": "object"
+      },
+      "planning.budget.amount": {
+        "sample_records": 2159,
+        "types": "object"
+      },
+      "planning.budget.amount.amount": {
+        "sample_records": 2159,
+        "types": "number"
+      },
+      "planning.budget.amount.currency": {
+        "sample_records": 2159,
+        "types": "text"
+      },
+      "planning.budget.budgetBreakdown[]": {
+        "sample_records": 2159,
+        "types": "array"
+      },
+      "planning.budget.budgetBreakdown[].amount": {
+        "sample_records": 2159,
+        "types": "object"
+      },
+      "planning.budget.budgetBreakdown[].amount.amount": {
+        "sample_records": 2159,
+        "types": "number"
+      },
+      "planning.budget.budgetBreakdown[].amount.currency": {
+        "sample_records": 2159,
+        "types": "text"
+      },
+      "planning.budget.budgetBreakdown[].description": {
+        "sample_records": 2159,
+        "types": "text"
+      },
+      "planning.budget.budgetBreakdown[].id": {
+        "sample_records": 2159,
+        "types": "text"
+      },
+      "planning.budget.budgetBreakdown[].period": {
+        "sample_records": 2147,
+        "types": "object"
+      },
+      "planning.budget.budgetBreakdown[].period.endDate": {
+        "sample_records": 2147,
+        "types": "text"
+      },
+      "planning.budget.budgetBreakdown[].period.startDate": {
+        "sample_records": 2147,
+        "types": "text"
+      },
+      "planning.budget.description": {
+        "sample_records": 2138,
+        "types": "text"
+      },
+      "planning.budget.id": {
+        "sample_records": 2159,
+        "types": "text"
+      },
+      "planning.items[]": {
+        "sample_records": 2159,
+        "types": "array"
+      },
+      "planning.items[].deliveryAddress": {
+        "sample_records": 2159,
+        "types": "object"
+      },
+      "planning.items[].deliveryAddress.countryName": {
+        "sample_records": 2159,
+        "types": "text"
+      },
+      "planning.items[].deliveryAddress.locality": {
+        "sample_records": 2147,
+        "types": "text"
+      },
+      "planning.items[].description": {
+        "sample_records": 2159,
+        "types": "text"
+      },
+      "planning.items[].id": {
+        "sample_records": 2159,
+        "types": "text"
+      },
+      "planning.items[].projectID": {
+        "sample_records": 2159,
+        "types": "text"
+      },
+      "planning.items[].quantity": {
+        "sample_records": 2159,
+        "types": "number"
+      },
+      "planning.items[].unit": {
+        "sample_records": 2159,
+        "types": "object"
+      },
+      "planning.items[].unit.name": {
+        "sample_records": 2159,
+        "types": "text"
+      },
+      "planning.items[].unit.value": {
+        "sample_records": 2159,
+        "types": "object"
+      },
+      "planning.items[].unit.value.amount": {
+        "sample_records": 2159,
+        "types": "number"
+      },
+      "planning.items[].unit.value.currency": {
+        "sample_records": 2159,
+        "types": "text"
+      },
+      "relatedProcesses[]": {
+        "sample_records": 10459,
+        "types": "array"
+      },
+      "relatedProcesses[].id": {
+        "sample_records": 10459,
+        "types": "text"
+      },
+      "relatedProcesses[].identifier": {
+        "sample_records": 10459,
+        "types": "text"
+      },
+      "relatedProcesses[].relationship[]": {
+        "sample_records": 10459,
+        "types": "array"
+      },
+      "relatedProcesses[].scheme": {
+        "sample_records": 9908,
+        "types": "text"
+      },
+      "relatedProcesses[].title": {
+        "sample_records": 9908,
+        "types": "text"
+      },
+      "relatedProcesses[].uri": {
+        "sample_records": 9908,
+        "types": "text"
+      },
+      "tag[]": {
+        "sample_records": 28304,
+        "types": "array"
+      },
+      "tender": {
+        "sample_records": 28283,
+        "types": "object"
+      },
+      "tender.awardPeriod": {
+        "sample_records": 6480,
+        "types": "object"
+      },
+      "tender.awardPeriod.durationInDays": {
+        "sample_records": 6351,
+        "types": "number"
+      },
+      "tender.awardPeriod.endDate": {
+        "sample_records": 6421,
+        "types": "text"
+      },
+      "tender.awardPeriod.startDate": {
+        "sample_records": 6479,
+        "types": "text"
+      },
+      "tender.classification": {
+        "sample_records": 21758,
+        "types": "object"
+      },
+      "tender.classification.description": {
+        "sample_records": 9355,
+        "types": "text"
+      },
+      "tender.classification.id": {
+        "sample_records": 21758,
+        "types": "text"
+      },
+      "tender.classification.scheme": {
+        "sample_records": 21758,
+        "types": "text"
+      },
+      "tender.description": {
+        "sample_records": 6480,
+        "types": "text"
+      },
+      "tender.enquiries[]": {
+        "sample_records": 635,
+        "types": "array"
+      },
+      "tender.enquiries[].answer": {
+        "sample_records": 635,
+        "types": "text"
+      },
+      "tender.enquiries[].date": {
+        "sample_records": 635,
+        "types": "text"
+      },
+      "tender.enquiries[].dateAnswered": {
+        "sample_records": 635,
+        "types": "text"
+      },
+      "tender.enquiries[].description": {
+        "sample_records": 635,
+        "types": "text"
+      },
+      "tender.enquiries[].id": {
+        "sample_records": 635,
+        "types": "text"
+      },
+      "tender.enquiryPeriod": {
+        "sample_records": 6479,
+        "types": "object"
+      },
+      "tender.enquiryPeriod.durationInDays": {
+        "sample_records": 6476,
+        "types": "number"
+      },
+      "tender.enquiryPeriod.endDate": {
+        "sample_records": 6479,
+        "types": "text"
+      },
+      "tender.enquiryPeriod.startDate": {
+        "sample_records": 6479,
+        "types": "text"
+      },
+      "tender.hasEnquiries": {
+        "sample_records": 28283,
+        "types": "bool"
+      },
+      "tender.id": {
+        "sample_records": 28283,
+        "types": "text"
+      },
+      "tender.items[]": {
+        "sample_records": 6476,
+        "types": "array"
+      },
+      "tender.items[].classification": {
+        "sample_records": 6476,
+        "types": "object"
+      },
+      "tender.items[].classification.id": {
+        "sample_records": 6476,
+        "types": "text"
+      },
+      "tender.items[].classification.scheme": {
+        "sample_records": 6476,
+        "types": "text"
+      },
+      "tender.items[].classification.uri": {
+        "sample_records": 6476,
+        "types": "text"
+      },
+      "tender.items[].description": {
+        "sample_records": 6476,
+        "types": "text"
+      },
+      "tender.items[].id": {
+        "sample_records": 6476,
+        "types": "text"
+      },
+      "tender.items[].quantity": {
+        "sample_records": 6476,
+        "types": "number"
+      },
+      "tender.items[].unit": {
+        "sample_records": 6476,
+        "types": "object"
+      },
+      "tender.items[].unit.name": {
+        "sample_records": 6476,
+        "types": "text"
+      },
+      "tender.procurementMethod": {
+        "sample_records": 21187,
+        "types": "text"
+      },
+      "tender.procurementMethodDetails": {
+        "sample_records": 6480,
+        "types": "text"
+      },
+      "tender.procurementMethodRationale": {
+        "sample_records": 1846,
+        "types": "text"
+      },
+      "tender.procuringEntity": {
+        "sample_records": 28283,
+        "types": "object"
+      },
+      "tender.procuringEntity.id": {
+        "sample_records": 28283,
+        "types": "text"
+      },
+      "tender.procuringEntity.name": {
+        "sample_records": 28283,
+        "types": "text"
+      },
+      "tender.status": {
+        "sample_records": 6480,
+        "types": "text"
+      },
+      "tender.statusDetails": {
+        "sample_records": 1166,
+        "types": "text"
+      },
+      "tender.tenderPeriod": {
+        "sample_records": 6480,
+        "types": "object"
+      },
+      "tender.tenderPeriod.durationInDays": {
+        "sample_records": 6479,
+        "types": "number"
+      },
+      "tender.tenderPeriod.endDate": {
+        "sample_records": 6479,
+        "types": "text"
+      },
+      "tender.tenderPeriod.startDate": {
+        "sample_records": 6480,
+        "types": "text"
+      },
+      "tender.tenderers[]": {
+        "sample_records": 5929,
+        "types": "array"
+      },
+      "tender.tenderers[].id": {
+        "sample_records": 5929,
+        "types": "text"
+      },
+      "tender.tenderers[].name": {
+        "sample_records": 5919,
+        "types": "text"
+      },
+      "tender.title": {
+        "sample_records": 6480,
+        "types": "text"
+      },
+      "tender.value": {
+        "sample_records": 3455,
+        "types": "object"
+      },
+      "tender.value.amount": {
+        "sample_records": 3455,
+        "types": "number"
+      },
+      "tender.value.currency": {
+        "sample_records": 3454,
+        "types": "text"
+      },
+      "tender.value.unitOfAccount": {
+        "sample_records": 1,
+        "types": "text"
+      }
+    }
+  },
+  "135": {
+    "country": "秘鲁",
+    "denominator": 27606,
+    "paths": {
+      "awards[]": {
+        "sample_records": 18156,
+        "types": "array"
+      },
+      "awards[].date": {
+        "sample_records": 9407,
+        "types": "text"
+      },
+      "awards[].id": {
+        "sample_records": 18156,
+        "types": "text"
+      },
+      "awards[].items[]": {
+        "sample_records": 18115,
+        "types": "array"
+      },
+      "awards[].items[].additionalClassifications[]": {
+        "sample_records": 10119,
+        "types": "array"
+      },
+      "awards[].items[].additionalClassifications[].description": {
+        "sample_records": 9950,
+        "types": "text"
+      },
+      "awards[].items[].additionalClassifications[].id": {
+        "sample_records": 10101,
+        "types": "text"
+      },
+      "awards[].items[].additionalClassifications[].scheme": {
+        "sample_records": 10119,
+        "types": "text"
+      },
+      "awards[].items[].classification": {
+        "sample_records": 10119,
+        "types": "object"
+      },
+      "awards[].items[].classification.description": {
+        "sample_records": 9967,
+        "types": "text"
+      },
+      "awards[].items[].classification.id": {
+        "sample_records": 10119,
+        "types": "number,text"
+      },
+      "awards[].items[].classification.scheme": {
+        "sample_records": 10119,
+        "types": "text"
+      },
+      "awards[].items[].description": {
+        "sample_records": 12597,
+        "types": "text"
+      },
+      "awards[].items[].id": {
+        "sample_records": 18115,
+        "types": "text"
+      },
+      "awards[].items[].position": {
+        "sample_records": 18113,
+        "types": "text"
+      },
+      "awards[].items[].quantity": {
+        "sample_records": 18112,
+        "types": "number"
+      },
+      "awards[].items[].status": {
+        "sample_records": 17855,
+        "types": "text"
+      },
+      "awards[].items[].statusDetails": {
+        "sample_records": 17829,
+        "types": "text"
+      },
+      "awards[].items[].totalValue": {
+        "sample_records": 18115,
+        "types": "object"
+      },
+      "awards[].items[].totalValue.amount": {
+        "sample_records": 18115,
+        "types": "number"
+      },
+      "awards[].items[].totalValue.currency": {
+        "sample_records": 18115,
+        "types": "text"
+      },
+      "awards[].items[].totalValue.currencyName": {
+        "sample_records": 18115,
+        "types": "text"
+      },
+      "awards[].items[].totalValue.exchangeRates[]": {
+        "sample_records": 171,
+        "types": "array"
+      },
+      "awards[].items[].totalValue.exchangeRates[].currency": {
+        "sample_records": 171,
+        "types": "text"
+      },
+      "awards[].items[].totalValue.exchangeRates[].rate": {
+        "sample_records": 171,
+        "types": "number"
+      },
+      "awards[].items[].unit": {
+        "sample_records": 18109,
+        "types": "object"
+      },
+      "awards[].items[].unit.id": {
+        "sample_records": 18109,
+        "types": "text"
+      },
+      "awards[].items[].unit.name": {
+        "sample_records": 18109,
+        "types": "text"
+      },
+      "awards[].items[].unit.scheme": {
+        "sample_records": 18109,
+        "types": "text"
+      },
+      "awards[].suppliers[]": {
+        "sample_records": 18112,
+        "types": "array"
+      },
+      "awards[].suppliers[].id": {
+        "sample_records": 18112,
+        "types": "text"
+      },
+      "awards[].suppliers[].name": {
+        "sample_records": 18109,
+        "types": "text"
+      },
+      "awards[].value": {
+        "sample_records": 18156,
+        "types": "object"
+      },
+      "awards[].value.amount": {
+        "sample_records": 18156,
+        "types": "number"
+      },
+      "awards[].value.currency": {
+        "sample_records": 18156,
+        "types": "text"
+      },
+      "awards[].value.currencyName": {
+        "sample_records": 18156,
+        "types": "text"
+      },
+      "awards[].value.exchangeRates[]": {
+        "sample_records": 176,
+        "types": "array"
+      },
+      "awards[].value.exchangeRates[].currency": {
+        "sample_records": 176,
+        "types": "text"
+      },
+      "awards[].value.exchangeRates[].rate": {
+        "sample_records": 176,
+        "types": "number"
+      },
+      "buyer": {
+        "sample_records": 27606,
+        "types": "object"
+      },
+      "buyer.id": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "buyer.name": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "contracts[]": {
+        "sample_records": 11446,
+        "types": "array"
+      },
+      "contracts[].awardID": {
+        "sample_records": 11446,
+        "types": "text"
+      },
+      "contracts[].dateSigned": {
+        "sample_records": 8972,
+        "types": "text"
+      },
+      "contracts[].description": {
+        "sample_records": 11446,
+        "types": "text"
+      },
+      "contracts[].documents[]": {
+        "sample_records": 9206,
+        "types": "array"
+      },
+      "contracts[].documents[].datePublished": {
+        "sample_records": 9206,
+        "types": "text"
+      },
+      "contracts[].documents[].description": {
+        "sample_records": 2581,
+        "types": "text"
+      },
+      "contracts[].documents[].documentType": {
+        "sample_records": 9202,
+        "types": "text"
+      },
+      "contracts[].documents[].format": {
+        "sample_records": 9206,
+        "types": "text"
+      },
+      "contracts[].documents[].id": {
+        "sample_records": 9206,
+        "types": "text"
+      },
+      "contracts[].documents[].language": {
+        "sample_records": 9206,
+        "types": "text"
+      },
+      "contracts[].documents[].title": {
+        "sample_records": 6739,
+        "types": "text"
+      },
+      "contracts[].documents[].url": {
+        "sample_records": 9206,
+        "types": "text"
+      },
+      "contracts[].id": {
+        "sample_records": 11446,
+        "types": "text"
+      },
+      "contracts[].implementation": {
+        "sample_records": 648,
+        "types": "object"
+      },
+      "contracts[].implementation.endDate": {
+        "sample_records": 259,
+        "types": "text"
+      },
+      "contracts[].implementation.finalValue": {
+        "sample_records": 531,
+        "types": "object"
+      },
+      "contracts[].implementation.finalValue.amount": {
+        "sample_records": 531,
+        "types": "number"
+      },
+      "contracts[].implementation.finalValue.currency": {
+        "sample_records": 519,
+        "types": "text"
+      },
+      "contracts[].implementation.finalValue.currencyName": {
+        "sample_records": 519,
+        "types": "text"
+      },
+      "contracts[].items[]": {
+        "sample_records": 11342,
+        "types": "array"
+      },
+      "contracts[].items[].additionalClassifications[]": {
+        "sample_records": 8099,
+        "types": "array"
+      },
+      "contracts[].items[].additionalClassifications[].description": {
+        "sample_records": 8045,
+        "types": "text"
+      },
+      "contracts[].items[].additionalClassifications[].id": {
+        "sample_records": 8097,
+        "types": "text"
+      },
+      "contracts[].items[].additionalClassifications[].scheme": {
+        "sample_records": 8099,
+        "types": "text"
+      },
+      "contracts[].items[].classification": {
+        "sample_records": 8099,
+        "types": "object"
+      },
+      "contracts[].items[].classification.description": {
+        "sample_records": 7812,
+        "types": "text"
+      },
+      "contracts[].items[].classification.id": {
+        "sample_records": 8099,
+        "types": "number,text"
+      },
+      "contracts[].items[].classification.scheme": {
+        "sample_records": 8099,
+        "types": "text"
+      },
+      "contracts[].items[].description": {
+        "sample_records": 6605,
+        "types": "text"
+      },
+      "contracts[].items[].id": {
+        "sample_records": 11342,
+        "types": "text"
+      },
+      "contracts[].items[].position": {
+        "sample_records": 8134,
+        "types": "text"
+      },
+      "contracts[].items[].quantity": {
+        "sample_records": 11307,
+        "types": "number"
+      },
+      "contracts[].items[].status": {
+        "sample_records": 2875,
+        "types": "text"
+      },
+      "contracts[].items[].statusDetails": {
+        "sample_records": 2875,
+        "types": "text"
+      },
+      "contracts[].items[].totalValue": {
+        "sample_records": 11342,
+        "types": "object"
+      },
+      "contracts[].items[].totalValue.amount": {
+        "sample_records": 11342,
+        "types": "number"
+      },
+      "contracts[].items[].totalValue.currency": {
+        "sample_records": 10928,
+        "types": "text"
+      },
+      "contracts[].items[].totalValue.currencyName": {
+        "sample_records": 10928,
+        "types": "text"
+      },
+      "contracts[].items[].totalValue.exchangeRates[]": {
+        "sample_records": 304,
+        "types": "array"
+      },
+      "contracts[].items[].totalValue.exchangeRates[].currency": {
+        "sample_records": 304,
+        "types": "text"
+      },
+      "contracts[].items[].totalValue.exchangeRates[].rate": {
+        "sample_records": 304,
+        "types": "number"
+      },
+      "contracts[].items[].unit": {
+        "sample_records": 11305,
+        "types": "object"
+      },
+      "contracts[].items[].unit.id": {
+        "sample_records": 11305,
+        "types": "text"
+      },
+      "contracts[].items[].unit.name": {
+        "sample_records": 11305,
+        "types": "text"
+      },
+      "contracts[].items[].unit.scheme": {
+        "sample_records": 11305,
+        "types": "text"
+      },
+      "contracts[].period": {
+        "sample_records": 10704,
+        "types": "object"
+      },
+      "contracts[].period.durationInDays": {
+        "sample_records": 7037,
+        "types": "number"
+      },
+      "contracts[].period.endDate": {
+        "sample_records": 10662,
+        "types": "text"
+      },
+      "contracts[].period.startDate": {
+        "sample_records": 10701,
+        "types": "text"
+      },
+      "contracts[].status": {
+        "sample_records": 7873,
+        "types": "text"
+      },
+      "contracts[].statusDetails": {
+        "sample_records": 7873,
+        "types": "text"
+      },
+      "contracts[].title": {
+        "sample_records": 11261,
+        "types": "text"
+      },
+      "contracts[].value": {
+        "sample_records": 11446,
+        "types": "object"
+      },
+      "contracts[].value.amount": {
+        "sample_records": 11446,
+        "types": "number"
+      },
+      "contracts[].value.currency": {
+        "sample_records": 11047,
+        "types": "text"
+      },
+      "contracts[].value.currencyName": {
+        "sample_records": 11047,
+        "types": "text"
+      },
+      "contracts[].value.exchangeRates[]": {
+        "sample_records": 312,
+        "types": "array"
+      },
+      "contracts[].value.exchangeRates[].currency": {
+        "sample_records": 312,
+        "types": "text"
+      },
+      "contracts[].value.exchangeRates[].rate": {
+        "sample_records": 312,
+        "types": "number"
+      },
+      "dataSegmentation": {
+        "sample_records": 27606,
+        "types": "object"
+      },
+      "dataSegmentation.criteria[]": {
+        "sample_records": 27606,
+        "types": "array"
+      },
+      "dataSegmentation.id": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "date": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "id": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "initiationType": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "ocid": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "parties[]": {
+        "sample_records": 27606,
+        "types": "array"
+      },
+      "parties[].additionalIdentifiers[]": {
+        "sample_records": 27588,
+        "types": "array"
+      },
+      "parties[].additionalIdentifiers[].id": {
+        "sample_records": 27588,
+        "types": "text"
+      },
+      "parties[].additionalIdentifiers[].legalName": {
+        "sample_records": 27588,
+        "types": "text"
+      },
+      "parties[].additionalIdentifiers[].scheme": {
+        "sample_records": 27588,
+        "types": "text"
+      },
+      "parties[].address": {
+        "sample_records": 27606,
+        "types": "object"
+      },
+      "parties[].address.countryName": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "parties[].address.department": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "parties[].address.locality": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "parties[].address.region": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "parties[].address.streetAddress": {
+        "sample_records": 27452,
+        "types": "text"
+      },
+      "parties[].contactPoint": {
+        "sample_records": 22033,
+        "types": "object"
+      },
+      "parties[].contactPoint.email": {
+        "sample_records": 14653,
+        "types": "text"
+      },
+      "parties[].contactPoint.faxNumber": {
+        "sample_records": 9240,
+        "types": "text"
+      },
+      "parties[].contactPoint.telephone": {
+        "sample_records": 21760,
+        "types": "text"
+      },
+      "parties[].contactPoint.url": {
+        "sample_records": 5288,
+        "types": "text"
+      },
+      "parties[].id": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "parties[].identifier": {
+        "sample_records": 27606,
+        "types": "object"
+      },
+      "parties[].identifier.id": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "parties[].identifier.legalName": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "parties[].identifier.scheme": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "parties[].name": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "parties[].roles[]": {
+        "sample_records": 27606,
+        "types": "array"
+      },
+      "planning": {
+        "sample_records": 7970,
+        "types": "object"
+      },
+      "planning.budget": {
+        "sample_records": 7970,
+        "types": "object"
+      },
+      "planning.budget.amount": {
+        "sample_records": 3416,
+        "types": "object"
+      },
+      "planning.budget.amount.amount": {
+        "sample_records": 3416,
+        "types": "number"
+      },
+      "planning.budget.amount.currency": {
+        "sample_records": 3416,
+        "types": "text"
+      },
+      "planning.budget.amount.currencyName": {
+        "sample_records": 3416,
+        "types": "text"
+      },
+      "planning.budget.description": {
+        "sample_records": 7968,
+        "types": "text"
+      },
+      "planning.budget.project": {
+        "sample_records": 2707,
+        "types": "text"
+      },
+      "planning.budget.projectID": {
+        "sample_records": 2843,
+        "types": "text"
+      },
+      "publishedDate": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "sources[]": {
+        "sample_records": 27606,
+        "types": "array"
+      },
+      "sources[].id": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "sources[].name": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "sources[].url": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "tag[]": {
+        "sample_records": 27606,
+        "types": "array"
+      },
+      "tender": {
+        "sample_records": 27606,
+        "types": "object"
+      },
+      "tender.additionalProcurementCategories[]": {
+        "sample_records": 25183,
+        "types": "array"
+      },
+      "tender.awardCriteria": {
+        "sample_records": 6303,
+        "types": "text"
+      },
+      "tender.awardCriteriaDetails": {
+        "sample_records": 6303,
+        "types": "text"
+      },
+      "tender.datePublished": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "tender.description": {
+        "sample_records": 27599,
+        "types": "text"
+      },
+      "tender.documents[]": {
+        "sample_records": 24717,
+        "types": "array"
+      },
+      "tender.documents[].dateModified": {
+        "sample_records": 3814,
+        "types": "text"
+      },
+      "tender.documents[].datePublished": {
+        "sample_records": 24717,
+        "types": "text"
+      },
+      "tender.documents[].description": {
+        "sample_records": 3891,
+        "types": "text"
+      },
+      "tender.documents[].documentType": {
+        "sample_records": 24521,
+        "types": "text"
+      },
+      "tender.documents[].format": {
+        "sample_records": 24171,
+        "types": "text"
+      },
+      "tender.documents[].id": {
+        "sample_records": 24717,
+        "types": "text"
+      },
+      "tender.documents[].language": {
+        "sample_records": 24717,
+        "types": "text"
+      },
+      "tender.documents[].title": {
+        "sample_records": 24717,
+        "types": "text"
+      },
+      "tender.documents[].url": {
+        "sample_records": 24172,
+        "types": "text"
+      },
+      "tender.enquiryPeriod": {
+        "sample_records": 23390,
+        "types": "object"
+      },
+      "tender.enquiryPeriod.durationInDays": {
+        "sample_records": 5736,
+        "types": "number"
+      },
+      "tender.enquiryPeriod.endDate": {
+        "sample_records": 23386,
+        "types": "text"
+      },
+      "tender.enquiryPeriod.startDate": {
+        "sample_records": 23388,
+        "types": "text"
+      },
+      "tender.hasTenderInformationProtectedByLaw": {
+        "sample_records": 9409,
+        "types": "bool"
+      },
+      "tender.id": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "tender.items[]": {
+        "sample_records": 27598,
+        "types": "array"
+      },
+      "tender.items[].additionalClassifications[]": {
+        "sample_records": 14981,
+        "types": "array"
+      },
+      "tender.items[].additionalClassifications[].description": {
+        "sample_records": 14696,
+        "types": "text"
+      },
+      "tender.items[].additionalClassifications[].id": {
+        "sample_records": 14955,
+        "types": "text"
+      },
+      "tender.items[].additionalClassifications[].scheme": {
+        "sample_records": 14981,
+        "types": "text"
+      },
+      "tender.items[].classification": {
+        "sample_records": 14981,
+        "types": "object"
+      },
+      "tender.items[].classification.description": {
+        "sample_records": 14721,
+        "types": "text"
+      },
+      "tender.items[].classification.id": {
+        "sample_records": 14981,
+        "types": "text"
+      },
+      "tender.items[].classification.scheme": {
+        "sample_records": 14981,
+        "types": "text"
+      },
+      "tender.items[].description": {
+        "sample_records": 27591,
+        "types": "text"
+      },
+      "tender.items[].id": {
+        "sample_records": 27598,
+        "types": "text"
+      },
+      "tender.items[].position": {
+        "sample_records": 27598,
+        "types": "text"
+      },
+      "tender.items[].quantity": {
+        "sample_records": 27598,
+        "types": "number"
+      },
+      "tender.items[].status": {
+        "sample_records": 25667,
+        "types": "text"
+      },
+      "tender.items[].statusDetails": {
+        "sample_records": 25667,
+        "types": "text"
+      },
+      "tender.items[].totalValue": {
+        "sample_records": 27524,
+        "types": "object"
+      },
+      "tender.items[].totalValue.amount": {
+        "sample_records": 27524,
+        "types": "number"
+      },
+      "tender.items[].totalValue.currency": {
+        "sample_records": 9405,
+        "types": "text"
+      },
+      "tender.items[].totalValue.currencyName": {
+        "sample_records": 9405,
+        "types": "text"
+      },
+      "tender.items[].totalValue.exchangeRates[]": {
+        "sample_records": 187,
+        "types": "array"
+      },
+      "tender.items[].totalValue.exchangeRates[].currency": {
+        "sample_records": 187,
+        "types": "text"
+      },
+      "tender.items[].totalValue.exchangeRates[].rate": {
+        "sample_records": 187,
+        "types": "number"
+      },
+      "tender.items[].unit": {
+        "sample_records": 27524,
+        "types": "object"
+      },
+      "tender.items[].unit.id": {
+        "sample_records": 27524,
+        "types": "text"
+      },
+      "tender.items[].unit.name": {
+        "sample_records": 27524,
+        "types": "text"
+      },
+      "tender.items[].unit.scheme": {
+        "sample_records": 27524,
+        "types": "text"
+      },
+      "tender.mainProcurementCategory": {
+        "sample_records": 25183,
+        "types": "text"
+      },
+      "tender.numberOfTenderers": {
+        "sample_records": 20406,
+        "types": "number"
+      },
+      "tender.officialNumber": {
+        "sample_records": 18197,
+        "types": "text"
+      },
+      "tender.procurementMethod": {
+        "sample_records": 26950,
+        "types": "text"
+      },
+      "tender.procurementMethodDetails": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "tender.procuringEntity": {
+        "sample_records": 27606,
+        "types": "object"
+      },
+      "tender.procuringEntity.id": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "tender.procuringEntity.name": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "tender.tenderPeriod": {
+        "sample_records": 17603,
+        "types": "object"
+      },
+      "tender.tenderPeriod.durationInDays": {
+        "sample_records": 6,
+        "types": "number"
+      },
+      "tender.tenderPeriod.endDate": {
+        "sample_records": 17603,
+        "types": "text"
+      },
+      "tender.tenderPeriod.startDate": {
+        "sample_records": 17603,
+        "types": "text"
+      },
+      "tender.tenderers[]": {
+        "sample_records": 20406,
+        "types": "array"
+      },
+      "tender.tenderers[].id": {
+        "sample_records": 20406,
+        "types": "text"
+      },
+      "tender.tenderers[].name": {
+        "sample_records": 20406,
+        "types": "text"
+      },
+      "tender.title": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "tender.value": {
+        "sample_records": 27606,
+        "types": "object"
+      },
+      "tender.value.amount": {
+        "sample_records": 27606,
+        "types": "number"
+      },
+      "tender.value.amount_PEN": {
+        "sample_records": 9409,
+        "types": "number"
+      },
+      "tender.value.currency": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "tender.value.currencyName": {
+        "sample_records": 27606,
+        "types": "text"
+      },
+      "tender.value.exchangeRates[]": {
+        "sample_records": 494,
+        "types": "array"
+      },
+      "tender.value.exchangeRates[].currency": {
+        "sample_records": 494,
+        "types": "text"
+      },
+      "tender.value.exchangeRates[].rate": {
+        "sample_records": 494,
+        "types": "number"
+      }
+    }
+  },
+  "142": {
+    "country": "危地马拉",
+    "denominator": 25724,
+    "paths": {
+      "awards[]": {
+        "sample_records": 18911,
+        "types": "array"
+      },
+      "awards[].date": {
+        "sample_records": 18911,
+        "types": "text"
+      },
+      "awards[].id": {
+        "sample_records": 18911,
+        "types": "text"
+      },
+      "awards[].items[]": {
+        "sample_records": 271,
+        "types": "array"
+      },
+      "awards[].items[].description": {
+        "sample_records": 271,
+        "types": "text"
+      },
+      "awards[].items[].id": {
+        "sample_records": 271,
+        "types": "text"
+      },
+      "awards[].items[].quantity": {
+        "sample_records": 271,
+        "types": "number"
+      },
+      "awards[].items[].unit": {
+        "sample_records": 271,
+        "types": "object"
+      },
+      "awards[].items[].unit.name": {
+        "sample_records": 271,
+        "types": "text"
+      },
+      "awards[].items[].unit.value": {
+        "sample_records": 271,
+        "types": "object"
+      },
+      "awards[].items[].unit.value.amount": {
+        "sample_records": 271,
+        "types": "number"
+      },
+      "awards[].items[].unit.value.currency": {
+        "sample_records": 271,
+        "types": "text"
+      },
+      "awards[].status": {
+        "sample_records": 18911,
+        "types": "text"
+      },
+      "awards[].statusDetails": {
+        "sample_records": 18911,
+        "types": "text"
+      },
+      "awards[].suppliers[]": {
+        "sample_records": 18911,
+        "types": "array"
+      },
+      "awards[].suppliers[].id": {
+        "sample_records": 18911,
+        "types": "text"
+      },
+      "awards[].suppliers[].name": {
+        "sample_records": 18911,
+        "types": "text"
+      },
+      "awards[].title": {
+        "sample_records": 18911,
+        "types": "text"
+      },
+      "awards[].value": {
+        "sample_records": 18911,
+        "types": "object"
+      },
+      "awards[].value.amount": {
+        "sample_records": 18911,
+        "types": "number"
+      },
+      "awards[].value.currency": {
+        "sample_records": 18911,
+        "types": "text"
+      },
+      "bids": {
+        "sample_records": 22464,
+        "types": "object"
+      },
+      "bids.details[]": {
+        "sample_records": 22464,
+        "types": "array"
+      },
+      "bids.details[].date": {
+        "sample_records": 22464,
+        "types": "text"
+      },
+      "bids.details[].id": {
+        "sample_records": 22464,
+        "types": "text"
+      },
+      "bids.details[].status": {
+        "sample_records": 22464,
+        "types": "text"
+      },
+      "bids.details[].tenderers[]": {
+        "sample_records": 22464,
+        "types": "array"
+      },
+      "bids.details[].tenderers[].id": {
+        "sample_records": 22464,
+        "types": "text"
+      },
+      "bids.details[].tenderers[].name": {
+        "sample_records": 22464,
+        "types": "text"
+      },
+      "bids.details[].value": {
+        "sample_records": 22464,
+        "types": "object"
+      },
+      "bids.details[].value.amount": {
+        "sample_records": 22464,
+        "types": "number"
+      },
+      "bids.details[].value.currency": {
+        "sample_records": 22464,
+        "types": "text"
+      },
+      "buyer": {
+        "sample_records": 25724,
+        "types": "object"
+      },
+      "buyer.id": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "buyer.name": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "contracts[]": {
+        "sample_records": 1387,
+        "types": "array"
+      },
+      "contracts[].awardID": {
+        "sample_records": 1387,
+        "types": "text"
+      },
+      "contracts[].contractNumber": {
+        "sample_records": 1387,
+        "types": "text"
+      },
+      "contracts[].dateSigned": {
+        "sample_records": 1156,
+        "types": "text"
+      },
+      "contracts[].documents[]": {
+        "sample_records": 1387,
+        "types": "array"
+      },
+      "contracts[].documents[].datePublished": {
+        "sample_records": 1179,
+        "types": "text"
+      },
+      "contracts[].documents[].documentType": {
+        "sample_records": 1387,
+        "types": "text"
+      },
+      "contracts[].documents[].documentTypeDetails": {
+        "sample_records": 39,
+        "types": "text"
+      },
+      "contracts[].documents[].format": {
+        "sample_records": 1387,
+        "types": "text"
+      },
+      "contracts[].documents[].id": {
+        "sample_records": 1387,
+        "types": "text"
+      },
+      "contracts[].documents[].language": {
+        "sample_records": 1387,
+        "types": "text"
+      },
+      "contracts[].documents[].title": {
+        "sample_records": 1387,
+        "types": "text"
+      },
+      "contracts[].documents[].url": {
+        "sample_records": 1387,
+        "types": "text"
+      },
+      "contracts[].id": {
+        "sample_records": 1387,
+        "types": "text"
+      },
+      "contracts[].period": {
+        "sample_records": 1156,
+        "types": "object"
+      },
+      "contracts[].period.endDate": {
+        "sample_records": 1156,
+        "types": "text"
+      },
+      "contracts[].period.startDate": {
+        "sample_records": 1156,
+        "types": "text"
+      },
+      "contracts[].status": {
+        "sample_records": 1387,
+        "types": "text"
+      },
+      "contracts[].statusDetails": {
+        "sample_records": 1387,
+        "types": "text"
+      },
+      "contracts[].title": {
+        "sample_records": 1387,
+        "types": "text"
+      },
+      "contracts[].value": {
+        "sample_records": 1387,
+        "types": "object"
+      },
+      "contracts[].value.amount": {
+        "sample_records": 1387,
+        "types": "number"
+      },
+      "contracts[].value.currency": {
+        "sample_records": 1387,
+        "types": "text"
+      },
+      "dataSegmentation": {
+        "sample_records": 25724,
+        "types": "object"
+      },
+      "dataSegmentation.criteria[]": {
+        "sample_records": 25724,
+        "types": "array"
+      },
+      "dataSegmentation.id": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "date": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "id": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "initiationType": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "language": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "ocid": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "parties[]": {
+        "sample_records": 25688,
+        "types": "array"
+      },
+      "parties[].additionalContactPoints[]": {
+        "sample_records": 6295,
+        "types": "array"
+      },
+      "parties[].additionalContactPoints[].email": {
+        "sample_records": 6295,
+        "types": "text"
+      },
+      "parties[].additionalContactPoints[].name": {
+        "sample_records": 6295,
+        "types": "text"
+      },
+      "parties[].address": {
+        "sample_records": 25687,
+        "types": "object"
+      },
+      "parties[].address.countryName": {
+        "sample_records": 25687,
+        "types": "text"
+      },
+      "parties[].address.locality": {
+        "sample_records": 25687,
+        "types": "text"
+      },
+      "parties[].address.region": {
+        "sample_records": 25687,
+        "types": "text"
+      },
+      "parties[].address.streetAddress": {
+        "sample_records": 25687,
+        "types": "text"
+      },
+      "parties[].contactPoint": {
+        "sample_records": 25687,
+        "types": "object"
+      },
+      "parties[].contactPoint.email": {
+        "sample_records": 25685,
+        "types": "text"
+      },
+      "parties[].contactPoint.faxNumber": {
+        "sample_records": 24521,
+        "types": "text"
+      },
+      "parties[].contactPoint.name": {
+        "sample_records": 25687,
+        "types": "text"
+      },
+      "parties[].contactPoint.telephone": {
+        "sample_records": 25685,
+        "types": "text"
+      },
+      "parties[].details": {
+        "sample_records": 25687,
+        "types": "object"
+      },
+      "parties[].details.entityType": {
+        "sample_records": 25513,
+        "types": "object"
+      },
+      "parties[].details.entityType.description": {
+        "sample_records": 25513,
+        "types": "text"
+      },
+      "parties[].details.entityType.id": {
+        "sample_records": 25513,
+        "types": "text"
+      },
+      "parties[].details.legalEntityTypeDetail": {
+        "sample_records": 22503,
+        "types": "object"
+      },
+      "parties[].details.legalEntityTypeDetail.description": {
+        "sample_records": 22503,
+        "types": "text"
+      },
+      "parties[].details.legalEntityTypeDetail.id": {
+        "sample_records": 22503,
+        "types": "text"
+      },
+      "parties[].details.level": {
+        "sample_records": 25513,
+        "types": "object"
+      },
+      "parties[].details.level.description": {
+        "sample_records": 25513,
+        "types": "text"
+      },
+      "parties[].details.level.id": {
+        "sample_records": 25513,
+        "types": "text"
+      },
+      "parties[].details.type": {
+        "sample_records": 25513,
+        "types": "object"
+      },
+      "parties[].details.type.description": {
+        "sample_records": 25513,
+        "types": "text"
+      },
+      "parties[].details.type.id": {
+        "sample_records": 25513,
+        "types": "text"
+      },
+      "parties[].id": {
+        "sample_records": 25688,
+        "types": "text"
+      },
+      "parties[].identifier": {
+        "sample_records": 25688,
+        "types": "object"
+      },
+      "parties[].identifier.id": {
+        "sample_records": 25688,
+        "types": "text"
+      },
+      "parties[].identifier.scheme": {
+        "sample_records": 25688,
+        "types": "text"
+      },
+      "parties[].memberOf[]": {
+        "sample_records": 25508,
+        "types": "array"
+      },
+      "parties[].memberOf[].id": {
+        "sample_records": 25508,
+        "types": "text"
+      },
+      "parties[].memberOf[].name": {
+        "sample_records": 25508,
+        "types": "text"
+      },
+      "parties[].name": {
+        "sample_records": 25688,
+        "types": "text"
+      },
+      "parties[].roles[]": {
+        "sample_records": 25688,
+        "types": "array"
+      },
+      "publishedDate": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "sources[]": {
+        "sample_records": 25724,
+        "types": "array"
+      },
+      "sources[].id": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "sources[].name": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "sources[].url": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "tag[]": {
+        "sample_records": 25724,
+        "types": "array"
+      },
+      "tender": {
+        "sample_records": 25724,
+        "types": "object"
+      },
+      "tender.additionalProcurementCategories[]": {
+        "sample_records": 94,
+        "types": "array"
+      },
+      "tender.datePublished": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "tender.documents[]": {
+        "sample_records": 25482,
+        "types": "array"
+      },
+      "tender.documents[].datePublished": {
+        "sample_records": 25482,
+        "types": "text"
+      },
+      "tender.documents[].documentType": {
+        "sample_records": 25308,
+        "types": "text"
+      },
+      "tender.documents[].documentTypeDetails": {
+        "sample_records": 25482,
+        "types": "text"
+      },
+      "tender.documents[].format": {
+        "sample_records": 25482,
+        "types": "text"
+      },
+      "tender.documents[].id": {
+        "sample_records": 25482,
+        "types": "text"
+      },
+      "tender.documents[].language": {
+        "sample_records": 25482,
+        "types": "text"
+      },
+      "tender.documents[].title": {
+        "sample_records": 25482,
+        "types": "text"
+      },
+      "tender.documents[].url": {
+        "sample_records": 25482,
+        "types": "text"
+      },
+      "tender.id": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "tender.items[]": {
+        "sample_records": 25724,
+        "types": "array"
+      },
+      "tender.items[].attributes[]": {
+        "sample_records": 25724,
+        "types": "array"
+      },
+      "tender.items[].attributes[].id": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "tender.items[].attributes[].name": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "tender.items[].attributes[].value": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "tender.items[].classification": {
+        "sample_records": 11983,
+        "types": "object"
+      },
+      "tender.items[].classification.id": {
+        "sample_records": 11983,
+        "types": "text"
+      },
+      "tender.items[].classification.scheme": {
+        "sample_records": 11983,
+        "types": "text"
+      },
+      "tender.items[].description": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "tender.items[].id": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "tender.items[].quantity": {
+        "sample_records": 25724,
+        "types": "number"
+      },
+      "tender.items[].unit": {
+        "sample_records": 25724,
+        "types": "object"
+      },
+      "tender.items[].unit.name": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "tender.mainProcurementCategory": {
+        "sample_records": 19923,
+        "types": "text"
+      },
+      "tender.numberOfTenderers": {
+        "sample_records": 25724,
+        "types": "number"
+      },
+      "tender.procurementMethod": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "tender.procurementMethodDetails": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "tender.procuringEntity": {
+        "sample_records": 25724,
+        "types": "object"
+      },
+      "tender.procuringEntity.id": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "tender.procuringEntity.name": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "tender.status": {
+        "sample_records": 25656,
+        "types": "text"
+      },
+      "tender.statusDetails": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "tender.submissionMethod[]": {
+        "sample_records": 25724,
+        "types": "array"
+      },
+      "tender.tenderPeriod": {
+        "sample_records": 25724,
+        "types": "object"
+      },
+      "tender.tenderPeriod.endDate": {
+        "sample_records": 25623,
+        "types": "text"
+      },
+      "tender.tenderPeriod.startDate": {
+        "sample_records": 25724,
+        "types": "text"
+      },
+      "tender.tenderers[]": {
+        "sample_records": 22464,
+        "types": "array"
+      },
+      "tender.tenderers[].id": {
+        "sample_records": 22464,
+        "types": "text"
+      },
+      "tender.tenderers[].name": {
+        "sample_records": 22464,
+        "types": "text"
+      },
+      "tender.title": {
+        "sample_records": 25724,
+        "types": "text"
+      }
+    }
+  },
+  "110": {
+    "country": "厄瓜多尔",
+    "denominator": 22510,
+    "paths": {
+      "auctions[]": {
+        "sample_records": 1682,
+        "types": "array"
+      },
+      "auctions[].id": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].period": {
+        "sample_records": 1682,
+        "types": "object"
+      },
+      "auctions[].period.endDate": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].period.startDate": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].stages[]": {
+        "sample_records": 1682,
+        "types": "array"
+      },
+      "auctions[].stages[].bids[]": {
+        "sample_records": 1682,
+        "types": "array"
+      },
+      "auctions[].stages[].bids[].date": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].stages[].bids[].id": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].stages[].bids[].relatedRound": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].stages[].bids[].tenderers[]": {
+        "sample_records": 1682,
+        "types": "array"
+      },
+      "auctions[].stages[].bids[].tenderers[].id": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].stages[].bids[].tenderers[].name": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].stages[].bids[].value": {
+        "sample_records": 1682,
+        "types": "object"
+      },
+      "auctions[].stages[].bids[].value.amount": {
+        "sample_records": 1682,
+        "types": "number"
+      },
+      "auctions[].stages[].bids[].value.currency": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].stages[].id": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].stages[].rounds[]": {
+        "sample_records": 1682,
+        "types": "array"
+      },
+      "auctions[].stages[].rounds[].id": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].stages[].rounds[].period": {
+        "sample_records": 1682,
+        "types": "object"
+      },
+      "auctions[].stages[].rounds[].period.endDate": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].stages[].rounds[].period.startDate": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].stages[].title": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].status": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].winningBids[]": {
+        "sample_records": 1682,
+        "types": "array"
+      },
+      "auctions[].winningBids[].date": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].winningBids[].id": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].winningBids[].relatedRound": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].winningBids[].tenderers[]": {
+        "sample_records": 1682,
+        "types": "array"
+      },
+      "auctions[].winningBids[].tenderers[].id": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].winningBids[].tenderers[].name": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "auctions[].winningBids[].value": {
+        "sample_records": 1682,
+        "types": "object"
+      },
+      "auctions[].winningBids[].value.amount": {
+        "sample_records": 1682,
+        "types": "number"
+      },
+      "auctions[].winningBids[].value.currency": {
+        "sample_records": 1682,
+        "types": "text"
+      },
+      "awards[]": {
+        "sample_records": 22195,
+        "types": "array"
+      },
+      "awards[].contractPeriod": {
+        "sample_records": 846,
+        "types": "object"
+      },
+      "awards[].contractPeriod.durationInDays": {
+        "sample_records": 846,
+        "types": "number"
+      },
+      "awards[].contractPeriod.endDate": {
+        "sample_records": 846,
+        "types": "text"
+      },
+      "awards[].contractPeriod.startDate": {
+        "sample_records": 846,
+        "types": "text"
+      },
+      "awards[].correctedValue": {
+        "sample_records": 1,
+        "types": "object"
+      },
+      "awards[].correctedValue.amount": {
+        "sample_records": 1,
+        "types": "number"
+      },
+      "awards[].correctedValue.currency": {
+        "sample_records": 1,
+        "types": "text"
+      },
+      "awards[].date": {
+        "sample_records": 3012,
+        "types": "text"
+      },
+      "awards[].description": {
+        "sample_records": 3544,
+        "types": "text"
+      },
+      "awards[].enteredValue": {
+        "sample_records": 1,
+        "types": "object"
+      },
+      "awards[].enteredValue.amount": {
+        "sample_records": 1,
+        "types": "number"
+      },
+      "awards[].enteredValue.currency": {
+        "sample_records": 1,
+        "types": "text"
+      },
+      "awards[].id": {
+        "sample_records": 22195,
+        "types": "text"
+      },
+      "awards[].items[]": {
+        "sample_records": 22194,
+        "types": "array"
+      },
+      "awards[].items[].additionalClassifications[]": {
+        "sample_records": 18466,
+        "types": "array"
+      },
+      "awards[].items[].additionalClassifications[].description": {
+        "sample_records": 18466,
+        "types": "text"
+      },
+      "awards[].items[].additionalClassifications[].id": {
+        "sample_records": 18466,
+        "types": "text"
+      },
+      "awards[].items[].additionalClassifications[].scheme": {
+        "sample_records": 18466,
+        "types": "text"
+      },
+      "awards[].items[].additionalClassifications[].uri": {
+        "sample_records": 18466,
+        "types": "text"
+      },
+      "awards[].items[].classification": {
+        "sample_records": 18637,
+        "types": "object"
+      },
+      "awards[].items[].classification.description": {
+        "sample_records": 18637,
+        "types": "text"
+      },
+      "awards[].items[].classification.id": {
+        "sample_records": 18637,
+        "types": "text"
+      },
+      "awards[].items[].classification.scheme": {
+        "sample_records": 18637,
+        "types": "text"
+      },
+      "awards[].items[].description": {
+        "sample_records": 22194,
+        "types": "text"
+      },
+      "awards[].items[].id": {
+        "sample_records": 22194,
+        "types": "text"
+      },
+      "awards[].items[].quantity": {
+        "sample_records": 22194,
+        "types": "number"
+      },
+      "awards[].items[].unit": {
+        "sample_records": 22194,
+        "types": "object"
+      },
+      "awards[].items[].unit.correctedValue": {
+        "sample_records": 16,
+        "types": "object"
+      },
+      "awards[].items[].unit.correctedValue.amount": {
+        "sample_records": 16,
+        "types": "number"
+      },
+      "awards[].items[].unit.correctedValue.currency": {
+        "sample_records": 16,
+        "types": "text"
+      },
+      "awards[].items[].unit.enteredValue": {
+        "sample_records": 16,
+        "types": "object"
+      },
+      "awards[].items[].unit.enteredValue.amount": {
+        "sample_records": 16,
+        "types": "number"
+      },
+      "awards[].items[].unit.enteredValue.currency": {
+        "sample_records": 16,
+        "types": "text"
+      },
+      "awards[].items[].unit.id": {
+        "sample_records": 3540,
+        "types": "text"
+      },
+      "awards[].items[].unit.name": {
+        "sample_records": 3540,
+        "types": "text"
+      },
+      "awards[].items[].unit.scheme": {
+        "sample_records": 3540,
+        "types": "text"
+      },
+      "awards[].items[].unit.value": {
+        "sample_records": 20496,
+        "types": "object"
+      },
+      "awards[].items[].unit.value.amount": {
+        "sample_records": 20496,
+        "types": "number"
+      },
+      "awards[].items[].unit.value.currency": {
+        "sample_records": 20496,
+        "types": "text"
+      },
+      "awards[].items[].valueBreakdown[]": {
+        "sample_records": 18650,
+        "types": "array"
+      },
+      "awards[].items[].valueBreakdown[].description": {
+        "sample_records": 18650,
+        "types": "text"
+      },
+      "awards[].items[].valueBreakdown[].id": {
+        "sample_records": 18650,
+        "types": "text"
+      },
+      "awards[].items[].valueBreakdown[].value": {
+        "sample_records": 18650,
+        "types": "object"
+      },
+      "awards[].items[].valueBreakdown[].value.amount": {
+        "sample_records": 18650,
+        "types": "number"
+      },
+      "awards[].items[].valueBreakdown[].value.currency": {
+        "sample_records": 18650,
+        "types": "text"
+      },
+      "awards[].status": {
+        "sample_records": 18498,
+        "types": "text"
+      },
+      "awards[].suppliers[]": {
+        "sample_records": 22195,
+        "types": "array"
+      },
+      "awards[].suppliers[].id": {
+        "sample_records": 22195,
+        "types": "text"
+      },
+      "awards[].suppliers[].name": {
+        "sample_records": 22195,
+        "types": "text"
+      },
+      "awards[].value": {
+        "sample_records": 22194,
+        "types": "object"
+      },
+      "awards[].value.amount": {
+        "sample_records": 22194,
+        "types": "number"
+      },
+      "awards[].value.currency": {
+        "sample_records": 22194,
+        "types": "text"
+      },
+      "bids": {
+        "sample_records": 534,
+        "types": "object"
+      },
+      "bids.details[]": {
+        "sample_records": 435,
+        "types": "array"
+      },
+      "bids.details[].date": {
+        "sample_records": 435,
+        "types": "text"
+      },
+      "bids.details[].id": {
+        "sample_records": 435,
+        "types": "text"
+      },
+      "bids.details[].status": {
+        "sample_records": 435,
+        "types": "text"
+      },
+      "bids.details[].tenderers[]": {
+        "sample_records": 435,
+        "types": "array"
+      },
+      "bids.details[].tenderers[].id": {
+        "sample_records": 435,
+        "types": "text"
+      },
+      "bids.details[].tenderers[].name": {
+        "sample_records": 435,
+        "types": "text"
+      },
+      "bids.statistics[]": {
+        "sample_records": 531,
+        "types": "array"
+      },
+      "bids.statistics[].date": {
+        "sample_records": 531,
+        "types": "text"
+      },
+      "bids.statistics[].id": {
+        "sample_records": 531,
+        "types": "text"
+      },
+      "bids.statistics[].measure": {
+        "sample_records": 531,
+        "types": "text"
+      },
+      "bids.statistics[].notes": {
+        "sample_records": 531,
+        "types": "text"
+      },
+      "bids.statistics[].value": {
+        "sample_records": 531,
+        "types": "number"
+      },
+      "buyer": {
+        "sample_records": 22510,
+        "types": "object"
+      },
+      "buyer.id": {
+        "sample_records": 22510,
+        "types": "text"
+      },
+      "buyer.name": {
+        "sample_records": 22510,
+        "types": "text"
+      },
+      "contracts[]": {
+        "sample_records": 21479,
+        "types": "array"
+      },
+      "contracts[].awardID": {
+        "sample_records": 21479,
+        "types": "text"
+      },
+      "contracts[].dateSigned": {
+        "sample_records": 2828,
+        "types": "text"
+      },
+      "contracts[].id": {
+        "sample_records": 21479,
+        "types": "text"
+      },
+      "contracts[].period": {
+        "sample_records": 2828,
+        "types": "object"
+      },
+      "contracts[].period.durationInDays": {
+        "sample_records": 2826,
+        "types": "number"
+      },
+      "contracts[].period.endDate": {
+        "sample_records": 2828,
+        "types": "text"
+      },
+      "contracts[].period.startDate": {
+        "sample_records": 2828,
+        "types": "text"
+      },
+      "contracts[].status": {
+        "sample_records": 21479,
+        "types": "text"
+      },
+      "contracts[].value": {
+        "sample_records": 2828,
+        "types": "object"
+      },
+      "contracts[].value.amount": {
+        "sample_records": 2828,
+        "types": "number"
+      },
+      "contracts[].value.currency": {
+        "sample_records": 2828,
+        "types": "text"
+      },
+      "date": {
+        "sample_records": 22510,
+        "types": "text"
+      },
+      "id": {
+        "sample_records": 22510,
+        "types": "text"
+      },
+      "initiationType": {
+        "sample_records": 22510,
+        "types": "text"
+      },
+      "language": {
+        "sample_records": 22510,
+        "types": "text"
+      },
+      "ocid": {
+        "sample_records": 22510,
+        "types": "text"
+      },
+      "parties[]": {
+        "sample_records": 22507,
+        "types": "array"
+      },
+      "parties[].address": {
+        "sample_records": 22507,
+        "types": "object"
+      },
+      "parties[].address.countryName": {
+        "sample_records": 22507,
+        "types": "text"
+      },
+      "parties[].address.locality": {
+        "sample_records": 22489,
+        "types": "text"
+      },
+      "parties[].address.postalCode": {
+        "sample_records": 15027,
+        "types": "text"
+      },
+      "parties[].address.region": {
+        "sample_records": 22489,
+        "types": "text"
+      },
+      "parties[].address.streetAddress": {
+        "sample_records": 22507,
+        "types": "text"
+      },
+      "parties[].contactPoint": {
+        "sample_records": 22507,
+        "types": "object"
+      },
+      "parties[].contactPoint.name": {
+        "sample_records": 22507,
+        "types": "text"
+      },
+      "parties[].contactPoint.url": {
+        "sample_records": 17119,
+        "types": "text"
+      },
+      "parties[].id": {
+        "sample_records": 22507,
+        "types": "text"
+      },
+      "parties[].identifier": {
+        "sample_records": 22507,
+        "types": "object"
+      },
+      "parties[].identifier.id": {
+        "sample_records": 22507,
+        "types": "text"
+      },
+      "parties[].identifier.legalName": {
+        "sample_records": 22507,
+        "types": "text"
+      },
+      "parties[].identifier.scheme": {
+        "sample_records": 22507,
+        "types": "text"
+      },
+      "parties[].name": {
+        "sample_records": 22507,
+        "types": "text"
+      },
+      "parties[].roles[]": {
+        "sample_records": 22507,
+        "types": "array"
+      },
+      "planning": {
+        "sample_records": 3857,
+        "types": "object"
+      },
+      "planning.budget": {
+        "sample_records": 3445,
+        "types": "object"
+      },
+      "planning.budget.amount": {
+        "sample_records": 1981,
+        "types": "object"
+      },
+      "planning.budget.amount.amount": {
+        "sample_records": 1981,
+        "types": "number"
+      },
+      "planning.budget.amount.currency": {
+        "sample_records": 1981,
+        "types": "text"
+      },
+      "planning.budget.id": {
+        "sample_records": 3436,
+        "types": "text"
+      },
+      "planning.rationale": {
+        "sample_records": 3857,
+        "types": "text"
+      },
+      "relatedProcesses[]": {
+        "sample_records": 18650,
+        "types": "array"
+      },
+      "relatedProcesses[].id": {
+        "sample_records": 18650,
+        "types": "text"
+      },
+      "relatedProcesses[].identifier": {
+        "sample_records": 18650,
+        "types": "text"
+      },
+      "relatedProcesses[].relationship[]": {
+        "sample_records": 18650,
+        "types": "array"
+      },
+      "relatedProcesses[].scheme": {
+        "sample_records": 18650,
+        "types": "text"
+      },
+      "relatedProcesses[].title": {
+        "sample_records": 18650,
+        "types": "text"
+      },
+      "tag[]": {
+        "sample_records": 22510,
+        "types": "array"
+      },
+      "tender": {
+        "sample_records": 22321,
+        "types": "object"
+      },
+      "tender.awardCriteria": {
+        "sample_records": 3671,
+        "types": "text"
+      },
+      "tender.awardCriteriaDetails": {
+        "sample_records": 68,
+        "types": "text"
+      },
+      "tender.awardPeriod": {
+        "sample_records": 3671,
+        "types": "object"
+      },
+      "tender.awardPeriod.durationInDays": {
+        "sample_records": 1542,
+        "types": "number"
+      },
+      "tender.awardPeriod.endDate": {
+        "sample_records": 3671,
+        "types": "text"
+      },
+      "tender.awardPeriod.maxExtentDate": {
+        "sample_records": 3671,
+        "types": "text"
+      },
+      "tender.awardPeriod.startDate": {
+        "sample_records": 1777,
+        "types": "text"
+      },
+      "tender.competitive": {
+        "sample_records": 11499,
+        "types": "bool"
+      },
+      "tender.description": {
+        "sample_records": 22321,
+        "types": "text"
+      },
+      "tender.eligibilityCriteria": {
+        "sample_records": 1894,
+        "types": "text"
+      },
+      "tender.enquiries[]": {
+        "sample_records": 2036,
+        "types": "array"
+      },
+      "tender.enquiries[].answer": {
+        "sample_records": 2010,
+        "types": "text"
+      },
+      "tender.enquiries[].author": {
+        "sample_records": 2036,
+        "types": "object"
+      },
+      "tender.enquiries[].author.id": {
+        "sample_records": 2036,
+        "types": "text"
+      },
+      "tender.enquiries[].author.name": {
+        "sample_records": 2036,
+        "types": "text"
+      },
+      "tender.enquiries[].date": {
+        "sample_records": 2036,
+        "types": "text"
+      },
+      "tender.enquiries[].dateAnswered": {
+        "sample_records": 2010,
+        "types": "text"
+      },
+      "tender.enquiries[].description": {
+        "sample_records": 2036,
+        "types": "text"
+      },
+      "tender.enquiries[].id": {
+        "sample_records": 2036,
+        "types": "text"
+      },
+      "tender.enquiryPeriod": {
+        "sample_records": 3671,
+        "types": "object"
+      },
+      "tender.enquiryPeriod.durationInDays": {
+        "sample_records": 2831,
+        "types": "number"
+      },
+      "tender.enquiryPeriod.endDate": {
+        "sample_records": 2917,
+        "types": "text"
+      },
+      "tender.enquiryPeriod.maxExtentDate": {
+        "sample_records": 2917,
+        "types": "text"
+      },
+      "tender.enquiryPeriod.startDate": {
+        "sample_records": 3671,
+        "types": "text"
+      },
+      "tender.hasEnquiries": {
+        "sample_records": 2036,
+        "types": "bool"
+      },
+      "tender.id": {
+        "sample_records": 22321,
+        "types": "text"
+      },
+      "tender.items[]": {
+        "sample_records": 3626,
+        "types": "array"
+      },
+      "tender.items[].additionalClassifications[]": {
+        "sample_records": 3556,
+        "types": "array"
+      },
+      "tender.items[].additionalClassifications[].description": {
+        "sample_records": 3556,
+        "types": "text"
+      },
+      "tender.items[].additionalClassifications[].id": {
+        "sample_records": 3556,
+        "types": "text"
+      },
+      "tender.items[].additionalClassifications[].scheme": {
+        "sample_records": 3556,
+        "types": "text"
+      },
+      "tender.items[].additionalClassifications[].uri": {
+        "sample_records": 3556,
+        "types": "text"
+      },
+      "tender.items[].classification": {
+        "sample_records": 3626,
+        "types": "object"
+      },
+      "tender.items[].classification.description": {
+        "sample_records": 3626,
+        "types": "text"
+      },
+      "tender.items[].classification.id": {
+        "sample_records": 3626,
+        "types": "text"
+      },
+      "tender.items[].classification.scheme": {
+        "sample_records": 3626,
+        "types": "text"
+      },
+      "tender.items[].description": {
+        "sample_records": 3626,
+        "types": "text"
+      },
+      "tender.items[].id": {
+        "sample_records": 3626,
+        "types": "text"
+      },
+      "tender.items[].quantity": {
+        "sample_records": 3626,
+        "types": "number"
+      },
+      "tender.items[].relatedLot": {
+        "sample_records": 2000,
+        "types": "text"
+      },
+      "tender.items[].unit": {
+        "sample_records": 3626,
+        "types": "object"
+      },
+      "tender.items[].unit.id": {
+        "sample_records": 3626,
+        "types": "text"
+      },
+      "tender.items[].unit.name": {
+        "sample_records": 3626,
+        "types": "text"
+      },
+      "tender.items[].unit.scheme": {
+        "sample_records": 3626,
+        "types": "text"
+      },
+      "tender.items[].unit.value": {
+        "sample_records": 3626,
+        "types": "object"
+      },
+      "tender.items[].unit.value.amount": {
+        "sample_records": 3626,
+        "types": "number"
+      },
+      "tender.items[].unit.value.currency": {
+        "sample_records": 3626,
+        "types": "text"
+      },
+      "tender.lots[]": {
+        "sample_records": 2045,
+        "types": "array"
+      },
+      "tender.lots[].id": {
+        "sample_records": 2045,
+        "types": "text"
+      },
+      "tender.lots[].techniques": {
+        "sample_records": 1777,
+        "types": "object"
+      },
+      "tender.lots[].techniques.hasElectronicAuction": {
+        "sample_records": 1777,
+        "types": "bool"
+      },
+      "tender.lots[].title": {
+        "sample_records": 2045,
+        "types": "text"
+      },
+      "tender.lots[].value": {
+        "sample_records": 2045,
+        "types": "object"
+      },
+      "tender.lots[].value.amount": {
+        "sample_records": 2045,
+        "types": "number"
+      },
+      "tender.lots[].value.currency": {
+        "sample_records": 2045,
+        "types": "text"
+      },
+      "tender.mainProcurementCategory": {
+        "sample_records": 3671,
+        "types": "text"
+      },
+      "tender.numberOfTenderers": {
+        "sample_records": 3654,
+        "types": "number"
+      },
+      "tender.procurementMethod": {
+        "sample_records": 22321,
+        "types": "text"
+      },
+      "tender.procurementMethodDetails": {
+        "sample_records": 22321,
+        "types": "text"
+      },
+      "tender.procuringEntity": {
+        "sample_records": 22321,
+        "types": "object"
+      },
+      "tender.procuringEntity.id": {
+        "sample_records": 22321,
+        "types": "text"
+      },
+      "tender.procuringEntity.name": {
+        "sample_records": 22321,
+        "types": "text"
+      },
+      "tender.status": {
+        "sample_records": 22321,
+        "types": "text"
+      },
+      "tender.tenderPeriod": {
+        "sample_records": 3671,
+        "types": "object"
+      },
+      "tender.tenderPeriod.durationInDays": {
+        "sample_records": 1536,
+        "types": "number"
+      },
+      "tender.tenderPeriod.endDate": {
+        "sample_records": 1598,
+        "types": "text"
+      },
+      "tender.tenderPeriod.maxExtentDate": {
+        "sample_records": 1598,
+        "types": "text"
+      },
+      "tender.tenderPeriod.startDate": {
+        "sample_records": 3671,
+        "types": "text"
+      },
+      "tender.tenderers[]": {
+        "sample_records": 3654,
+        "types": "array"
+      },
+      "tender.tenderers[].id": {
+        "sample_records": 3654,
+        "types": "text"
+      },
+      "tender.tenderers[].name": {
+        "sample_records": 3654,
+        "types": "text"
+      },
+      "tender.title": {
+        "sample_records": 22321,
+        "types": "text"
+      },
+      "tender.value": {
+        "sample_records": 20544,
+        "types": "object"
+      },
+      "tender.value.amount": {
+        "sample_records": 20544,
+        "types": "number"
+      },
+      "tender.value.currency": {
+        "sample_records": 20544,
+        "types": "text"
+      }
+    }
+  }
+}
