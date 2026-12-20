@@ -34,6 +34,8 @@ import { UserPostEntity } from './entities/user-post.entity'
 import { UserRoleEntity } from './entities/user-role.entity'
 import { UserSiteScopeEntity } from './entities/user-site-scope.entity'
 import { UserEntity } from './entities/user.entity'
+import { IamAdminGuard, IamController, MyApplicationsController } from './iam/iam.controller'
+import { IamService } from './iam/iam.service'
 import { LoginLogController } from './login-log/login-log.controller'
 import { LoginLogService } from './login-log/login-log.service'
 import { OperateLogController } from './operate-log/operate-log.controller'
@@ -90,6 +92,8 @@ import { DEFAULT_JWT_SECRET } from '../../config/configuration'
     AuthController,
     UserController,
     UserSiteScopeController,
+    IamController,
+    MyApplicationsController,
     RoleController,
     DictController,
     DeptController,
@@ -104,6 +108,8 @@ import { DEFAULT_JWT_SECRET } from '../../config/configuration'
   providers: [
     AuthService,
     UserService,
+    IamAdminGuard,
+    IamService,
     RoleService,
     DictService,
     DeptService,
@@ -121,6 +127,7 @@ import { DEFAULT_JWT_SECRET } from '../../config/configuration'
   ],
   // 导出供全局 Guard / 拦截器（APP_GUARD / APP_INTERCEPTOR 在根模块实例化）及业务模块（SiteScopeService / StorageAccessPolicyRegistry）解析依赖
   exports: [
+    IamService,
     AuthService,
     PermissionService,
     PermissionRegistry,
