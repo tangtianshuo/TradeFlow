@@ -4,11 +4,11 @@ import { GROWTH_MODULE_NAME, GROWTH_PERMISSIONS, GROWTH_PERMISSION_CODES } from 
 import { PermissionRegistry } from '../system/permissions'
 
 describe('growth 模块权限点注册表', () => {
-  it('应包含全部 12 个权限点且不得存在重复权限串', () => {
+  it('应包含全部 18 个权限点且不得存在重复权限串', () => {
     const codes = GROWTH_PERMISSIONS.map(point => point.code)
-    expect(codes.length).toBe(12)
-    expect(new Set(codes).size).toBe(12)
-    expect(Object.keys(GROWTH_PERMISSION_CODES).length).toBe(12)
+    expect(codes.length).toBe(18)
+    expect(new Set(codes).size).toBe(18)
+    expect(Object.keys(GROWTH_PERMISSION_CODES).length).toBe(18)
   })
 
   it('清单权限串应全部为三段冒号小写形态且首段为 growth', () => {
@@ -18,11 +18,17 @@ describe('growth 模块权限点注册表', () => {
     }
   })
 
-  it('接入注册表应校验通过并完整注册 12 个 growth 权限点', () => {
+  it('接入注册表应校验通过并完整注册 18 个 growth 权限点', () => {
     const registry = new PermissionRegistry()
     const beforeCount = registry.allCodes().length
     registry.registerModule({ module: GROWTH_MODULE_NAME, points: GROWTH_PERMISSIONS })
-    expect(registry.allCodes().length).toBe(beforeCount + 12)
+    expect(registry.allCodes().length).toBe(beforeCount + 18)
+    expect(registry.contains(GROWTH_PERMISSION_CODES.PROSPECT_HUNTER)).toBe(true)
+    expect(registry.contains(GROWTH_PERMISSION_CODES.PROSPECT_ACCEPT)).toBe(true)
+    expect(registry.contains(GROWTH_PERMISSION_CODES.PROSPECT_QUERY)).toBe(true)
+    expect(registry.contains(GROWTH_PERMISSION_CODES.PROSPECT_RUN)).toBe(true)
+    expect(registry.contains(GROWTH_PERMISSION_CODES.PROSPECT_IMPORT)).toBe(true)
+    expect(registry.contains(GROWTH_PERMISSION_CODES.PROSPECT_REVIEW)).toBe(true)
     expect(registry.contains(GROWTH_PERMISSION_CODES.CAMPAIGN_QUERY)).toBe(true)
     expect(registry.contains(GROWTH_PERMISSION_CODES.AI_APPLY)).toBe(true)
     expect(registry.contains(GROWTH_PERMISSION_CODES.GSC_SYNC)).toBe(true)

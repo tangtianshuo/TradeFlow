@@ -30,8 +30,17 @@ import { GrowthGscSyncHandler } from './gsc/gsc-sync.handler'
 import { GrowthGscController } from './gsc/gsc.controller'
 import { GrowthGscService } from './gsc/gsc.service'
 import { GROWTH_MODULE_NAME, GROWTH_PERMISSIONS } from './permissions'
+import { HunterClient } from './prospect/hunter.client'
+import { HunterService } from './prospect/hunter.service'
+import { ProspectCrmService } from './prospect/prospect-crm.service'
+import { ProspectSources } from './prospect/prospect-sources'
+import { ProspectController } from './prospect/prospect.controller'
+import { HunterJob, Prospect, ProspectEvidence, ProspectRun } from './prospect/prospect.entity'
+import { ProspectHandler } from './prospect/prospect.handler'
+import { ProspectService } from './prospect/prospect.service'
 
 const GROWTH_ENTITIES = [
+  HunterJob, Prospect, ProspectEvidence, ProspectRun,
   GrowthCampaignEntity,
   GrowthTrackingLinkEntity,
   GrowthLeadClickEventEntity,
@@ -49,12 +58,15 @@ const GROWTH_ENTITIES = [
     CmsModule,
   ],
   controllers: [
+    ProspectController,
     GrowthCampaignController,
     GrowthLeadClickPublicController,
     GrowthAiController,
     GrowthGscController,
   ],
   providers: [
+    HunterClient, HunterService, ProspectCrmService,
+    ProspectSources, ProspectService, ProspectHandler,
     GrowthCampaignService,
     GrowthAiProviderService,
     GrowthAiDraftService,
@@ -68,6 +80,8 @@ const GROWTH_ENTITIES = [
     GrowthGscSyncHandler,
   ],
   exports: [
+    HunterService,
+    ProspectHandler,
     TypeOrmModule,
     GrowthCampaignService,
     GrowthAiProviderService,

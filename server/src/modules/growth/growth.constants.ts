@@ -156,6 +156,7 @@ export type GrowthSeoTodoStatus
 /** Outbox 异步任务类型常量 */
 export const GROWTH_OUTBOX_TASKS = {
   AI_GENERATE: 'growth.ai.generate',
+  PROSPECT_RUN: 'growth.prospect.run',
   GSC_SYNC: 'growth.gsc.sync',
 } as const
 

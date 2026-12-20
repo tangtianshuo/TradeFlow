@@ -227,7 +227,8 @@
 
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 
 import type { CmsSiteVO } from '@/api/cms/site'
 import { getSitePageApi } from '@/api/cms/site'
@@ -320,7 +321,15 @@ const editDialogRef = ref<InstanceType<typeof AccountEditDialog>>()
 const mergeDialogRef = ref<InstanceType<typeof AccountMergeDialog>>()
 const oppDialogRef = ref<InstanceType<typeof OpportunitySaveDialog>>()
 
+const route = useRoute()
+function openLinkedAccount() {
+  const id = route.query.accountId
+  if (route.name === 'CrmAccount' && typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id))
+    void detailDrawerRef.value?.open(id)
+}
+watch(() => route.query.accountId, openLinkedAccount)
 onMounted(() => {
+  openLinkedAccount()
   loadBaseOptions()
   loadAccounts()
 })

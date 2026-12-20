@@ -34,6 +34,8 @@ import { CrmSlaCheckHandler } from '../modules/crm/routing/sla-check.handler'
 import { GrowthAiGenerateHandler } from '../modules/growth/ai/ai-generate.handler'
 import { GrowthModule } from '../modules/growth/growth.module'
 import { GrowthGscSyncHandler } from '../modules/growth/gsc/gsc-sync.handler'
+import { HunterService } from '../modules/growth/prospect/hunter.service'
+import { ProspectHandler } from '../modules/growth/prospect/prospect.handler'
 import { MailEspBatchSendHandler } from '../modules/mail/delivery/esp-batch-send.handler'
 import { MailSmtpSendHandler } from '../modules/mail/delivery/smtp-send.handler'
 import { MailImapSyncHandler } from '../modules/mail/inbound/imap-sync.handler'
@@ -71,6 +73,8 @@ export class WorkerModule implements OnModuleInit {
     private readonly pimMediaFetchHandler: PimMediaFetchHandler,
     private readonly cmsDomainVerifyHandler: CmsDomainVerifyHandler,
     private readonly cmsSitePublishHandler: CmsSitePublishHandler,
+    private readonly hunterService: HunterService,
+    private readonly prospectHandler: ProspectHandler,
     private readonly growthAiGenerateHandler: GrowthAiGenerateHandler,
     private readonly growthGscSyncHandler: GrowthGscSyncHandler,
     private readonly crmAttachmentScanHandler: CrmAttachmentScanHandler,
@@ -92,6 +96,8 @@ export class WorkerModule implements OnModuleInit {
     this.registry.register(this.pimMediaFetchHandler)
     this.registry.register(this.cmsDomainVerifyHandler)
     this.registry.register(this.cmsSitePublishHandler)
+    this.registry.register(this.hunterService)
+    this.registry.register(this.prospectHandler)
     this.registry.register(this.growthAiGenerateHandler)
     this.registry.register(this.growthGscSyncHandler)
     this.registry.register(this.crmAttachmentScanHandler)

@@ -43,6 +43,14 @@ export default () => ({
     database: process.env.DB_DATABASE ?? 'tradeflow',
     synchronize: process.env.DB_SYNC === 'true',
   },
+  prospect: {
+    hunterKey: process.env.HUNTER_API_KEY ?? '',
+    hunterLimit: Number(process.env.PROSPECT_HUNTER_DAILY_CREDITS ?? 5),
+    tavilyKey: process.env.TAVILY_API_KEY ?? '',
+    importyetiKey: process.env.IMPORTYETI_API_KEY ?? '',
+    tavilyLimit: Number(process.env.PROSPECT_TAVILY_DAILY_CREDITS ?? 10),
+    importyetiLimit: Number(process.env.PROSPECT_IMPORTYETI_DAILY_CREDITS ?? 10),
+  },
   rateLimit: {
     // 滑动窗口默认阈值与窗口长度（毫秒），各接口可通过 @RateLimit 覆写
     limit: parseInt(process.env.RATE_LIMIT_MAX ?? '60', 10),

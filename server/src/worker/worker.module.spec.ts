@@ -14,6 +14,8 @@ import { CrmSlaCheckHandler } from '../modules/crm/routing/sla-check.handler'
 import { GrowthAiGenerateHandler } from '../modules/growth/ai/ai-generate.handler'
 import { GrowthModule } from '../modules/growth/growth.module'
 import { GrowthGscSyncHandler } from '../modules/growth/gsc/gsc-sync.handler'
+import { HunterService } from '../modules/growth/prospect/hunter.service'
+import { ProspectHandler } from '../modules/growth/prospect/prospect.handler'
 import { MailEspBatchSendHandler } from '../modules/mail/delivery/esp-batch-send.handler'
 import { MailSmtpSendHandler } from '../modules/mail/delivery/smtp-send.handler'
 import { MailImapSyncHandler } from '../modules/mail/inbound/imap-sync.handler'
@@ -33,6 +35,8 @@ describe('WorkerModule 装配契约', () => {
     [PimMediaFetchHandler, PimModule],
     [CmsDomainVerifyHandler, CmsModule],
     [CmsSitePublishHandler, CmsModule],
+    [HunterService, GrowthModule],
+    [ProspectHandler, GrowthModule],
     [GrowthAiGenerateHandler, GrowthModule],
     [GrowthGscSyncHandler, GrowthModule],
     [CrmAttachmentScanHandler, CrmModule],

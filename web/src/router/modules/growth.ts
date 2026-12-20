@@ -14,6 +14,12 @@ export const growthRoutes: RouteRecordRaw[] = [
     meta: { title: '增长运营', icon: 'operation' },
     children: [
       {
+        path: 'prospect',
+        name: 'GrowthProspect',
+        component: () => import('@/views/growth/prospect/index.vue'),
+        meta: { title: 'AI 获客中心', icon: 'online', permission: 'growth:prospect:query' },
+      },
+      {
         path: 'campaign',
         name: 'GrowthCampaign',
         component: () => import('@/views/growth/campaign/index.vue'),

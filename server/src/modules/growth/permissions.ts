@@ -2,7 +2,7 @@
  * 作者: Void
  * 创建: 2026-12-11
  *
- * 描述: 增长运营（growth）权限点代码注册表（共 12 项，接入方式见 docs/指南/新模块接入指南.md）
+ * 描述: 增长运营（growth）权限点代码注册表（共 18 项，接入方式见 docs/指南/新模块接入指南.md）
  */
 import type { PermissionPoint } from '../system/permissions'
 
@@ -10,6 +10,12 @@ import type { PermissionPoint } from '../system/permissions'
  * growth 模块权限点常量：Controller 与业务校验统一引用常量而非裸字符串。
  */
 export const GROWTH_PERMISSION_CODES = {
+  PROSPECT_HUNTER: 'growth:prospect:hunter',
+  PROSPECT_ACCEPT: 'growth:prospect:accept',
+  PROSPECT_QUERY: 'growth:prospect:query',
+  PROSPECT_RUN: 'growth:prospect:run',
+  PROSPECT_IMPORT: 'growth:prospect:import',
+  PROSPECT_REVIEW: 'growth:prospect:review',
   CAMPAIGN_QUERY: 'growth:campaign:query',
   CAMPAIGN_CREATE: 'growth:campaign:create',
   CAMPAIGN_UPDATE: 'growth:campaign:update',
@@ -27,8 +33,14 @@ export const GROWTH_PERMISSION_CODES = {
 /** growth 模块注册名（权限串首段须与之相等，注册表启动期校验） */
 export const GROWTH_MODULE_NAME = 'growth'
 
-/** growth 模块全量权限点清单（12 项） */
+/** growth 模块全量权限点清单（18 项） */
 export const GROWTH_PERMISSIONS: readonly PermissionPoint[] = [
+  { code: GROWTH_PERMISSION_CODES.PROSPECT_HUNTER, label: '采购联系人查询与邮箱验证（Hunter 扣点）' },
+  { code: GROWTH_PERMISSION_CODES.PROSPECT_ACCEPT, label: '潜客加入 CRM' },
+  { code: GROWTH_PERMISSION_CODES.PROSPECT_QUERY, label: '获客中心与采购证据查询' },
+  { code: GROWTH_PERMISSION_CODES.PROSPECT_RUN, label: '发起获客任务（含网页搜索扣点）' },
+  { code: GROWTH_PERMISSION_CODES.PROSPECT_IMPORT, label: '允许美国进口数据扣点' },
+  { code: GROWTH_PERMISSION_CODES.PROSPECT_REVIEW, label: '潜客审核与备注' },
   { code: GROWTH_PERMISSION_CODES.CAMPAIGN_QUERY, label: '推广活动与归因查询' },
   { code: GROWTH_PERMISSION_CODES.CAMPAIGN_CREATE, label: '推广活动与链接新增' },
   { code: GROWTH_PERMISSION_CODES.CAMPAIGN_UPDATE, label: '推广活动修改' },
