@@ -95,7 +95,8 @@ services:
   # 令牌与 server.env 的 AI_SANDBOX_TOKEN 同值（up.sh 首次生成随机）；server 侧未配置令牌 = 沙箱未启用（run_script 工具自动隐藏）
   sandbox:
     build:
-      context: ./sandbox
+      # 相对 compose 文件目录：沙箱资产在 deploy/sandbox/（与 UAT 编排同源）
+      context: ../sandbox
       dockerfile: Dockerfile
       args:
         # 国内构建机 apk 源提速（up.sh 已 export；手动构建不传则走官方源）
