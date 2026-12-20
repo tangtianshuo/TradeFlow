@@ -91,6 +91,10 @@ class SkillUpdateDto extends SkillToolsDto {
 }
 
 class SkillAssignDto {
+  @IsOptional()
+  @IsBoolean()
+  append?: boolean
+
   @IsUUID('all', { message: '员工 ID 格式不正确' })
   workerId: string
 
@@ -128,12 +132,12 @@ export class AiSkillController {
     return this.skillService.getToolCatalog()
   }
 
-  @ApiOperation({ summary: '全量重设员工技能装载' })
+  @ApiOperation({ summary: '重设或追加员工技能装载' })
   @OperateLog('AI员工', '技能装载')
   @RequirePermissions(AI_PERMISSION_CODES.SKILL_MANAGE)
   @Put('assign')
   async assign(@Body() dto: SkillAssignDto): Promise<void> {
-    await this.skillService.assign(dto.workerId, dto.skillIds)
+    await this.skillService.assign(dto.workerId, dto.skillIds, dto.append)
   }
 
   @ApiOperation({ summary: '技能详情（附装载员工数）' })

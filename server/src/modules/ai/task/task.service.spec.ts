@@ -77,8 +77,8 @@ describe('AiTaskService（状态机与派单入队）', () => {
     } as unknown as Repository<AiWorkerEntity>
 
     const dataSource = {
-      transaction: async <T>(work: (manager: { getRepository: (entity: unknown) => object }) => Promise<T>): Promise<T> =>
-        work({ getRepository: entity => entity === AiTaskEventEntity ? eventRepo : entity === AiApprovalEntity ? approvalRepo : taskRepo }),
+      transaction: async <T>(work: (manager: { query: unknown, getRepository: (entity: unknown) => object }) => Promise<T>): Promise<T> =>
+        work({ query: jest.fn(), getRepository: entity => entity === AiWorkerEntity ? workerRepo : entity === AiTaskEventEntity ? eventRepo : entity === AiApprovalEntity ? approvalRepo : taskRepo }),
     } as unknown as DataSource
 
     service = new AiTaskService(
@@ -100,7 +100,7 @@ describe('AiTaskService（状态机与派单入队）', () => {
     const input = outboxEnqueue.mock.calls[0]?.[0] as Record<string, unknown>
     expect(input.taskType).toBe('ai.task.dispatch')
     expect(input.idempotencyKey).toBe(`ai-task:${id}:run`)
-    expect(input.connectionKey).toBe(`ai-task:${id}`)
+    expect(input.connectionKey).toBe(`ai-worker:${WORKER_ID}`)
   })
 
   it('派单给停用员工时应拒绝', async () => {

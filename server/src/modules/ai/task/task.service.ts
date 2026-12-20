@@ -10,6 +10,7 @@ import type { EntityManager, Repository } from 'typeorm'
 import { In } from 'typeorm'
 import { DataSource } from 'typeorm'
 
+import { advancePlan, publishTaskState } from './task-progress'
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
 import { OutboxService } from '../../../worker/outbox.service'
@@ -152,7 +153,7 @@ export class AiTaskService {
         {
           taskType: AI_OUTBOX_TASKS.TASK_DISPATCH,
           idempotencyKey: `${AI_TASK_RUN_KEY_PREFIX}${task.id}:run`,
-          connectionKey: `ai-task:${task.id}`,
+          connectionKey: `ai-worker:${task.workerId}`,
           payload: { taskId: task.id, action: 'run' },
         },
         manager,
@@ -172,6 +173,7 @@ export class AiTaskService {
       await manager.getRepository(AiApprovalEntity).update({ taskId: task.id, status: AI_APPROVAL_STATUS.PENDING },
         { status: AI_APPROVAL_STATUS.CANCELLED, decidedAt: task.finishedAt })
       await this.appendEvent(task.id, { message: '任务已撤单' }, 'system', manager)
+      await this.recordState(task, manager)
 
       const childRepo = manager.getRepository(AiTaskEntity)
       const drafts = await childRepo.find({ where: { parentTaskId: task.id, status: AI_TASK_STATUS.DRAFT } })
@@ -197,7 +199,25 @@ export class AiTaskService {
       task.finishedAt = new Date()
       await manager.getRepository(AiTaskEntity).save(task)
       await this.appendEvent(id, { message }, 'error', manager)
+      await this.recordState(task, manager)
       return true
+    })
+  }
+
+  async recordState(task: AiTaskEntity, manager: EntityManager, approval?: AiApprovalEntity) {
+    await advancePlan(manager, this.outboxService, task)
+    await publishTaskState(manager, task, approval)
+  }
+
+  async complete(id: string, summary: string) {
+    await this.withLockedTask(id, async (task, manager) => {
+      if (task.status !== AI_TASK_STATUS.RUNNING)
+        throw businessError(AiErrorCode.TASK_STATUS_INVALID.message, { code: AiErrorCode.TASK_STATUS_INVALID })
+      task.status = AI_TASK_STATUS.COMPLETED
+      task.resultSummary = summary
+      task.finishedAt = new Date()
+      await manager.getRepository(AiTaskEntity).save(task)
+      await this.recordState(task, manager)
     })
   }
 

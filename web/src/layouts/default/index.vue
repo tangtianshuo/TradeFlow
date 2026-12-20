@@ -24,12 +24,12 @@
     </div>
 
     <!-- AI 助手悬浮球 + 会话侧边栏（全局浮层，权限内显示） -->
-    <AiFloatingOrb v-if="authStore.token" />
+    <AiFloatingOrb v-if="authStore.token && authStore.permissions.includes('ai:chat:query')" :key="assistant.session" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { watch } from 'vue'
+import { onBeforeUnmount, watch } from 'vue'
 
 import AiFloatingOrb from '@/components/AiAssistant/AiFloatingOrb.vue'
 import { useAssistantStore } from '@/stores/assistant'
@@ -46,15 +46,15 @@ const assistant = useAssistantStore()
 
 // 登录态与权限就绪后建立实时通道；登出断开
 watch(
-  () => [authStore.token, authStore.permissions.includes('ai:chat:query')] as const,
+  [() => authStore.token, () => authStore.permissions.includes('ai:chat:query')],
   ([token, allowed]) => {
+    assistant.disconnectStream()
     if (token && allowed)
-      assistant.connectStream()
-    else
-      assistant.disconnectStream()
+      void assistant.connectStream()
   },
   { immediate: true },
 )
+onBeforeUnmount(() => assistant.disconnectStream())
 </script>
 
 <style scoped>

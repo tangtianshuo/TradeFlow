@@ -132,58 +132,42 @@ export class AiSkillService {
     await this.skillRepository.softRemove(skill)
   }
 
-  /** 全量重设员工的技能装载（上限校验） */
-  async assign(workerId: string, skillIds: string[]): Promise<void> {
-    if (skillIds.length > MAX_SKILLS_PER_WORKER) {
-      throw businessError(`单员工技能上限 ${MAX_SKILLS_PER_WORKER} 个`, { code: AiErrorCode.MESSAGE_EMPTY })
-    }
-    const worker = await this.workerRepository.findOne({ where: { id: workerId } })
-    if (!worker) {
-      throw businessError(AiErrorCode.WORKER_NOT_EXISTS.message, { code: AiErrorCode.WORKER_NOT_EXISTS })
-    }
-    const skills = skillIds.length > 0
-      ? await this.skillRepository.find({ where: { id: In(skillIds), status: true } })
+  /** 在同一员工锁内合并和校验，避免并发分配覆盖或越过上限。 */
+  async assign(workerId: string, skillIds: string[], append = false): Promise<void> {
+    await this.workerRepository.manager.transaction(async (manager) => {
+      const worker = await manager.getRepository(AiWorkerEntity).findOne({ where: { id: workerId }, lock: { mode: 'pessimistic_write' } })
+      if (!worker)
+        throw businessError(AiErrorCode.WORKER_NOT_EXISTS.message, { code: AiErrorCode.WORKER_NOT_EXISTS })
+      const repo = manager.getRepository(AiWorkerSkillEntity)
+      const existing = await repo.find({ where: { workerId } })
+      const ids = [...new Set(skillIds)]
+      const missing = ids.filter(id => !existing.some(row => row.skillId === id))
+      if ((append ? existing.length + missing.length : ids.length) > MAX_SKILLS_PER_WORKER)
+        throw businessError('单员工技能上限 8 个', { code: AiErrorCode.MESSAGE_EMPTY })
+      if (ids.length && await manager.getRepository(AiSkillEntity).count({ where: { id: In(ids), status: true } }) !== ids.length)
+        throw businessError('含不存在或已停用的技能', { code: AiErrorCode.MESSAGE_EMPTY })
+      if (!append) {
+        const removed = existing.filter(row => !ids.includes(row.skillId)).map(row => row.id)
+        if (removed.length)
+          await repo.softDelete(removed)
+      }
+      const disabled = existing.filter(row => !row.enabled && ids.includes(row.skillId))
+      if (disabled.length)
+        await repo.update({ id: In(disabled.map(row => row.id)) }, { enabled: true })
+      if (missing.length)
+        await repo.insert(missing.map(skillId => ({ workerId, skillId, enabled: true })))
+    })
+  }
+
+  async getEnabledSkills(workerId: string) {
+    const relations = await this.workerSkillRepository.find({ where: { workerId, enabled: true } })
+    const skills = relations.length
+      ? await this.skillRepository.find({ where: { id: In(relations.map(row => row.skillId)), status: true } })
       : []
-    if (skills.length !== skillIds.length) {
-      throw businessError('含不存在或已停用的技能', { code: AiErrorCode.MESSAGE_EMPTY })
+    return {
+      instructions: skills.map(skill => '【技能：' + skill.title + '】\n' + skill.instructions),
+      toolHints: skills.filter(skill => skill.tools?.length).map(skill => '技能「' + skill.title + '」预计使用工具：' + skill.tools.join('、')),
     }
-
-    const existing = await this.workerSkillRepository.find({ where: { workerId } })
-    const existingMap = new Map(existing.map(row => [row.skillId, row]))
-    // 软删旧关系重建（简单可靠；技能分配是低频操作）
-    for (const row of existing) {
-      await this.workerSkillRepository.softRemove(row)
-    }
-    for (const skillId of skillIds) {
-      await this.workerSkillRepository.save(
-        this.workerSkillRepository.create({ workerId, skillId, enabled: true }),
-      )
-    }
-    void existingMap
-  }
-
-  /** 员工的启用技能说明书（agent-loop 注入 system prompt 用） */
-  async getEnabledInstructions(workerId: string): Promise<string[]> {
-    const relations = await this.workerSkillRepository.find({ where: { workerId, enabled: true } })
-    if (relations.length === 0)
-      return []
-    const skills = await this.skillRepository.find({
-      where: { id: In(relations.map(row => row.skillId)), status: true },
-    })
-    return skills.map(skill => `【技能：${skill.title}】\n${skill.instructions}`)
-  }
-
-  /** 员工启用技能的随挂工具提示（agent-loop 注入，帮助模型规划工具调用；仅声明不提权） */
-  async getEnabledToolHints(workerId: string): Promise<string[]> {
-    const relations = await this.workerSkillRepository.find({ where: { workerId, enabled: true } })
-    if (relations.length === 0)
-      return []
-    const skills = await this.skillRepository.find({
-      where: { id: In(relations.map(row => row.skillId)), status: true },
-    })
-    return skills
-      .filter(skill => Array.isArray(skill.tools) && skill.tools.length > 0)
-      .map(skill => `技能「${skill.title}」预计使用工具：${skill.tools.join('、')}`)
   }
 
   /** 随挂工具校验：去空白去重、上限钳制、白名单（工具目录）外拒绝（fail-fast 防静默失效） */

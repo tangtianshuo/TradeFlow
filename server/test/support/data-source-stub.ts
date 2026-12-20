@@ -24,12 +24,13 @@ export const dataSourceStub = {
 export function createDataSourceStub(
   transactionRepos: Map<abstract new (...args: never[]) => unknown, object>,
 ): typeof dataSourceStub & {
-  transaction: (cb: (manager: { getRepository: (target: unknown) => object }) => Promise<unknown>) => Promise<unknown>
+  transaction: (cb: (manager: { query: typeof dataSourceStub.query, getRepository: (target: unknown) => object }) => Promise<unknown>) => Promise<unknown>
 } {
   return {
     ...dataSourceStub,
-    transaction: async (cb: (manager: { getRepository: (target: unknown) => object }) => Promise<unknown>) =>
+    transaction: async (cb: (manager: { query: typeof dataSourceStub.query, getRepository: (target: unknown) => object }) => Promise<unknown>) =>
       cb({
+        query: dataSourceStub.query,
         getRepository: (target: unknown) => {
           const repo = transactionRepos.get(target as abstract new (...args: never[]) => unknown)
           if (!repo) {

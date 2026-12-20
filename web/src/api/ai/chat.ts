@@ -60,8 +60,8 @@ export async function getAiChatMessagesApi(conversationId: string, params: Parti
 }
 
 /** 发送消息（同步等待员工回复） */
-export async function sendAiChatMessageApi(conversationId: string, content: string): Promise<{ userMessage: AiChatMessageVO, reply: AiChatMessageVO | null }> {
-  const { data } = await http.post<{ userMessage: AiChatMessageVO, reply: AiChatMessageVO | null }>(`/ai/conversations/${conversationId}/messages`, { content })
+export async function sendAiChatMessageApi(conversationId: string, content: string, clientMessageId: string): Promise<{ userMessage: AiChatMessageVO, reply: AiChatMessageVO | null }> {
+  const { data } = await http.post<{ userMessage: AiChatMessageVO, reply: AiChatMessageVO | null }>(`/ai/conversations/${conversationId}/messages`, { content, clientMessageId }, { timeout: 130_000, handleNetworkError: true })
   return data!
 }
 

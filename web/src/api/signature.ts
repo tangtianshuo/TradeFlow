@@ -48,7 +48,7 @@ export function resolveSignPath(baseURL: string, url: string): string {
 }
 
 /** 浏览器原生安全随机数生成 32 位 hex nonce */
-function generateNonce(): string {
+export function generateNonce(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16))
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
 }

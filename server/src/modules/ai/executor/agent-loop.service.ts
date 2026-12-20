@@ -7,11 +7,14 @@
  */
 import { Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
+import { createHash } from 'node:crypto'
 import type { Repository } from 'typeorm'
 
 import { businessError } from '../../../common/exceptions/business-error'
 import {
   AI_APPROVAL_TIMEOUT_HOURS,
+  AI_SCRIPT_LANGUAGES,
+  AI_SCRIPT_TOOL_NAME,
   AI_TASK_STATUS,
   AI_TASK_STEP_LIMIT,
 } from '../ai.constants'
@@ -23,7 +26,6 @@ import { DeepseekClient } from './deepseek.client'
 import type { LoopMessage } from './deepseek.client'
 import { AiSandboxClient } from './sandbox/sandbox.client'
 import { AiApprovalService } from '../approval/approval.service'
-import { AiApprovalEntity } from '../entities/ai-approval.entity'
 import { AiTaskEntity } from '../entities/ai-task.entity'
 import { AiWorkerEntity } from '../entities/ai-worker.entity'
 import { AiErrorCode } from '../error-codes'
@@ -42,8 +44,6 @@ export class AgentLoopService {
     private readonly taskRepository: Repository<AiTaskEntity>,
     @InjectRepository(AiWorkerEntity)
     private readonly workerRepository: Repository<AiWorkerEntity>,
-    @InjectRepository(AiApprovalEntity)
-    private readonly approvalRepository: Repository<AiApprovalEntity>,
     private readonly client: DeepseekClient,
     private readonly toolRegistry: AiToolRegistry,
     private readonly budgetService: AiBudgetService,
@@ -107,9 +107,6 @@ export class AgentLoopService {
     if (!opts?.resume && task.orchestration && !task.parentTaskId) {
       const childCount = await this.orchestrator.planAndSpawn(task, worker)
       if (childCount > 0) {
-        await this.updateRunning(task.id, AI_TASK_STATUS.PLANNING, { status: AI_TASK_STATUS.RUNNING })
-        task.status = AI_TASK_STATUS.RUNNING
-        await this.taskService.appendEvent(task.id, { message: '父任务挂起，等待子任务串行执行' }, 'system')
         return { status: AI_TASK_STATUS.RUNNING }
       }
     }
@@ -127,30 +124,23 @@ export class AgentLoopService {
       const snapshot = approved?.actionSnapshot
       const approvedScript = typeof snapshot?.script === 'string' ? snapshot.script : ''
       if (approved && snapshot && approvedScript) {
-        const language = snapshot.language === 'node' ? 'node' : 'bash'
+        const language = AI_SCRIPT_LANGUAGES.find(item => item === snapshot.language)
+        if (!language || snapshot.scriptHash !== createHash('sha256').update(approvedScript).digest('hex'))
+          throw businessError('脚本审批快照无效')
+        await this.toolRegistry.checkAccess(worker.id, AI_SCRIPT_TOOL_NAME)
         const purpose = typeof snapshot.purpose === 'string' ? snapshot.purpose : ''
         await this.taskService.appendEvent(task.id, { message: '执行主人已批准的脚本' }, 'system')
-        let execResult: Record<string, unknown>
-        try {
-          const result = await this.sandboxClient.execute({
-            script: approvedScript,
-            language,
-            timeoutMs: this.sandboxClient.timeoutMs,
-          })
+        const result = await this.sandboxClient.execute({
+          script: approvedScript,
+          language,
+          timeoutMs: this.sandboxClient.timeoutMs,
+        }).catch(() => null)
+        // 消费记录写入失败不能当成沙箱未执行，否则可能重复执行脚本。
+        if (result)
           await this.approvalService.consumeApprovedScript(approved.id)
-          execResult = {
-            ok: result.exitCode === 0,
-            exitCode: result.exitCode,
-            stdout: result.stdout,
-            stderr: result.stderr,
-            durationMs: result.durationMs,
-            truncated: result.truncated,
-          }
-        }
-        catch {
-          // 沙箱不可用：审批保留（未兑现），恢复提示告知模型改走站内路线
-          execResult = { ok: false, error: '代码沙箱暂不可用，脚本未执行；请改用站内查询工具完成结论' }
-        }
+        const execResult = result
+          ? { ok: result.exitCode === 0, ...result }
+          : { ok: false, error: '代码沙箱暂不可用，脚本未执行；请改用站内查询工具完成结论' }
         await this.taskService.appendEvent(task.id, { tool: 'run_script', result: this.truncate(JSON.stringify(execResult)) }, 'tool_result')
         messages.push({
           role: 'user',
@@ -276,9 +266,7 @@ export class AgentLoopService {
   private async finish(task: AiTaskEntity, worker: AiWorkerEntity, summary: string): Promise<{ status: number }> {
     if (!task.requireApproval) {
       this.taskService.assertTransition(task.status, AI_TASK_STATUS.COMPLETED)
-      task.resultSummary = summary
-      task.finishedAt = new Date()
-      await this.updateRunning(task.id, AI_TASK_STATUS.RUNNING, { status: AI_TASK_STATUS.COMPLETED, resultSummary: summary, finishedAt: task.finishedAt })
+      await this.taskService.complete(task.id, summary)
       return { status: AI_TASK_STATUS.COMPLETED }
     }
 
@@ -293,10 +281,7 @@ export class AgentLoopService {
 
   /** 组装初始上下文：人设 + 启用技能（含随挂工具提示）+ 边界 + 目标与来源业务 */
   private async buildInitialMessages(task: AiTaskEntity, worker: AiWorkerEntity): Promise<LoopMessage[]> {
-    const [skills, toolHints] = await Promise.all([
-      this.skillService.getEnabledInstructions(worker.id),
-      this.skillService.getEnabledToolHints(worker.id),
-    ])
+    const { instructions: skills, toolHints } = await this.skillService.getEnabledSkills(worker.id)
     const boundary = [
       `你是外贸经营平台的 AI 员工「${worker.name}」。`,
       worker.roleDesc ? `职责：${worker.roleDesc}` : '',

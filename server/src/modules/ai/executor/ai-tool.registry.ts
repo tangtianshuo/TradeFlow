@@ -101,15 +101,22 @@ export class AiToolRegistry {
       .map(tool => ({
         spec: tool.spec,
         execute: async (args, ctx) => {
-          const live = await this.workers.executionAccess(workerId)
-          if (ctx.workerId !== workerId || !this.selectTool(tool.spec.name, live.codes, live.worker.enableCodeExec))
+          if (ctx.workerId !== workerId)
             throw businessError('工具授权已失效', { status: 403 })
-          const scope = await this.scopeService.getScopeContext(live.worker.ownerUserId)
-          if (!scope.hasValidScope)
-            throw businessError('主人数据权限已失效', { status: 403 })
+          const scope = await this.checkAccess(workerId, tool.spec.name)
           return tool.execute(args, { ...ctx, scope })
         },
       }))
+  }
+
+  async checkAccess(workerId: string, name: string) {
+    const live = await this.workers.executionAccess(workerId)
+    if (!this.selectTool(name, live.codes, live.worker.enableCodeExec))
+      throw businessError('工具授权已失效', { status: 403 })
+    const scope = await this.scopeService.getScopeContext(live.worker.ownerUserId)
+    if (!scope.hasValidScope)
+      throw businessError('主人数据权限已失效', { status: 403 })
+    return scope
   }
 
   /** 工具目录：可随技能挂载的查询工具（收尾恒可见与 run_script 门控工具不参与挂载） */
@@ -292,7 +299,7 @@ export class AiToolRegistry {
 
           // 已批准且未消费的同脚本（哈希匹配）→ 直接执行；审批兑现以「脚本实际进入沙箱」为准
           const scriptHash = createHash('sha256').update(script).digest('hex')
-          const approved = await this.approvals.findApprovedScript(ctx.taskId, scriptHash)
+          const approved = await this.approvals.findApprovedScript(ctx.taskId, scriptHash, language)
           if (approved) {
             let result
             try {

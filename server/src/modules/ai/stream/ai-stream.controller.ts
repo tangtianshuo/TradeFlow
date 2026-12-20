@@ -30,8 +30,10 @@ export class AiStreamController {
   @ApiOperation({ summary: 'SSE 订阅（票据即凭证）' })
   @Public()
   @Get()
-  subscribe(@Query('ticket') ticket: string, @Res() res: Response): void {
+  async subscribe(@Query('ticket') ticket: string, @Res() res: Response): Promise<void> {
     const userId = this.streamService.consumeTicket(ticket ?? '')
-    this.streamService.subscribe(userId, res)
+    await this.streamService.ensureListening()
+    if (!res.destroyed)
+      this.streamService.subscribe(userId, res)
   }
 }

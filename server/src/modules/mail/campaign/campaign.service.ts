@@ -6,7 +6,7 @@
  */
 import { Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import { DataSource, In } from 'typeorm'
+import { DataSource, In, Raw } from 'typeorm'
 import type { EntityManager } from 'typeorm'
 import type { Repository } from 'typeorm'
 
@@ -451,6 +451,7 @@ export class MailCampaignService {
       const targetStatus = mapEspEventToRecipientStatus(eventType)
       if (targetStatus !== null) {
         await this.projectRecipientStatus(manager, {
+          channelId: channel.id,
           espMessageId,
           email,
           targetStatus,
@@ -465,6 +466,7 @@ export class MailCampaignService {
 
   /** Webhook 投递结果投影：优先按 espMessageId 精确反查，缺失时按邮箱回退匹配待完成批次 */
   private async projectRecipientStatus(manager: EntityManager, input: {
+    channelId: string
     espMessageId: string | null
     email: string
     targetStatus: number
@@ -472,18 +474,21 @@ export class MailCampaignService {
     eventType: string
   }): Promise<void> {
     const recipients = manager.getRepository(MailCampaignRecipientEntity)
+    const sendId = Raw(column => `${column} IN (SELECT id FROM mail_campaign_send WHERE esp_channel_id = :channelId AND deleted_at IS NULL)`,
+      { channelId: input.channelId })
     let recipient: MailCampaignRecipientEntity | null = null
 
     if (input.espMessageId) {
       recipient = await recipients.findOne({
         lock: { mode: 'pessimistic_write' },
-        where: { espMessageId: input.espMessageId },
+        where: { sendId, espMessageId: input.espMessageId },
       })
     }
     if (!input.espMessageId && input.email) {
       recipient = await recipients.findOne({
         lock: { mode: 'pessimistic_write' },
         where: {
+          sendId,
           email: input.email,
           status: In([
             MAIL_CAMPAIGN_RECIPIENT_STATUS.PENDING,

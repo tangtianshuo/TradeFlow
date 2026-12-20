@@ -115,7 +115,7 @@ export class AiApprovalService {
             {
               taskType: AI_OUTBOX_TASKS.TASK_DISPATCH,
               idempotencyKey: `${AI_TASK_RUN_KEY_PREFIX}${task.id}:resume:${approval.id}`,
-              connectionKey: `ai-task:${task.id}`,
+              connectionKey: `ai-worker:${task.workerId}`,
               payload: { taskId: task.id, action: 'resume' },
             },
             manager,
@@ -148,16 +148,18 @@ export class AiApprovalService {
           ? (approved ? '脚本已批准，任务恢复执行' : '脚本被拒绝，任务已取消')
           : null,
       }, 'approval', manager)
+      await this.taskService.recordState(task, manager, approval)
     })
   }
 
   /** 查任务内已批准且未消费的脚本审批（脚本哈希匹配）：resume 后 run_script 再次调用时命中即执行。
    * 单任务审批单个位数，按 taskId+status 查后内存过滤快照字段，避免 jsonb 表达式查询 */
-  async findApprovedScript(taskId: string, scriptHash: string): Promise<AiApprovalEntity | null> {
+  async findApprovedScript(taskId: string, scriptHash: string, language: string): Promise<AiApprovalEntity | null> {
     const list = await this.approvalRepository.find({ where: { taskId, status: AI_APPROVAL_STATUS.APPROVED } })
     return list.find(item =>
       item.actionSnapshot?.kind === AI_APPROVAL_KIND_CODE_EXEC
       && item.actionSnapshot?.scriptHash === scriptHash
+      && item.actionSnapshot.language === language
       && !item.actionSnapshot?.consumedAt,
     ) ?? null
   }
@@ -200,6 +202,7 @@ export class AiApprovalService {
         }),
       )
       await this.taskService.appendEvent(taskId, { approvalId: approval.id, message: '产出待主人审批' }, 'system', manager)
+      await this.taskService.recordState(task, manager, approval)
       return approval.id
     })
   }
@@ -224,6 +227,7 @@ export class AiApprovalService {
         task.status = AI_TASK_STATUS.CANCELLED
         task.finishedAt = current.decidedAt
         await manager.getRepository(AiTaskEntity).save(task)
+        await this.taskService.recordState(task, manager, current)
         const summary = '审批超过 24 小时，任务已自动取消'
         await this.taskService.appendEvent(task.id, { approvalId: item.id, message: summary }, 'system', manager)
         const worker = await manager.getRepository(AiWorkerEntity).findOne({ where: { id: task.workerId } })

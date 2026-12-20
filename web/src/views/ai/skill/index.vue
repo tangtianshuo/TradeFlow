@@ -178,7 +178,7 @@
     </el-dialog>
 
     <!-- 分配弹窗 -->
-    <el-dialog v-model="assignVisible" title="分配给员工" width="480px" destroy-on-close>
+    <el-dialog v-model="assignVisible" title="追加技能到所选员工（保留原有技能）" width="480px" destroy-on-close>
       <el-checkbox-group v-model="assignForm.workerIds">
         <div v-for="worker in workerOptions" :key="worker.id" class="assign-row">
           <el-checkbox :value="worker.id" :label="worker.name" />
@@ -248,7 +248,7 @@ const draft = ref<{ name: string, title: string, description: string, instructio
 const generatorForm = reactive({ requirement: '' })
 
 const assignVisible = ref(false)
-const assignForm = reactive({ workerId: '', workerIds: [] as string[] })
+const assignForm = reactive({ workerIds: [] as string[] })
 const workerOptions = ref<AiWorkerVO[]>([])
 
 async function loadPage(): Promise<void> {
@@ -372,19 +372,15 @@ async function handleInstall(): Promise<void> {
 async function openAssign(row: AiSkillVO): Promise<void> {
   const result = await getAiWorkerPageApi({ pageNo: 1, pageSize: 100 })
   workerOptions.value = result.list
-  assignForm.workerId = ''
   assignForm.workerIds = []
   assignVisible.value = true
-  // 记录当前分配的技能所属行（分配弹窗按员工维度全量重设该技能的装载员工）
   assignTargetSkillId.value = row.id
-  // 回显：查哪些员工已装载该技能——M3 简化：由后端详情接口返回 workerCount，此处默认空选
-  void row
 }
 
 const assignTargetSkillId = ref('')
 
 async function handleAssign(): Promise<void> {
-  if (!assignTargetSkillId.value)
+  if (!assignTargetSkillId.value || !assignForm.workerIds.length)
     return
   // 逐员工把该技能加入其装载清单（M3 简化：仅添加，不清除既有）
   submitting.value = true

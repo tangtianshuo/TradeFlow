@@ -12,6 +12,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   MinLength,
 } from 'class-validator'
@@ -83,6 +84,11 @@ export class ConversationPageDto extends PageParamDto {
 export class MessagePageDto extends PageParamDto {}
 
 export class MessageSendDto {
+  @ApiPropertyOptional({ description: '客户端消息编号，重试沿用' })
+  @IsOptional()
+  @Matches(/^[a-f0-9]{32}$/)
+  clientMessageId?: string
+
   @ApiProperty({ description: '消息文本', minLength: 1, maxLength: 4000 })
   @IsString({ message: '消息内容必须为字符串' })
   @IsNotEmpty({ message: '消息内容不能为空' })

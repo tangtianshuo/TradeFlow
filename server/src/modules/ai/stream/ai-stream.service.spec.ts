@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from '@jest/globals'
+import { beforeEach, describe, expect, it, jest } from '@jest/globals'
 import type { Response } from 'express'
 
 import { AiStreamService } from './ai-stream.service'
@@ -8,13 +8,25 @@ describe('AiStreamService（票据与定向推送）', () => {
   let service: AiStreamService
 
   beforeEach(() => {
-    service = new AiStreamService()
+    service = new AiStreamService({} as never)
   })
 
   it('票据消费后应失效（一次性语义）', () => {
     const { ticket } = service.issueTicket('user-1')
     expect(service.consumeTicket(ticket)).toBe('user-1')
     expect(() => service.consumeTicket(ticket)).toThrow()
+  })
+
+  it('未消费的票据到期也会释放', () => {
+    jest.useFakeTimers()
+    try {
+      service.issueTicket('user')
+      jest.advanceTimersByTime(AI_STREAM_TICKET_TTL_MS)
+      expect((service as unknown as { tickets: Map<string, unknown> }).tickets.size).toBe(0)
+    }
+    finally {
+      jest.useRealTimers()
+    }
   })
 
   it('过期票据应拒绝（60s 有效期窗口）', () => {

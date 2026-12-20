@@ -62,7 +62,7 @@ export async function deleteAiSkillApi(id: string): Promise<void> {
 }
 
 export async function assignAiSkillApi(workerId: string, skillIds: string[]): Promise<void> {
-  await http.put<null>('/ai/skills/assign', { workerId, skillIds })
+  await http.put<null>('/ai/skills/assign', { workerId, skillIds, append: true })
 }
 
 export async function generateAiSkillApi(requirement: string): Promise<AiSkillDraft> {

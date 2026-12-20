@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals'
+import { createHash } from 'node:crypto'
 import type { Repository } from 'typeorm'
 
 import { AgentLoopService } from './agent-loop.service'
@@ -8,13 +9,13 @@ import type { AiTool } from './ai-tool.registry'
 import type { DeepseekClient } from './deepseek.client'
 import { AI_TASK_STATUS, AI_TASK_STEP_LIMIT } from '../ai.constants'
 import type { AiApprovalService } from '../approval/approval.service'
-import { AiApprovalEntity } from '../entities/ai-approval.entity'
 import { AiTaskEntity } from '../entities/ai-task.entity'
 import { AiWorkerEntity } from '../entities/ai-worker.entity'
 import { AiErrorCode } from '../error-codes'
 import type { AiSkillService } from '../skill/ai-skill.service'
 import type { AiTaskService } from '../task/task.service'
 
+const hash = (script: string) => createHash('sha256').update(script).digest('hex')
 const TASK_ID = '00000000-0000-4000-8000-000000005041'
 const WORKER_ID = '00000000-0000-4000-8000-000000005042'
 
@@ -71,6 +72,7 @@ function makeToolRegistry(lookupTool?: AiTool): AiToolRegistry {
   ]
   return {
     authorized: () => Promise.resolve(tools),
+    checkAccess: jest.fn(),
     get: (name: string) => tools.find(tool => tool.spec.name === name),
     specs: () => tools.map(tool => tool.spec),
   } as unknown as AiToolRegistry
@@ -92,7 +94,7 @@ describe('AgentLoopService（步进循环、熔断与审批冻结）', () => {
   let consumeApprovedScript: jest.Mock<AiApprovalService['consumeApprovedScript']>
   let sandboxExecute: jest.Mock<import('./sandbox/sandbox.client').AiSandboxClient['execute']>
   let chat: jest.Mock<DeepseekClient['chat']>
-  let skillServiceStub: { getEnabledInstructions: jest.Mock<() => Promise<string[]>>, getEnabledToolHints: jest.Mock<() => Promise<string[]>> }
+  let skillServiceStub: { getEnabledSkills: jest.Mock<AiSkillService['getEnabledSkills']> }
   let orchestratorStub: { planAndSpawn: jest.Mock<(task: AiTaskEntity, worker: AiWorkerEntity) => Promise<number>>, loadChildOutcomes: jest.Mock<(taskId: string) => Promise<AiTaskEntity[]>>, summarize: jest.Mock<(task: AiTaskEntity, worker: AiWorkerEntity, children: AiTaskEntity[]) => Promise<string>> }
 
   beforeEach(() => {
@@ -119,8 +121,7 @@ describe('AgentLoopService（步进循环、熔断与审批冻结）', () => {
     sandboxExecute = jest.fn(() => Promise.resolve({ exitCode: 0, stdout: 'sandbox-ok', stderr: '', durationMs: 5, truncated: false }))
     chat = jest.fn<DeepseekClient['chat']>()
     skillServiceStub = {
-      getEnabledInstructions: jest.fn(() => Promise.resolve([])),
-      getEnabledToolHints: jest.fn(() => Promise.resolve([])),
+      getEnabledSkills: jest.fn<AiSkillService['getEnabledSkills']>().mockResolvedValue({ instructions: [], toolHints: [] }),
     }
     orchestratorStub = {
       planAndSpawn: jest.fn(() => Promise.resolve(0)),
@@ -136,6 +137,11 @@ describe('AgentLoopService（步进循环、熔断与审批冻结）', () => {
     const taskService = {
       getExistsTask: jest.fn(() => Promise.resolve(task)),
       assertTransition: jest.fn(),
+      complete: (_id: string, summary: string) => {
+        task.resultSummary = summary
+        dbStatus = AI_TASK_STATUS.COMPLETED
+        return Promise.resolve()
+      },
       appendEvent,
     } as unknown as AiTaskService
     const approvalService = {
@@ -154,7 +160,6 @@ describe('AgentLoopService（步进循环、熔断与审批冻结）', () => {
       {
         findOne: jest.fn(() => Promise.resolve(buildWorker())),
       } as unknown as Repository<AiWorkerEntity>,
-      {} as Repository<AiApprovalEntity>,
       client,
       makeToolRegistry(),
       { run: (_worker: unknown, call: () => unknown) => call() } as unknown as AiBudgetService,
@@ -187,8 +192,10 @@ describe('AgentLoopService（步进循环、熔断与审批冻结）', () => {
       finishReason: 'stop',
       usage: { promptTokens: 10, completionTokens: 5 },
     })
-    skillServiceStub.getEnabledInstructions.mockResolvedValue(['【技能：跟单助手】\n说明书内容'])
-    skillServiceStub.getEnabledToolHints.mockResolvedValue(['技能「跟单助手」预计使用工具：query_orders、lookup_customers'])
+    skillServiceStub.getEnabledSkills.mockResolvedValue({
+      instructions: ['【技能：跟单助手】\n说明书内容'],
+      toolHints: ['技能「跟单助手」预计使用工具：query_orders、lookup_customers'],
+    })
     await service.run(TASK_ID)
     const messages = chat.mock.calls[0][1]
     const systemMessage = messages.find(message => message.role === 'system')
@@ -198,7 +205,10 @@ describe('AgentLoopService（步进循环、熔断与审批冻结）', () => {
 
   it('顶层编排任务领取后应分解为子任务树并挂起（不进入模型步进）', async () => {
     task.orchestration = true
-    orchestratorStub.planAndSpawn.mockResolvedValue(3)
+    orchestratorStub.planAndSpawn.mockImplementation(() => {
+      dbStatus = AI_TASK_STATUS.RUNNING
+      return Promise.resolve(3)
+    })
     const { status } = await service.run(TASK_ID)
     expect(status).toBe(AI_TASK_STATUS.RUNNING)
     expect(orchestratorStub.planAndSpawn).toHaveBeenCalledWith(task, expect.objectContaining({ id: WORKER_ID }))
@@ -335,7 +345,7 @@ describe('AgentLoopService（步进循环、熔断与审批冻结）', () => {
     dbStatus = AI_TASK_STATUS.RUNNING
     findLatestApprovedScript.mockImplementation(() => Promise.resolve({
       id: 'approval-77',
-      actionSnapshot: { kind: 'code_execution', script: 'echo "total=42"', scriptHash: 'h', language: 'bash', purpose: '汇总订单金额' },
+      actionSnapshot: { kind: 'code_execution', script: 'echo "total=42"', scriptHash: hash('echo "total=42"'), language: 'bash', purpose: '汇总订单金额' },
     } as never))
     chat.mockResolvedValue({
       content: '脚本统计完成：总计 42。',
@@ -355,6 +365,28 @@ describe('AgentLoopService（步进循环、熔断与审批冻结）', () => {
     const firstCall = chat.mock.calls[0]
     const messages = firstCall?.[1] as { role: string, content: string }[]
     expect(messages.some(message => message.content.includes('已由系统在沙箱中执行完毕'))).toBe(true)
+  })
+
+  it.each(['关闭代码执行', '员工停用', '数据权限失效', '快照不匹配'])('脚本获批后%s会阻止恢复执行，不消费审批', async (reason) => {
+    task.status = dbStatus = AI_TASK_STATUS.RUNNING
+    findLatestApprovedScript.mockResolvedValue({
+      id: 'approval',
+      actionSnapshot: { script: 'echo hi', scriptHash: reason === '快照不匹配' ? 'invalid' : hash('echo hi'), language: 'bash' },
+    } as never)
+    const registry = new AiToolRegistry(
+      {} as never, {} as never, {} as never, {} as never,
+      { executionAccess: () => {
+        if (reason === '员工停用')
+          throw new Error('员工停用')
+        return { worker: buildWorker({ enableCodeExec: reason !== '关闭代码执行' }), codes: new Set() }
+      } } as never,
+      { getScopeContext: () => ({ hasValidScope: reason !== '数据权限失效' }) } as never,
+      {} as never, { enabled: true } as never,
+    )
+    Object.assign(service, { toolRegistry: registry })
+    await expect(service.run(TASK_ID, { resume: true })).rejects.toThrow(/授权已失效|员工停用|数据权限已失效|审批快照无效/)
+    expect(sandboxExecute).not.toHaveBeenCalled()
+    expect(consumeApprovedScript).not.toHaveBeenCalled()
   })
 
   it('恢复模式无待执行脚本时不调沙箱直接重入推理', async () => {
@@ -377,7 +409,7 @@ describe('AgentLoopService（步进循环、熔断与审批冻结）', () => {
     dbStatus = AI_TASK_STATUS.RUNNING
     findLatestApprovedScript.mockImplementation(() => Promise.resolve({
       id: 'approval-78',
-      actionSnapshot: { kind: 'code_execution', script: 'echo hi', scriptHash: 'h', language: 'bash', purpose: '测试' },
+      actionSnapshot: { kind: 'code_execution', script: 'echo hi', scriptHash: hash('echo hi'), language: 'bash', purpose: '测试' },
     } as never))
     sandboxExecute.mockImplementation(() => Promise.reject(new Error('down')))
     chat.mockResolvedValue({

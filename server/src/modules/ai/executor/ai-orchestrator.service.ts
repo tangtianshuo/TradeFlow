@@ -19,6 +19,7 @@ import { AiWorkerEntity } from '../entities/ai-worker.entity'
 import { AiErrorCode } from '../error-codes'
 import type { LoopMessage } from './deepseek.client'
 import { AiSkillService } from '../skill/ai-skill.service'
+import { publishTaskState } from '../task/task-progress'
 import { AiTaskService } from '../task/task.service'
 
 /** 分解条目（规划 LLM 产出） */
@@ -38,13 +39,6 @@ function planSystemPrompt(workerName: string, roleDesc: string, skills: string[]
     '单步即可完成的任务不要强行分解（可以只返回 1 个子任务）。',
   ].filter(Boolean).join('\n')
 }
-
-/** 终态集合：子任务全部落定后父任务才能汇总 */
-const SETTLED_STATUSES: readonly number[] = [
-  AI_TASK_STATUS.COMPLETED,
-  AI_TASK_STATUS.FAILED,
-  AI_TASK_STATUS.CANCELLED,
-]
 
 @Injectable()
 export class AiOrchestratorService {
@@ -67,7 +61,7 @@ export class AiOrchestratorService {
   async planAndSpawn(task: AiTaskEntity, worker: AiWorkerEntity): Promise<number> {
     try {
       const modelConfig = await this.client.resolveModelConfig(worker.modelProviderId)
-      const skills = await this.skillService.getEnabledInstructions(worker.id)
+      const { instructions: skills } = await this.skillService.getEnabledSkills(worker.id)
       const messages: LoopMessage[] = [
         { role: 'system', content: planSystemPrompt(worker.name, worker.roleDesc, skills) },
         { role: 'user', content: `任务「${task.title}」：${task.goal}` },
@@ -81,8 +75,11 @@ export class AiOrchestratorService {
         return 0
       }
 
-      const children = await this.taskRepository.manager.transaction(async (manager) => {
+      return await this.taskRepository.manager.transaction(async (manager) => {
         const childRepo = manager.getRepository(AiTaskEntity)
+        const claimed = await childRepo.update({ id: task.id, status: AI_TASK_STATUS.PLANNING }, { status: AI_TASK_STATUS.RUNNING })
+        if (!claimed.affected)
+          throw businessError(AiErrorCode.TASK_STATUS_INVALID.message, { code: AiErrorCode.TASK_STATUS_INVALID })
         const created: AiTaskEntity[] = []
         for (const [index, item] of items.entries()) {
           created.push(await childRepo.save(childRepo.create({
@@ -104,16 +101,15 @@ export class AiOrchestratorService {
         await this.outboxService.enqueue({
           taskType: AI_OUTBOX_TASKS.TASK_DISPATCH,
           idempotencyKey: `${AI_TASK_RUN_KEY_PREFIX}${created[0].id}:run`,
-          connectionKey: `ai-task:${created[0].id}`,
+          connectionKey: `ai-worker:${task.workerId}`,
           payload: { taskId: created[0].id, action: 'run' },
         }, manager)
-        return created
+        await this.taskService.appendEvent(task.id, {
+          message: `任务已分解为 ${created.length} 个子任务，等待串行执行：\n${created.map(child => `${child.planOrder}. ${child.title}`).join('\n')}`,
+        }, 'system', manager)
+        await publishTaskState(manager, { ...task, status: AI_TASK_STATUS.RUNNING })
+        return created.length
       })
-
-      await this.taskService.appendEvent(task.id, {
-        message: `任务已分解为 ${children.length} 个子任务（串行执行）：\n${children.map(child => `${child.planOrder}. ${child.title}`).join('\n')}`,
-      }, 'system')
-      return children.length
     }
     catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
@@ -121,38 +117,6 @@ export class AiOrchestratorService {
       await this.taskService.appendEvent(task.id, { message: `任务分解失败（${message.slice(0, 60)}），回退直接执行` }, 'system')
       return 0
     }
-  }
-
-  /**
-   * 子任务终态唤醒链（handler 出口调用，幂等轻查询）：
-   * 还有未派发的草稿兄弟 → 入队下一个（串行）；全部终态 → 入队父任务汇总。
-   * 父任务非 RUNNING（被撤 / 失败）时不再推进。
-   */
-  async onChildSettled(childTaskId: string): Promise<void> {
-    const child = await this.taskRepository.findOne({ where: { id: childTaskId } })
-    if (!child?.parentTaskId)
-      return
-    const parent = await this.taskRepository.findOne({ where: { id: child.parentTaskId } })
-    if (parent?.status !== AI_TASK_STATUS.RUNNING)
-      return
-
-    const siblings = await this.taskRepository.find({
-      where: { parentTaskId: parent.id },
-      order: { planOrder: 'ASC' },
-    })
-    const next = siblings.find(item => item.status === AI_TASK_STATUS.DRAFT)
-    if (next) {
-      await this.enqueueChild(next)
-      return
-    }
-    if (siblings.some(item => !SETTLED_STATUSES.includes(item.status)))
-      return
-    await this.outboxService.enqueue({
-      taskType: AI_OUTBOX_TASKS.TASK_DISPATCH,
-      idempotencyKey: `${AI_TASK_RUN_KEY_PREFIX}${parent.id}:orchestrate`,
-      connectionKey: `ai-task:${parent.id}`,
-      payload: { taskId: parent.id, action: 'orchestrate' },
-    })
   }
 
   /** 子任务结果聚合（父任务汇总 prompt 输入，按计划序） */
@@ -169,7 +133,7 @@ export class AiOrchestratorService {
    */
   async summarize(task: AiTaskEntity, worker: AiWorkerEntity, children: AiTaskEntity[]): Promise<string> {
     const modelConfig = await this.client.resolveModelConfig(worker.modelProviderId)
-    const skills = await this.skillService.getEnabledInstructions(worker.id)
+    const { instructions: skills } = await this.skillService.getEnabledSkills(worker.id)
     const listing = children.map((child) => {
       const outcome = child.status === AI_TASK_STATUS.COMPLETED
         ? child.resultSummary ?? '（完成但未留摘要）'
@@ -220,16 +184,6 @@ export class AiOrchestratorService {
     catch {
       return []
     }
-  }
-
-  /** 入队子任务派发（子任务不经 taskService.create，由编排链独立入队） */
-  private async enqueueChild(child: AiTaskEntity): Promise<void> {
-    await this.outboxService.enqueue({
-      taskType: AI_OUTBOX_TASKS.TASK_DISPATCH,
-      idempotencyKey: `${AI_TASK_RUN_KEY_PREFIX}${child.id}:run`,
-      connectionKey: `ai-task:${child.id}`,
-      payload: { taskId: child.id, action: 'run' },
-    })
   }
 
   /** 分解 / 汇总的 token 计量回写（不进步数熔断，按状态条件更新防并发覆盖） */

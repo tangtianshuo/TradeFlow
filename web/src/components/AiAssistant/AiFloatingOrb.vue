@@ -16,7 +16,7 @@
       :style="{ ...orbStyle, ...bubbleAnchorStyle }"
       role="button"
       aria-label="AI 助手"
-      @click="expand"
+      @click="expand()"
       @pointerdown="onDragStart"
     >
       <span v-if="orbState === 'running'" class="orb-ring" />
@@ -47,7 +47,7 @@
         :key="bubble.id"
         class="orb-bubble"
         role="button"
-        @click="openPanelAt(bubble.conversationId)"
+        @click="expand(bubble.conversationId)"
       >
         <span class="bubble-dot" />
         <span class="bubble-text">{{ bubble.summary }}</span>
@@ -132,11 +132,18 @@
           <template v-for="message in store.messages" :key="message.id">
             <div v-if="message.contentType === 2" class="approval-card">
               <div class="approval-title">
-                产出待审批
+                {{ message.content.text }}
               </div>
-              <pre class="approval-body">{{ messageText(message) }}</pre>
+              <RouterLink
+                v-if="message.content.kind === 'code_execution' && message.taskRef"
+                :to="{ name: 'AiTaskDetail', params: { id: message.taskRef } }"
+                @click="store.closePanel()"
+              >
+                {{ approvalStatusOf(message) === 0 && canHandleApproval ? '查看完整脚本并审批' : '查看任务详情' }}
+              </RouterLink>
+              <pre v-else class="approval-body">{{ messageText(message) }}</pre>
               <div
-                v-if="canHandleApproval && approvalStatusOf(message) === 0"
+                v-if="canHandleApproval && message.content.kind === 'task_report' && approvalStatusOf(message) === 0"
                 class="approval-actions"
               >
                 <button class="approval-btn approve" @click="decideApproval(message)">
@@ -147,7 +154,7 @@
                 </button>
               </div>
               <div v-else-if="approvalStatusOf(message) !== 0" class="approval-state">
-                {{ approvalStatusOf(message) === 1 ? '已批准' : approvalStatusOf(message) === 2 ? '已拒绝' : '已处理' }}
+                {{ approvalLabels[approvalStatusOf(message)] ?? '状态未知' }}
               </div>
             </div>
             <div v-else class="message-row" :class="`sender-${message.senderType}`">
@@ -178,31 +185,32 @@
 
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { storeToRefs } from 'pinia'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
 import { handleAiApprovalApi } from '@/api/ai/approval'
 import { createAiConversationApi, createAiGroupConversationApi } from '@/api/ai/chat'
 import type { AiChatMessageVO } from '@/api/ai/chat'
-import { getAiTaskDetailApi } from '@/api/ai/task'
 import type { AiWorkerVO } from '@/api/ai/worker'
 import { getAiWorkerPageApi } from '@/api/ai/worker'
+import { ApiError } from '@/api/http'
 import { useAssistantStore, type OrbState } from '@/stores/assistant'
 import { useAuthStore } from '@/stores/auth'
 
 const ORB_POS_KEY = 'AI_ORB_POS'
 
 const store = useAssistantStore()
+const session = store.session
 const authStore = useAuthStore()
 
 const orbRef = ref<HTMLElement>()
 const panelRef = ref<HTMLElement>()
 const threadRef = ref<HTMLElement>()
-const activeId = ref('')
+const { activeConversationId: activeId } = storeToRefs(store)
 const draft = ref('')
 const groupMode = ref(false)
 const pickedWorkers = ref<string[]>([])
-/** 审批决议状态缓存（消息 id → 状态） */
-const approvalStates = ref<Record<string, number>>({})
+watch(activeId, () => { draft.value = '' })
 /** 收起动效进行中标记（动画结束才真正隐藏面板） */
 const collapsing = ref(false)
 const panelAnimStyle = ref<Record<string, string>>({})
@@ -244,11 +252,11 @@ function persistOrbPos(): void {
 }
 
 /** 展开：FLIP——面板从球体 rect 过渡到目标 rect */
-async function expand(): Promise<void> {
+async function expand(conversationId?: string): Promise<void> {
   if (dragging.value)
     return
   const orbRect = orbRef.value?.getBoundingClientRect()
-  store.openPanel(activeId.value || undefined)
+  store.openPanel(conversationId ?? activeId.value)
   await nextTick()
   const panelRect = panelRef.value?.getBoundingClientRect()
   if (!orbRect || !panelRect) {
@@ -299,16 +307,7 @@ function onPanelTransitionEnd(): void {
   store.closePanel()
 }
 
-async function openPanelAt(conversationId?: string): Promise<void> {
-  if (conversationId) {
-    activeId.value = conversationId
-    await store.loadMessages(conversationId)
-  }
-  await expand()
-}
-
 async function openConversation(conversationId: string): Promise<void> {
-  activeId.value = conversationId
   await store.loadMessages(conversationId)
   scrollThread()
 }
@@ -321,12 +320,12 @@ async function loadWorkers(): Promise<void> {
 async function startConversation(workerId: string): Promise<void> {
   try {
     const conversation = await createAiConversationApi(workerId)
+    if (session !== store.session)
+      return
     groupMode.value = false
     pickedWorkers.value = []
     showWorkerPicker.value = false
-    activeId.value = conversation.id
-    await store.loadConversations()
-    await store.loadMessages(conversation.id)
+    await Promise.all([store.loadConversations(), store.loadMessages(conversation.id)])
   }
   catch {
     ElMessage.error('创建会话失败')
@@ -337,13 +336,18 @@ async function submit(): Promise<void> {
   const text = draft.value.trim()
   if (!text || store.sending || !activeId.value)
     return
+  const id = activeId.value
   draft.value = ''
   try {
-    await store.sendMessage(activeId.value, text)
+    await store.sendMessage(id, text)
   }
-  catch {
-    draft.value = text
-    ElMessage.error('发送失败，请重试')
+  catch (err) {
+    if (session !== store.session || activeId.value !== id)
+      return
+    if (!draft.value)
+      draft.value = text
+    if (err instanceof ApiError && err.code === -1)
+      ElMessage.warning('发送状态未确认，请核对会话后重试')
   }
   await nextTick()
   scrollThread()
@@ -356,7 +360,7 @@ function scrollThread(): void {
 function messageText(message: AiChatMessageVO): string {
   if (message.contentType === 2) {
     const snapshot = typeof message.content['resultSummary'] === 'string' ? message.content['resultSummary'] : ''
-    return snapshot || '（产出待审批）'
+    return snapshot || '（无产出摘要）'
   }
   if (message.contentType === 1) {
     const parts = [message.content['title'], message.content['workerName']]
@@ -367,28 +371,29 @@ function messageText(message: AiChatMessageVO): string {
   return typeof message.content['text'] === 'string' ? message.content['text'] : ''
 }
 
+const approvalLabels = ['待审批', '已批准', '已拒绝', '已取消', '已过期']
 const canHandleApproval = computed(() => authStore.permissions.includes('ai:approval:handle'))
 
 function approvalStatusOf(message: AiChatMessageVO): number {
-  return approvalStates.value[message.id] ?? 0
+  return Number(message.content.approvalStatus ?? -1)
 }
 
 async function decideApproval(message: AiChatMessageVO, approve = true): Promise<void> {
-  if (!message.taskRef)
+  const approvalId = message.content.approvalId
+  if (typeof approvalId !== 'string' || message.content.kind !== 'task_report')
     return
+  const id = activeId.value
   try {
-    const detail = await getAiTaskDetailApi(message.taskRef)
-    const pending = detail.approvals.find(item => item.status === 0)
-    if (!pending) {
-      approvalStates.value[message.id] = 3
-      return
-    }
-    await handleAiApprovalApi(pending.id, { action: approve ? 'approve' : 'reject' })
-    approvalStates.value[message.id] = approve ? 1 : 2
-    ElMessage.success(approve ? '已批准' : '已拒绝')
+    await handleAiApprovalApi(approvalId, { action: approve ? 'approve' : 'reject' })
+    if (session === store.session)
+      ElMessage.success(approve ? '已批准' : '已拒绝')
   }
   catch {
-    ElMessage.error('审批操作失败')
+    // 请求层已提示失败，仍需刷新其他窗口可能已处理的审批。
+  }
+  finally {
+    if (session === store.session && activeId.value === id)
+      await store.loadMessages(id)
   }
 }
 
@@ -401,12 +406,12 @@ function togglePick(workerId: string): void {
 async function createGroup(): Promise<void> {
   try {
     const conversation = await createAiGroupConversationApi('', pickedWorkers.value)
+    if (session !== store.session)
+      return
     groupMode.value = false
     pickedWorkers.value = []
     showWorkerPicker.value = false
-    activeId.value = conversation.id
-    await store.loadConversations()
-    await store.loadMessages(conversation.id)
+    await Promise.all([store.loadConversations(), store.loadMessages(conversation.id)])
   }
   catch {
     ElMessage.error('创建群聊失败')
@@ -457,15 +462,8 @@ function onDragStart(event: PointerEvent): void {
 }
 
 onMounted(() => {
-  // 登录态 + 会话权限 → 建立实时通道
-  if (authStore.token && authStore.permissions.includes('ai:chat:query')) {
-    store.connectStream()
+  if (authStore.permissions.includes('ai:worker:query'))
     void loadWorkers()
-  }
-})
-
-onBeforeUnmount(() => {
-  store.disconnectStream()
 })
 </script>
 

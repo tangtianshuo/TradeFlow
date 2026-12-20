@@ -3,7 +3,8 @@ import { DataSource } from 'typeorm'
 import type { Repository } from 'typeorm'
 
 import { AiChatService } from './chat.service'
-import { AI_CONVERSATION_TYPE, AI_MEMBER_TYPE } from '../ai.constants'
+import { AI_CONVERSATION_TYPE, AI_MEMBER_TYPE, AI_MESSAGE_CONTENT_TYPE, AI_TASK_STATUS } from '../ai.constants'
+import { AiApprovalEntity } from '../entities/ai-approval.entity'
 import { AiConversationMemberEntity } from '../entities/ai-conversation-member.entity'
 import { AiConversationEntity } from '../entities/ai-conversation.entity'
 import { AiMessageEntity } from '../entities/ai-message.entity'
@@ -11,7 +12,7 @@ import { AiTaskEntity } from '../entities/ai-task.entity'
 import { AiWorkerEntity } from '../entities/ai-worker.entity'
 import { AiErrorCode } from '../error-codes'
 import type { LightChatService } from '../executor/light-chat.service'
-import type { AiStreamService } from '../stream/ai-stream.service'
+import { publishTaskState } from '../task/task-progress'
 
 const OWNER_ID = '00000000-0000-4000-8000-000000007001'
 const WORKER_ID = '00000000-0000-4000-8000-000000007002'
@@ -29,13 +30,14 @@ function buildConversation(): AiConversationEntity {
 
 describe('AiChatService（单聊会话与消息）', () => {
   let service: AiChatService
+  let dataSource: DataSource
   let conversations: AiConversationEntity[]
   let members: { conversationId: string, memberType: number, memberId: string }[]
   interface MessageRow { id?: string, conversationId: string, seq: number, content: Record<string, unknown>, senderType: number, senderId: string | null, tokenInput: number, tokenOutput: number, createTime: Date, updateTime: Date }
   let messages: MessageRow[]
   let workerEnabled: boolean
   let lightReply: jest.Mock<(worker: unknown, text: string) => Promise<{ text: string, tokenInput: number, tokenOutput: number }>>
-  let published: { userId: string, summary: string }[]
+  let published: { userId: string, event: { summary: string } }[]
   let tasks: { id?: string }[]
 
   beforeEach(() => {
@@ -49,7 +51,7 @@ describe('AiChatService（单聊会话与消息）', () => {
 
     const conversationRepo = {
       findOne: jest.fn((criteria: { where: { id: string, ownerUserId: string } }) =>
-        Promise.resolve(conversations.find(c => c.id === criteria.where.id && c.ownerUserId === criteria.where.ownerUserId) ?? null)),
+        Promise.resolve(conversations.find(c => c.id === criteria.where.id && (!criteria.where.ownerUserId || c.ownerUserId === criteria.where.ownerUserId)) ?? null)),
       find: jest.fn((criteria: { where: { id?: unknown, ownerUserId: string, type: number } }) => {
         let rows = conversations.filter(c => c.ownerUserId === criteria.where.ownerUserId && c.type === criteria.where.type)
         const ids = criteria.where.id
@@ -100,6 +102,8 @@ describe('AiChatService（单聊会话与消息）', () => {
     } as unknown as Repository<never>
 
     const messageRepo = {
+      findOne: ({ where }: { where: { conversationId: string, content: { value: { clientMessageId: string } } } }) =>
+        Promise.resolve(messages.find(m => m.conversationId === where.conversationId && m.content.clientMessageId === where.content.value.clientMessageId)),
       find: jest.fn((criteria: { where: { conversationId: string }, order?: unknown, skip?: number, take?: number }) => {
         let rows = messages.filter(m => m.conversationId === criteria.where.conversationId)
         rows.sort((a, b) => b.seq - a.seq)
@@ -137,10 +141,12 @@ describe('AiChatService（单聊会话与消息）', () => {
       [AiConversationEntity, conversationRepo],
       [AiConversationMemberEntity, memberRepo],
       [AiMessageEntity, messageRepo],
+      [AiWorkerEntity, workerRepo],
     ])
-    const dataSource = {
-      transaction: async <T>(work: (manager: { getRepository: (target: unknown) => object }) => Promise<T>): Promise<T> =>
+    dataSource = {
+      transaction: async <T>(work: (manager: { query: unknown, getRepository: (target: unknown) => object }) => Promise<T>): Promise<T> =>
         work({
+          query: (_sql: string, args: string[]) => published.push(JSON.parse(args[0]) as { userId: string, event: { summary: string } }),
           getRepository: (target: unknown) => {
             const repo = txRepos.get(target)
             if (!repo)
@@ -150,11 +156,6 @@ describe('AiChatService（单聊会话与消息）', () => {
         }),
     } as unknown as DataSource
 
-    const streamService = {
-      publish: jest.fn((userId: string, event: { summary: string }) => {
-        published.push({ userId, summary: event.summary })
-      }),
-    } as unknown as AiStreamService
     const lightChatService = { reply: lightReply } as unknown as LightChatService
 
     const taskRepoStub = {
@@ -165,6 +166,7 @@ describe('AiChatService（单聊会话与消息）', () => {
       }),
       create: (entity: Partial<unknown>) => ({ ...(entity as object) }),
     } as unknown as Repository<AiTaskEntity>
+    txRepos.set(AiTaskEntity, taskRepoStub)
     const outboxService = {
       enqueue: jest.fn(() => Promise.resolve({ task: {}, deduplicated: false })),
     } as unknown as never
@@ -183,11 +185,9 @@ describe('AiChatService（单聊会话与消息）', () => {
       memberRepo as unknown as Repository<AiConversationMemberEntity>,
       messageRepo,
       workerRepo,
-      taskRepoStub,
       outboxService,
       routerAgentService,
       lightChatService,
-      streamService,
       dataSource,
     )
   })
@@ -227,6 +227,47 @@ describe('AiChatService（单聊会话与消息）', () => {
     const workerMessage = messages.find(m => m.senderType === 1)
     expect(workerMessage?.tokenInput).toBe(100)
     expect(published.length).toBe(2)
+  })
+
+  it('同会话使用同一消息编号重试不会再次调用模型', async () => {
+    conversations.push(buildConversation())
+    members.push({ conversationId: CONV_ID, memberType: AI_MEMBER_TYPE.WORKER, memberId: WORKER_ID })
+    const dto = { content: '你好', clientMessageId: 'a'.repeat(32) }
+    const first = await service.sendMessage(CONV_ID, dto, OWNER_ID)
+    const retry = await service.sendMessage(CONV_ID, dto, OWNER_ID)
+    expect(retry.userMessage.id).toBe(first.userMessage.id)
+    expect(lightReply).toHaveBeenCalledTimes(1)
+    expect(messages).toHaveLength(2)
+  })
+
+  it('群聊重试仅生成一张任务卡，待审批时展示快照，完成后回贴结果', async () => {
+    conversations.push(Object.assign(buildConversation(), { type: AI_CONVERSATION_TYPE.GROUP }))
+    members.push({ conversationId: CONV_ID, memberType: AI_MEMBER_TYPE.WORKER, memberId: WORKER_ID })
+    const dto = { content: '起草回复', clientMessageId: 'a'.repeat(32) }
+    const first = await service.sendMessage(CONV_ID, dto, OWNER_ID)
+    const retry = await service.sendMessage(CONV_ID, dto, OWNER_ID)
+    expect(retry.userMessage.id).toBe(first.userMessage.id)
+    expect(tasks).toHaveLength(1)
+    expect(messages).toHaveLength(3)
+    expect(messages[2]).toMatchObject({ contentType: AI_MESSAGE_CONTENT_TYPE.TASK_CARD, taskRef: 'task-1' })
+
+    const task = Object.assign(new AiTaskEntity(), tasks[0])
+    task.status = AI_TASK_STATUS.AWAITING_APPROVAL
+    const approval = new AiApprovalEntity()
+    approval.id = 'approval-1'
+    approval.actionSnapshot = { kind: 'task_report', resultSummary: '回复全文' }
+    await dataSource.transaction(manager => publishTaskState(manager, task, approval))
+    expect(messages[3]).toMatchObject({
+      contentType: AI_MESSAGE_CONTENT_TYPE.APPROVAL, taskRef: task.id,
+      content: { approvalId: approval.id, ...approval.actionSnapshot },
+    })
+    task.status = AI_TASK_STATUS.COMPLETED
+    task.resultSummary = '回复全文'
+    await dataSource.transaction(manager => publishTaskState(manager, task))
+    expect(messages[4]).toMatchObject({
+      contentType: AI_MESSAGE_CONTENT_TYPE.TEXT, taskRef: task.id,
+      content: { text: expect.stringContaining('回复全文') },
+    })
   })
 
   it('轻对话失败应落系统提示消息（通道保持可读）', async () => {

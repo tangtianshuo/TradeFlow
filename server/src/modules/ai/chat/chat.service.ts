@@ -6,7 +6,7 @@
  */
 import { Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import { DataSource, In } from 'typeorm'
+import { DataSource, In, JsonContains } from 'typeorm'
 import type { Repository } from 'typeorm'
 
 import { businessError } from '../../../common/exceptions/business-error'
@@ -21,6 +21,8 @@ import {
   AI_TASK_TRIGGER,
 } from '../ai.constants'
 import { AI_OUTBOX_TASKS, AI_TASK_RUN_KEY_PREFIX } from '../ai.constants'
+import { writeMessage } from './write-message'
+import { AiApprovalEntity } from '../entities/ai-approval.entity'
 import { AiConversationMemberEntity } from '../entities/ai-conversation-member.entity'
 import { AiConversationEntity } from '../entities/ai-conversation.entity'
 import { AiMessageEntity } from '../entities/ai-message.entity'
@@ -29,7 +31,6 @@ import { AiWorkerEntity } from '../entities/ai-worker.entity'
 import { AiErrorCode } from '../error-codes'
 import { LightChatService } from '../executor/light-chat.service'
 import { RouterAgentService } from '../executor/router-agent.service'
-import { AiStreamService } from '../stream/ai-stream.service'
 import type { ConversationCreateDto, ConversationPageDto, ConversationVo, MessageSendDto } from './dto/chat.dto'
 
 @Injectable()
@@ -43,12 +44,9 @@ export class AiChatService {
     private readonly messageRepository: Repository<AiMessageEntity>,
     @InjectRepository(AiWorkerEntity)
     private readonly workerRepository: Repository<AiWorkerEntity>,
-    @InjectRepository(AiTaskEntity)
-    private readonly taskRepository: Repository<AiTaskEntity>,
     private readonly outboxService: OutboxService,
     private readonly routerAgentService: RouterAgentService,
     private readonly lightChatService: LightChatService,
-    private readonly streamService: AiStreamService,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -142,6 +140,17 @@ export class AiChatService {
       skip: (pageNo - 1) * pageSize,
       take: pageSize,
     })
+    const approvalIds = list.flatMap(row => typeof row.content.approvalId === 'string' ? [row.content.approvalId] : [])
+    if (approvalIds.length) {
+      const approvals = await this.dataSource.getRepository(AiApprovalEntity).find({
+        where: { id: In(approvalIds) }, select: { id: true, status: true },
+      })
+      const states = new Map(approvals.map(row => [row.id, row.status]))
+      for (const row of list) {
+        if (typeof row.content.approvalId === 'string')
+          row.content.approvalStatus = states.get(row.content.approvalId) ?? -1
+      }
+    }
     return { list: list.map(message => this.toMessageVo(message)), total }
   }
 
@@ -149,21 +158,19 @@ export class AiChatService {
   async sendMessage(conversationId: string, dto: MessageSendDto, operatorId: string): Promise<{ userMessage: Record<string, unknown>, reply: Record<string, unknown> | null }> {
     const conversation = await this.getOwnedConversation(conversationId, operatorId)
 
-    if (conversation.type === AI_CONVERSATION_TYPE.GROUP) {
-      return this.sendGroupMessage(conversation, dto.content, operatorId)
-    }
+    if (conversation.type === AI_CONVERSATION_TYPE.GROUP)
+      return this.sendGroupMessage(conversation, dto, operatorId)
 
     const worker = await this.loadSingleWorker(conversation.id)
-    if (!worker?.status || worker.ownerUserId !== operatorId) {
+    if (!worker?.status || worker.ownerUserId !== operatorId)
       throw businessError(AiErrorCode.CONVERSATION_WORKER_INVALID.message, { code: AiErrorCode.CONVERSATION_WORKER_INVALID })
-    }
 
-    const userMessage = await this.appendMessage(conversation, {
-      senderType: AI_MESSAGE_SENDER.USER,
-      senderId: operatorId,
-      contentType: AI_MESSAGE_CONTENT_TYPE.TEXT,
-      content: { text: dto.content },
-    })
+    const { message: userMessage, duplicate } = await this.dataSource.transaction(manager => writeMessage(manager, conversation.id, {
+      senderType: AI_MESSAGE_SENDER.USER, senderId: operatorId, contentType: AI_MESSAGE_CONTENT_TYPE.TEXT,
+      content: { text: dto.content, clientMessageId: dto.clientMessageId },
+    }))
+    if (duplicate)
+      return { userMessage: this.toMessageVo(userMessage), reply: null }
 
     // 轻对话直答（同步等待；失败落系统提示消息而非抛错——消息通道保持可读）
     let reply: Record<string, unknown> | null = null
@@ -191,20 +198,22 @@ export class AiChatService {
 
   /**
    * 群聊发送：路由决策（@ 提及直采 / LLM / 降级）→ 建 ai_task（Outbox 同事务入队）→
-   * 群内贴路由通知与任务卡片。任务异步执行，结果由终态回贴（appendTaskOutcome）。
+   * 群内贴路由通知与任务卡片。任务异步执行，结果由终态回贴。
    */
-  private async sendGroupMessage(conversation: AiConversationEntity, userText: string, operatorId: string): Promise<{ userMessage: Record<string, unknown>, reply: null }> {
+  private async sendGroupMessage(conversation: AiConversationEntity, dto: MessageSendDto, operatorId: string): Promise<{ userMessage: Record<string, unknown>, reply: null }> {
+    const { content: userText, clientMessageId } = dto
+    if (clientMessageId) {
+      const existing = await this.messageRepository.findOne({ where: { conversationId: conversation.id, content: JsonContains({ clientMessageId }) } })
+      if (existing) {
+        if (existing.content.text !== userText)
+          throw businessError('同一消息编号不可重复用于不同内容')
+        return { userMessage: this.toMessageVo(existing), reply: null }
+      }
+    }
     const workerMembers = await this.loadGroupWorkers(conversation.id)
     if (workerMembers.length === 0) {
       throw businessError(AiErrorCode.CONVERSATION_GROUP_MEMBER_INVALID.message, { code: AiErrorCode.CONVERSATION_GROUP_MEMBER_INVALID })
     }
-
-    const userMessage = await this.appendMessage(conversation, {
-      senderType: AI_MESSAGE_SENDER.USER,
-      senderId: operatorId,
-      contentType: AI_MESSAGE_CONTENT_TYPE.TEXT,
-      content: { text: userText },
-    })
 
     const recentRows = await this.messageRepository.find({
       where: { conversationId: conversation.id },
@@ -218,15 +227,21 @@ export class AiChatService {
     const decision = await this.routerAgentService.route({ members: workerMembers, userText, recent })
 
     const names = decision.assignees.map(worker => worker.name).join('、')
-    await this.appendMessage(conversation, {
-      senderType: AI_MESSAGE_SENDER.ROUTER,
-      senderId: null,
-      contentType: AI_MESSAGE_CONTENT_TYPE.TEXT,
-      content: { text: `🗂 ${decision.rationale || '已路由'}——已派单：${names}` },
-    })
-
-    for (const worker of decision.assignees) {
-      const task = await this.dataSource.transaction(async (manager) => {
+    return this.dataSource.transaction(async (manager) => {
+      const { message, duplicate } = await writeMessage(manager, conversation.id, {
+        senderType: AI_MESSAGE_SENDER.USER, senderId: operatorId, contentType: AI_MESSAGE_CONTENT_TYPE.TEXT,
+        content: { text: userText, clientMessageId },
+      })
+      const result = { userMessage: this.toMessageVo(message), reply: null }
+      if (duplicate)
+        return result
+      await writeMessage(manager, conversation.id, {
+        senderType: AI_MESSAGE_SENDER.ROUTER,
+        senderId: null,
+        contentType: AI_MESSAGE_CONTENT_TYPE.TEXT,
+        content: { text: `🗂 ${decision.rationale || '已路由'}——已派单：${names}` },
+      })
+      for (const worker of decision.assignees) {
         const taskRepo = manager.getRepository(AiTaskEntity)
         const created = await taskRepo.save(
           taskRepo.create({
@@ -247,52 +262,20 @@ export class AiChatService {
           {
             taskType: AI_OUTBOX_TASKS.TASK_DISPATCH,
             idempotencyKey: `${AI_TASK_RUN_KEY_PREFIX}${created.id}:run`,
-            connectionKey: `ai-task:${created.id}`,
+            connectionKey: `ai-worker:${worker.id}`,
             payload: { taskId: created.id, action: 'run' },
           },
           manager,
         )
-        return created
-      })
-      await this.appendMessage(conversation, {
-        senderType: AI_MESSAGE_SENDER.SYSTEM,
-        senderId: null,
-        contentType: AI_MESSAGE_CONTENT_TYPE.TASK_CARD,
-        content: { taskId: task.id, title: decision.title, workerName: worker.name, status: '执行中' },
-        taskRef: task.id,
-      })
-    }
-
-    return { userMessage: this.toMessageVo(userMessage), reply: null }
-  }
-
-  /** 任务终态回贴群聊（dispatch handler 调用）：worker 结果摘要 + 状态通知 */
-  async appendTaskOutcome(conversationId: string, workerId: string, status: number, summary: string): Promise<void> {
-    const conversation = await this.conversationRepository.findOne({ where: { id: conversationId } })
-    if (!conversation)
-      return
-    const worker = await this.workerRepository.findOne({ where: { id: workerId } })
-    const statusText = status === AI_TASK_STATUS.COMPLETED
-      ? '已完成'
-      : status === AI_TASK_STATUS.AWAITING_APPROVAL
-        ? '产出待审批'
-        : status === AI_TASK_STATUS.FAILED
-          ? '已失败'
-          : '已更新'
-
-    if (summary) {
-      await this.appendMessage(conversation, {
-        senderType: AI_MESSAGE_SENDER.WORKER,
-        senderId: workerId,
-        contentType: AI_MESSAGE_CONTENT_TYPE.TEXT,
-        content: { text: summary.slice(0, 2000) },
-      })
-    }
-    await this.appendMessage(conversation, {
-      senderType: AI_MESSAGE_SENDER.SYSTEM,
-      senderId: null,
-      contentType: AI_MESSAGE_CONTENT_TYPE.NOTICE,
-      content: { text: `任务${statusText}${worker ? `（${worker.name}）` : ''}` },
+        await writeMessage(manager, conversation.id, {
+          senderType: AI_MESSAGE_SENDER.SYSTEM,
+          senderId: null,
+          contentType: AI_MESSAGE_CONTENT_TYPE.TASK_CARD,
+          content: { taskId: created.id, title: decision.title, workerName: worker.name, status: '执行中' },
+          taskRef: created.id,
+        })
+      }
+      return result
     })
   }
 
@@ -307,40 +290,12 @@ export class AiChatService {
     return workers.filter(worker => worker.status)
   }
 
-  /** 追加消息（seq 递增 + 最近消息时间刷新，同一事务；事务外发布 SSE 给会话所有者） */
   private async appendMessage(
     conversation: AiConversationEntity,
-    input: { senderType: number, senderId: string | null, contentType: number, content: Record<string, unknown>, taskRef?: string | null },
+    input: Parameters<typeof writeMessage>[2],
     usage?: { tokenInput: number, tokenOutput: number },
-  ): Promise<AiMessageEntity> {
-    const message = await this.dataSource.transaction(async (manager) => {
-      const messageRepo = manager.getRepository(AiMessageEntity)
-      const seqRow = await messageRepo
-        .createQueryBuilder('message')
-        .select('COALESCE(MAX(message.seq), 0)', 'max')
-        .where('message.conversationId = :conversationId', { conversationId: conversation.id })
-        .getRawOne<{ max?: string | number }>()
-      const created = await messageRepo.save(
-        messageRepo.create({
-          conversationId: conversation.id,
-          seq: Number(seqRow?.max ?? 0) + 1,
-          senderType: input.senderType,
-          senderId: input.senderId,
-          contentType: input.contentType,
-          content: input.content,
-          taskRef: input.taskRef ?? null,
-          tokenInput: usage?.tokenInput ?? 0,
-          tokenOutput: usage?.tokenOutput ?? 0,
-        }),
-      )
-      await manager.getRepository(AiConversationEntity).update(conversation.id, { lastMessageAt: new Date() })
-      return created
-    })
-    this.streamService.publish(conversation.ownerUserId, {
-      type: 'message.created',
-      conversationId: conversation.id,
-      summary: typeof input.content.text === 'string' ? input.content.text.slice(0, 80) : '',
-    })
+  ) {
+    const { message } = await this.dataSource.transaction(manager => writeMessage(manager, conversation.id, { ...input, ...usage }))
     return message
   }
 

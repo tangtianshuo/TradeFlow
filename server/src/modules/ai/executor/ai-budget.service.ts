@@ -6,6 +6,7 @@
  */
 import { Injectable } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { DataSource } from 'typeorm'
 
 import { businessError } from '../../../common/exceptions/business-error'
@@ -23,12 +24,19 @@ export class AiBudgetService {
     const claim = randomUUID()
     const limit = Math.round(Number(worker.monthlyBudget ?? 0) * TOKENS_PER_YUAN)
     // 不在网络调用期间持有事务。租期超过模型请求 120 秒超时，崩溃后可重新领取。
-    const [row] = await this.db.query<{ month: string, tokens: string }[]>(`
+    const acquire = () => this.db.query<{ month: string, tokens: string }[]>(`
       INSERT INTO ai_monthly_usage (worker_id, month_start, claim_id, claim_until)
       VALUES ($1, date_trunc('month', now() AT TIME ZONE 'Asia/Shanghai')::date, $2, now() + interval '3 minutes')
       ON CONFLICT (worker_id, month_start) DO UPDATE SET claim_id = EXCLUDED.claim_id, claim_until = EXCLUDED.claim_until
       WHERE ai_monthly_usage.claim_until IS NULL OR ai_monthly_usage.claim_until < now()
       RETURNING month_start::text AS month, tokens`, [worker.id, claim])
+    let [row] = await acquire()
+    // 仅等待预算租约，不重放已经执行过的模型或工具步骤。
+    const deadline = Date.now() + 185_000
+    while (!row && Date.now() < deadline) {
+      await delay(1000)
+      ;[row] = await acquire()
+    }
     if (!row)
       throw businessError('该员工正在调用模型，请稍后重试')
     let used = 0

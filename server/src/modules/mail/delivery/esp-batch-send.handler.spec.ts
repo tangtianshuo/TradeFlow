@@ -39,6 +39,7 @@ function buildHandler(overrides?: {
   campaign?: Partial<MailCampaignSendEntity>
   recipient?: Partial<MailCampaignRecipientEntity>
   suppressed?: Partial<MailSuppressionListEntity> | null
+  earlyEvents?: string[]
   espClient?: Partial<MailEspClient>
 }) {
   const campaignRepo = createRepoMock<MailCampaignSendEntity>()
@@ -57,7 +58,7 @@ function buildHandler(overrides?: {
     getRepository: (entity: unknown) => entity === MailCampaignSendEntity
       ? campaignRepo
       : {
-          ...recipientRepo, findOne: () => Promise.resolve({ ...recipient, espMessageId: null }),
+          ...recipientRepo, find: () => Promise.resolve((overrides?.earlyEvents ?? []).map(eventType => ({ eventType }))), findOne: () => Promise.resolve({ ...recipient, espMessageId: null }),
         },
   }) })
   const recipient = {
@@ -107,6 +108,16 @@ function buildHandler(overrides?: {
 }
 
 describe('群发逐收件人投递处理器', () => {
+  it('发送响应前已收到的回执按优先级补投影，退信只累计一次', async () => {
+    const { handler, recipient, campaignRepo } = buildHandler({
+      espClient: { send: jest.fn(() => Promise.resolve({ espMessageId: 'esp-1' })) },
+      earlyEvents: ['DELIVERED', 'HARD_BOUNCE', 'HARD_BOUNCE', 'PROCESSED'],
+    })
+    await handler.handle(buildTask('send-1', 'r-1'))
+    expect(recipient.status).toBe(MAIL_CAMPAIGN_RECIPIENT_STATUS.HARD_BOUNCED)
+    expect(campaignRepo.increment.mock.calls.filter(args => (args as unknown[])[1] === 'bouncedCount')).toHaveLength(1)
+  })
+
   it('批次已取消时应跳过不再投递', async () => {
     const espClient = { send: jest.fn() }
     const { handler } = buildHandler({

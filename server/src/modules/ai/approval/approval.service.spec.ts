@@ -80,7 +80,7 @@ describe('AiApprovalService（审批决议与任务收尾）', () => {
       find: jest.fn(() => Promise.resolve([{ id: WORKER_ID, name: '询盘分诊员' }])),
     } as unknown as Repository<AiWorkerEntity>
 
-    Object.assign(taskService, { withLockedTask: (_id: string, run: (task: AiTaskEntity, manager: unknown) => unknown) => run(task, {
+    Object.assign(taskService, { recordState: jest.fn(), withLockedTask: (_id: string, run: (task: AiTaskEntity, manager: unknown) => unknown) => run(task, {
       getRepository: (entity: unknown) => entity === AiTaskEntity ? taskRepo : approvalRepo,
     }) })
     service = new AiApprovalService(
@@ -157,17 +157,18 @@ describe('AiApprovalService（审批决议与任务收尾）', () => {
   it('findApprovedScript 仅命中同任务已批准且未消费的同哈希脚本审批', async () => {
     approval.status = AI_APPROVAL_STATUS.APPROVED
     approval.decidedAt = new Date()
-    approval.actionSnapshot = { kind: AI_APPROVAL_KIND_CODE_EXEC, scriptHash: SCRIPT_HASH, consumedAt: null }
-    expect(await service.findApprovedScript(TASK_ID, SCRIPT_HASH)).toBe(approval)
+    approval.actionSnapshot = { kind: AI_APPROVAL_KIND_CODE_EXEC, scriptHash: SCRIPT_HASH, language: 'bash', consumedAt: null }
+    expect(await service.findApprovedScript(TASK_ID, SCRIPT_HASH, 'bash')).toBe(approval)
+    expect(await service.findApprovedScript(TASK_ID, SCRIPT_HASH, 'node')).toBeNull()
     // 哈希不匹配不命中
-    expect(await service.findApprovedScript(TASK_ID, 'b'.repeat(64))).toBeNull()
+    expect(await service.findApprovedScript(TASK_ID, 'b'.repeat(64), 'bash')).toBeNull()
     // 已消费不命中
-    approval.actionSnapshot = { kind: AI_APPROVAL_KIND_CODE_EXEC, scriptHash: SCRIPT_HASH, consumedAt: new Date().toISOString() }
-    expect(await service.findApprovedScript(TASK_ID, SCRIPT_HASH)).toBeNull()
+    approval.actionSnapshot = { kind: AI_APPROVAL_KIND_CODE_EXEC, scriptHash: SCRIPT_HASH, language: 'bash', consumedAt: new Date().toISOString() }
+    expect(await service.findApprovedScript(TASK_ID, SCRIPT_HASH, 'bash')).toBeNull()
     // 未批准不命中
     approval.status = AI_APPROVAL_STATUS.PENDING
     approval.actionSnapshot = { kind: AI_APPROVAL_KIND_CODE_EXEC, scriptHash: SCRIPT_HASH }
-    expect(await service.findApprovedScript(TASK_ID, SCRIPT_HASH)).toBeNull()
+    expect(await service.findApprovedScript(TASK_ID, SCRIPT_HASH, 'bash')).toBeNull()
   })
 
   it('consumeApprovedScript 首次消费成功，重复消费返回 false', async () => {

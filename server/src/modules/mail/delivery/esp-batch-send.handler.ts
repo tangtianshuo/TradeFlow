@@ -6,6 +6,7 @@
  */
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
+import { Raw } from 'typeorm'
 import type { Repository } from 'typeorm'
 
 import { CredentialsCryptoService } from '../../../common/crypto/credentials-crypto.service'
@@ -15,12 +16,14 @@ import { completeCampaign } from '../campaign/complete-campaign'
 import { MailCampaignRecipientEntity } from '../entities/mail-campaign-recipient.entity'
 import { MailCampaignSendEntity } from '../entities/mail-campaign-send.entity'
 import { MailEspChannelEntity } from '../entities/mail-esp-channel.entity'
+import { MailEspWebhookEventEntity } from '../entities/mail-esp-webhook-event.entity'
 import { MailSuppressionListEntity } from '../entities/mail-suppression-list.entity'
 import {
   MAIL_CAMPAIGN_RECIPIENT_STATUS,
   MAIL_CAMPAIGN_STATUS,
   MAIL_OUTBOX_TASKS,
 } from '../mail.constants'
+import { mapEspEventToRecipientStatus, resolveRecipientStatusProjection } from '../mail.utils'
 import type { MailEspClient } from '../transport/mail-clients'
 import { MAIL_ESP_CLIENT } from '../transport/mail-clients'
 
@@ -112,12 +115,36 @@ export class MailEspBatchSendHandler implements OutboxTaskHandler {
     recipient.espMessageId = sendResult.espMessageId
     recipient.lastEventAt = new Date()
     await this.campaignRepo.manager.transaction(async (manager) => {
+      // 与回调按相同顺序锁通道、收件人。网络调用已结束，先到的回执可从事件表补齐。
+      await manager.getRepository(MailEspChannelEntity).findOne({ where: { id: channel.id }, lock: { mode: 'pessimistic_write' } })
       const recipients = manager.getRepository(MailCampaignRecipientEntity)
       const current = await recipients.findOne({ where: { id: recipient.id }, lock: { mode: 'pessimistic_write' } })
       if (!current || current.espMessageId)
         return
       if (current.status !== MAIL_CAMPAIGN_RECIPIENT_STATUS.PENDING)
         recipient.status = current.status
+      if (recipient.espMessageId) {
+        const events = await manager.getRepository(MailEspWebhookEventEntity).find({
+          where: {
+            providerCode: channel.providerCode,
+            rawPayload: Raw(column => `btrim(${column} ->> 'message_id') = :messageId`, { messageId: recipient.espMessageId }),
+          },
+          select: { eventType: true, occurredAt: true },
+          order: { createTime: 'ASC', id: 'ASC' },
+        })
+        for (const event of events) {
+          const incoming = mapEspEventToRecipientStatus(event.eventType)
+          if (incoming === null)
+            continue
+          const status = resolveRecipientStatusProjection(recipient.status, incoming)
+          if (status !== recipient.status) {
+            recipient.status = status
+            recipient.lastEventAt = event.occurredAt ?? recipient.lastEventAt
+          }
+        }
+        if (recipient.status === MAIL_CAMPAIGN_RECIPIENT_STATUS.HARD_BOUNCED && current.status !== recipient.status)
+          await manager.getRepository(MailCampaignSendEntity).increment({ id: campaign.id }, 'bouncedCount', 1)
+      }
       await recipients.save(recipient)
       await manager.getRepository(MailCampaignSendEntity).increment({ id: campaign.id }, 'sentCount', 1)
       await completeCampaign(manager, campaign.id)

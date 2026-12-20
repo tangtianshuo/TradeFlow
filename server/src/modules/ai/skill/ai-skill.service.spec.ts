@@ -42,10 +42,18 @@ describe('AiSkillService（随挂工具校验与提示查询）', () => {
       }),
     } as unknown as Repository<AiSkillEntity>
     const workerSkillRepo = {
+      insert: (rows: AiWorkerSkillEntity[]) => workerSkills.push(...rows.map(row => Object.assign(row, { id: row.skillId }))),
+      softDelete: (ids: string[]) => { workerSkills = workerSkills.filter(row => !ids.includes(row.id)) },
       find: jest.fn(() => Promise.resolve(workerSkills)),
       count: jest.fn(() => Promise.resolve(workerSkills.length)),
     } as unknown as Repository<AiWorkerSkillEntity>
     const workerRepo = { findOne: jest.fn(() => Promise.resolve(new AiWorkerEntity())) } as unknown as Repository<AiWorkerEntity>
+    Object.assign(skillRepo, { count: ({ where }: { where: { id: { value: string[] } } }) => where.id.value.length })
+    Object.assign(workerRepo, { manager: {
+      transaction: (run: (manager: unknown) => unknown) => run({
+        getRepository: (type: unknown) => type === AiWorkerEntity ? workerRepo : type === AiSkillEntity ? skillRepo : workerSkillRepo,
+      }),
+    } })
     const toolRegistry = {
       catalog: () => CATALOG,
     } as unknown as AiToolRegistry
@@ -57,6 +65,18 @@ describe('AiSkillService（随挂工具校验与提示查询）', () => {
       toolRegistry,
       {} as DeepseekClient,
     )
+  })
+
+  it('追加不覆盖，重复不占名额，超过上限不破坏现有关系', async () => {
+    await service.assign(WORKER_ID, ['A'])
+    await service.assign(WORKER_ID, ['B'], true)
+    await service.assign(WORKER_ID, ['B'], true)
+    expect(workerSkills.map(row => row.skillId)).toEqual(['A', 'B'])
+    await service.assign(WORKER_ID, ['C', 'D', 'E', 'F', 'G', 'H'], true)
+    await expect(service.assign(WORKER_ID, ['I'], true)).rejects.toThrow('上限')
+    expect(workerSkills).toHaveLength(8)
+    await service.assign(WORKER_ID, ['A'])
+    expect(workerSkills.map(row => row.skillId)).toEqual(['A'])
   })
 
   it('创建技能应去重去空白落库随挂工具', async () => {
@@ -117,7 +137,7 @@ describe('AiSkillService（随挂工具校验与提示查询）', () => {
     skill.status = true
     skills.push(skill)
     workerSkills.push({ workerId: WORKER_ID, skillId: 'skill-1', enabled: true } as AiWorkerSkillEntity)
-    const hints = await service.getEnabledToolHints(WORKER_ID)
+    const hints = (await service.getEnabledSkills(WORKER_ID)).toolHints
     expect(hints).toEqual(['技能「跟单助手」预计使用工具：query_orders、lookup_customers'])
   })
 
@@ -131,6 +151,6 @@ describe('AiSkillService（随挂工具校验与提示查询）', () => {
     skill.status = false
     skills.push(skill)
     workerSkills.push({ workerId: WORKER_ID, skillId: 'skill-2', enabled: true } as AiWorkerSkillEntity)
-    expect(await service.getEnabledToolHints(WORKER_ID)).toEqual([])
+    expect((await service.getEnabledSkills(WORKER_ID)).toolHints).toEqual([])
   })
 })

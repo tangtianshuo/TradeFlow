@@ -61,6 +61,12 @@ describe('LightChatService（单聊轻对话小循环）', () => {
     return new LightChatService(client, makeToolRegistry(lookupTool), budgetService)
   }
 
+  it('仅将只读工具提供给无任务上下文的单聊', async () => {
+    chat.mockResolvedValue({ content: '请派单', toolCalls: [], finishReason: 'stop', usage: { promptTokens: 1, completionTokens: 1 } })
+    await buildService({ spec: { name: 'run_script' } } as AiTool).reply(buildWorker(), '统计数据')
+    expect(chat.mock.calls[0][2]).toEqual([])
+  })
+
   it('直接文本回复应返回并携带 token 用量', async () => {
     chat.mockResolvedValue({
       content: '您好，库里有 1 条 LED 商品。',

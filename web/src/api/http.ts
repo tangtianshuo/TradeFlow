@@ -12,6 +12,13 @@ import { removeToken } from '@/utils/auth'
 
 import { SIGNATURE_WRITE_METHODS, isSignableData, resolveSignPath, serializeBody, signRequest } from './signature'
 
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** 由调用方核对服务端结果后再提示网络异常。 */
+    handleNetworkError?: boolean
+  }
+}
+
 /** 统一响应结构（与 server/src/common/interfaces/api-response.interface.ts 保持同步维护） */
 export interface ApiResponse<T = unknown> {
   /** 业务状态码：0 成功；非 0 为九位分段错误码（模块 3 位 + 子域 3 位 + 序号 3 位） */
@@ -124,7 +131,8 @@ http.interceptors.response.use(
     // 无响应（网络中断/超时）时给统一兜底提示
     const code: number = error?.response?.data?.code ?? -1
     const message = error?.response?.data?.message || '网络异常，请稍后重试'
-    ElMessage.error(message)
+    if (code !== -1 || !error?.config?.handleNetworkError)
+      ElMessage.error(message)
     return Promise.reject(new ApiError(message, code))
   },
 )

@@ -8,7 +8,7 @@ import { Injectable, Logger } from '@nestjs/common'
 
 import { AI_CHAT_LIGHT_STEP_LIMIT } from '../ai.constants'
 import { AiBudgetService } from './ai-budget.service'
-import { AiToolRegistry, REPORT_TOOL_NAME } from './ai-tool.registry'
+import { AiToolRegistry, TOOL_PERMISSION_MAP } from './ai-tool.registry'
 import type { ToolContext } from './ai-tool.registry'
 import { DeepseekClient } from './deepseek.client'
 import type { LoopMessage } from './deepseek.client'
@@ -54,7 +54,7 @@ export class LightChatService {
     let tokenOutput = 0
 
     for (let step = 0; step < AI_CHAT_LIGHT_STEP_LIMIT; step++) {
-      const tools = (await this.toolRegistry.authorized(worker.id)).filter(tool => tool.spec.name !== REPORT_TOOL_NAME)
+      const tools = (await this.toolRegistry.authorized(worker.id)).filter(tool => Object.hasOwn(TOOL_PERMISSION_MAP, tool.spec.name))
       const toolMap = new Map(tools.map(tool => [tool.spec.name, tool]))
       const result = await this.budgetService.run(worker, () => this.client.chat(modelConfig, messages, tools.map(tool => tool.spec)))
       tokenInput += result.usage.promptTokens

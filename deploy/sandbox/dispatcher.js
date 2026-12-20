@@ -11,7 +11,6 @@
 
 const http = require('node:http')
 const { spawn } = require('node:child_process')
-const { randomUUID } = require('node:crypto')
 
 const PORT = Number(process.env.PORT || 3081)
 const TOKEN = process.env.AI_SANDBOX_TOKEN || ''
