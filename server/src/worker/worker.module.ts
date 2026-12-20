@@ -20,6 +20,8 @@ import { SnakeNamingStrategy } from '../common/orm/snake-naming.strategy'
 import { StorageModule } from '../common/storage/storage.module'
 import { AuditSubscriber } from '../common/subscribers/audit.subscriber'
 import configuration from '../config/configuration'
+import { AiModule } from '../modules/ai/ai.module'
+import { AiTaskDispatchHandler } from '../modules/ai/executor/ai-task-dispatch.handler'
 import { CmsModule } from '../modules/cms/cms.module'
 import { CmsSitePublishHandler } from '../modules/cms/publish/site-publish.handler'
 import { CmsDomainVerifyHandler } from '../modules/cms/site/domain-verify.handler'
@@ -48,7 +50,7 @@ import { PimModule } from '../modules/pim/pim.module'
 import { SystemModule } from '../modules/system/system.module'
 
 @Module({
-  imports: [OutboxModule, PimModule, CmsModule, GrowthModule, CrmModule, NotificationModule, MailModule, OrderModule],
+  imports: [OutboxModule, PimModule, CmsModule, GrowthModule, CrmModule, NotificationModule, MailModule, OrderModule, AiModule],
   providers: [
     WorkerHandlerRegistry,
     WorkerRunner,
@@ -83,6 +85,7 @@ export class WorkerModule implements OnModuleInit {
     private readonly mailEspBatchSendHandler: MailEspBatchSendHandler,
     private readonly orderReceivableOverdueHandler: OrderReceivableOverdueHandler,
     private readonly orderQuoteMailSendHandler: OrderQuoteMailSendHandler,
+    private readonly aiTaskDispatchHandler: AiTaskDispatchHandler,
   ) {}
 
   onModuleInit(): void {
@@ -103,6 +106,7 @@ export class WorkerModule implements OnModuleInit {
     this.registry.register(this.mailEspBatchSendHandler)
     this.registry.register(this.orderReceivableOverdueHandler)
     this.registry.register(this.orderQuoteMailSendHandler)
+    this.registry.register(this.aiTaskDispatchHandler)
   }
 }
 

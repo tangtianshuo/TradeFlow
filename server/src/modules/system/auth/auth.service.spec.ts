@@ -86,6 +86,13 @@ describe('AuthService', () => {
     })
   })
 
+  it('服务账号即使密码匹配也不能登录或使用普通令牌', async () => {
+    const { service, jwtService } = makeService({ user: { ...adminUser, isAi: true } })
+    await expect(service.login('admin', 'admin123', client)).rejects.toMatchObject({ code: SystemErrorCode.AUTH_LOGIN_FAILED.code })
+    await expect(service.getActiveUserById(adminUser.id)).resolves.toBeNull()
+    expect(jwtService.signAsync).not.toHaveBeenCalled()
+  })
+
   it('停用账号登录应抛 AUTH_LOGIN_DISABLED', async () => {
     const { service } = makeService({ user: { ...adminUser, status: false } })
     await expect(service.login('admin', 'admin123', client)).rejects.toMatchObject({

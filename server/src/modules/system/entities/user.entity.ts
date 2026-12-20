@@ -32,4 +32,8 @@ export class UserEntity extends BaseEntity {
   /** 启用状态：true 启用 / false 停用（停用后登录被拒、已发 token 在 Guard 存在性校验处即时失效） */
   @Column({ type: 'boolean', default: true })
   status: boolean
+
+  /** AI 服务账号标记：true 为 AI 员工身份（登录接口拒绝、专属角色随员工卡自动维护） */
+  @Column({ type: 'boolean', default: false })
+  isAi: boolean
 }

@@ -22,10 +22,18 @@
         </div>
       </div>
     </div>
+
+    <!-- AI 助手悬浮球 + 会话侧边栏（全局浮层，权限内显示） -->
+    <AiFloatingOrb v-if="authStore.token" />
   </div>
 </template>
 
 <script setup lang="ts">
+import { watch } from 'vue'
+
+import AiFloatingOrb from '@/components/AiAssistant/AiFloatingOrb.vue'
+import { useAssistantStore } from '@/stores/assistant'
+import { useAuthStore } from '@/stores/auth'
 import { useTagsViewStore } from '@/stores/tags-view'
 
 import LayoutHeader from './components/LayoutHeader.vue'
@@ -33,6 +41,20 @@ import LayoutSidebar from './components/LayoutSidebar.vue'
 import TagsBar from './components/TagsBar.vue'
 
 const tagsView = useTagsViewStore()
+const authStore = useAuthStore()
+const assistant = useAssistantStore()
+
+// 登录态与权限就绪后建立实时通道；登出断开
+watch(
+  () => [authStore.token, authStore.permissions.includes('ai:chat:query')] as const,
+  ([token, allowed]) => {
+    if (token && allowed)
+      assistant.connectStream()
+    else
+      assistant.disconnectStream()
+  },
+  { immediate: true },
+)
 </script>
 
 <style scoped>

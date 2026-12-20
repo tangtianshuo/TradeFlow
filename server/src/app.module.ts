@@ -28,6 +28,7 @@ import { SignatureModule } from './common/signature/signature.module'
 import { StorageModule } from './common/storage/storage.module'
 import { AuditSubscriber } from './common/subscribers/audit.subscriber'
 import configuration from './config/configuration'
+import { AiModule } from './modules/ai/ai.module'
 import { AnalyticsModule } from './modules/analytics/analytics.module'
 import { CmsModule } from './modules/cms/cms.module'
 import { CrmModule } from './modules/crm/crm.module'
@@ -106,6 +107,8 @@ import { OutboxModule } from './worker/outbox.module'
     OrderModule,
     // 经营看板（Stage 4）：跨模块只读聚合与每日快照
     AnalyticsModule,
+    // AI 员工：员工卡 / 任务 / 审批 / 凭据 + 自研 agent loop（阶段二升级 dsh sidecar）
+    AiModule,
   ],
   controllers: [AppController],
   providers: [

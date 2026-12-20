@@ -6,6 +6,7 @@
  */
 import {
   Collection,
+  Cpu,
   Document,
   Goods,
   HomeFilled,
@@ -39,6 +40,7 @@ const ICON_MAP: Record<string, Component> = {
   online: Monitor,
   demo: Collection,
   product: Goods,
+  ai: Cpu,
 }
 
 export function resolveMenuIcon(icon: string | null | undefined): Component {

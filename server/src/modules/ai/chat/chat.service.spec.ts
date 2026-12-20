@@ -1,0 +1,241 @@
+import { beforeEach, describe, expect, it, jest } from '@jest/globals'
+import { DataSource } from 'typeorm'
+import type { Repository } from 'typeorm'
+
+import { AiChatService } from './chat.service'
+import { AI_CONVERSATION_TYPE, AI_MEMBER_TYPE } from '../ai.constants'
+import { AiConversationMemberEntity } from '../entities/ai-conversation-member.entity'
+import { AiConversationEntity } from '../entities/ai-conversation.entity'
+import { AiMessageEntity } from '../entities/ai-message.entity'
+import { AiTaskEntity } from '../entities/ai-task.entity'
+import { AiWorkerEntity } from '../entities/ai-worker.entity'
+import { AiErrorCode } from '../error-codes'
+import type { LightChatService } from '../executor/light-chat.service'
+import type { AiStreamService } from '../stream/ai-stream.service'
+
+const OWNER_ID = '00000000-0000-4000-8000-000000007001'
+const WORKER_ID = '00000000-0000-4000-8000-000000007002'
+const CONV_ID = '00000000-0000-4000-8000-000000007003'
+
+function buildConversation(): AiConversationEntity {
+  const conversation = new AiConversationEntity()
+  conversation.id = CONV_ID
+  conversation.type = AI_CONVERSATION_TYPE.SINGLE
+  conversation.title = '询盘分诊员'
+  conversation.ownerUserId = OWNER_ID
+  conversation.lastMessageAt = null
+  return conversation
+}
+
+describe('AiChatService（单聊会话与消息）', () => {
+  let service: AiChatService
+  let conversations: AiConversationEntity[]
+  let members: { conversationId: string, memberType: number, memberId: string }[]
+  interface MessageRow { id?: string, conversationId: string, seq: number, content: Record<string, unknown>, senderType: number, senderId: string | null, tokenInput: number, tokenOutput: number, createTime: Date, updateTime: Date }
+  let messages: MessageRow[]
+  let workerEnabled: boolean
+  let lightReply: jest.Mock<(worker: unknown, text: string) => Promise<{ text: string, tokenInput: number, tokenOutput: number }>>
+  let published: { userId: string, summary: string }[]
+  let tasks: { id?: string }[]
+
+  beforeEach(() => {
+    conversations = []
+    members = []
+    messages = []
+    workerEnabled = true
+    published = []
+    tasks = []
+    lightReply = jest.fn(() => Promise.resolve({ text: '您好，已收到。', tokenInput: 100, tokenOutput: 20 }))
+
+    const conversationRepo = {
+      findOne: jest.fn((criteria: { where: { id: string, ownerUserId: string } }) =>
+        Promise.resolve(conversations.find(c => c.id === criteria.where.id && c.ownerUserId === criteria.where.ownerUserId) ?? null)),
+      find: jest.fn((criteria: { where: { id?: unknown, ownerUserId: string, type: number } }) => {
+        let rows = conversations.filter(c => c.ownerUserId === criteria.where.ownerUserId && c.type === criteria.where.type)
+        const ids = criteria.where.id
+        if (ids && typeof ids === 'object' && Array.isArray((ids as { value?: unknown }).value)) {
+          const allow = (ids as { value: string[] }).value
+          rows = rows.filter(c => allow.includes(c.id))
+        }
+        return Promise.resolve(rows)
+      }),
+      save: jest.fn((entity: AiConversationEntity) => {
+        entity.id ??= CONV_ID
+        entity.createTime = new Date()
+        entity.updateTime = new Date()
+        conversations.push(entity)
+        return Promise.resolve(entity)
+      }),
+      create: (entity: Partial<AiConversationEntity>) => ({ ...entity }) as AiConversationEntity,
+      update: jest.fn(() => Promise.resolve({})),
+      createQueryBuilder: jest.fn(() => {
+        const qb = {} as Record<string, unknown>
+        qb.where = () => qb
+        qb.andWhere = () => qb
+        qb.orderBy = () => qb
+        qb.skip = () => qb
+        qb.take = () => qb
+        qb.getManyAndCount = () => Promise.resolve([[...conversations], conversations.length])
+        return qb
+      }),
+    } as unknown as Repository<AiConversationEntity>
+
+    const memberRepo = {
+      find: jest.fn((criteria?: { where?: { conversationId?: string, memberType?: number, memberId?: string } }) => {
+        let rows = [...members]
+        if (criteria?.where?.conversationId)
+          rows = rows.filter(row => row.conversationId === criteria.where!.conversationId)
+        if (criteria?.where?.memberType !== undefined)
+          rows = rows.filter(row => row.memberType === criteria.where!.memberType)
+        if (criteria?.where?.memberId)
+          rows = rows.filter(row => row.memberId === criteria.where!.memberId)
+        return Promise.resolve(rows)
+      }),
+      findOne: jest.fn((criteria: { where: { conversationId: string, memberType: number } }) =>
+        Promise.resolve(members.find(row => row.conversationId === criteria.where.conversationId && row.memberType === criteria.where.memberType) ?? null)),
+      insert: jest.fn((rows: { conversationId: string, memberType: number, memberId: string }[]) => {
+        members.push(...rows)
+        return Promise.resolve({})
+      }),
+    } as unknown as Repository<never>
+
+    const messageRepo = {
+      find: jest.fn((criteria: { where: { conversationId: string }, order?: unknown, skip?: number, take?: number }) => {
+        let rows = messages.filter(m => m.conversationId === criteria.where.conversationId)
+        rows.sort((a, b) => b.seq - a.seq)
+        rows = rows.slice(criteria.skip ?? 0, (criteria.skip ?? 0) + (criteria.take ?? 20))
+        void criteria
+        return Promise.resolve(rows as never)
+      }),
+      count: jest.fn((criteria: { where: { conversationId: string } }) =>
+        Promise.resolve(messages.filter(m => m.conversationId === criteria.where.conversationId).length)),
+      save: jest.fn((input: { id?: string, conversationId: string, seq: number, content: Record<string, unknown>, senderType: number, senderId: string | null, tokenInput: number, tokenOutput: number }) => {
+        const entity = input as MessageRow
+        entity.id ??= `msg-${messages.length + 1}`
+        entity.createTime = new Date()
+        entity.updateTime = new Date()
+        messages.push(entity)
+        return Promise.resolve(entity)
+      }),
+      create: (entity: Partial<unknown>) => ({ ...(entity as object) }),
+      createQueryBuilder: jest.fn(() => {
+        const qb = {} as Record<string, unknown>
+        qb.select = () => qb
+        qb.where = () => qb
+        qb.getRawOne = () => Promise.resolve({ max: messages.length })
+        return qb
+      }),
+    } as unknown as Repository<AiMessageEntity>
+
+    const workerRepo = {
+      findOne: jest.fn(() =>
+        Promise.resolve({ id: WORKER_ID, name: '询盘分诊员', roleDesc: '', ownerUserId: OWNER_ID, status: workerEnabled } as unknown as AiWorkerEntity)),
+      find: jest.fn(() => Promise.resolve([{ id: WORKER_ID, name: '询盘分诊员', roleDesc: '', ownerUserId: OWNER_ID, status: true }] as unknown as AiWorkerEntity[])),
+    } as unknown as Repository<AiWorkerEntity>
+
+    const txRepos = new Map<unknown, object>([
+      [AiConversationEntity, conversationRepo],
+      [AiConversationMemberEntity, memberRepo],
+      [AiMessageEntity, messageRepo],
+    ])
+    const dataSource = {
+      transaction: async <T>(work: (manager: { getRepository: (target: unknown) => object }) => Promise<T>): Promise<T> =>
+        work({
+          getRepository: (target: unknown) => {
+            const repo = txRepos.get(target)
+            if (!repo)
+              throw new Error('事务桩未注册')
+            return repo
+          },
+        }),
+    } as unknown as DataSource
+
+    const streamService = {
+      publish: jest.fn((userId: string, event: { summary: string }) => {
+        published.push({ userId, summary: event.summary })
+      }),
+    } as unknown as AiStreamService
+    const lightChatService = { reply: lightReply } as unknown as LightChatService
+
+    const taskRepoStub = {
+      save: jest.fn((entity: { id?: string }) => {
+        entity.id ??= `task-${tasks.length + 1}`
+        tasks.push(entity)
+        return Promise.resolve(entity)
+      }),
+      create: (entity: Partial<unknown>) => ({ ...(entity as object) }),
+    } as unknown as Repository<AiTaskEntity>
+    const outboxService = {
+      enqueue: jest.fn(() => Promise.resolve({ task: {}, deduplicated: false })),
+    } as unknown as never
+    const routerAgentService = {
+      route: jest.fn(() => Promise.resolve({
+        assignees: [{ id: WORKER_ID, name: '询盘分诊员' }],
+        title: '路由标题',
+        goal: '路由目标',
+        rationale: '测试路由',
+        byRule: false,
+      })),
+    } as unknown as never
+
+    service = new AiChatService(
+      conversationRepo,
+      memberRepo as unknown as Repository<AiConversationMemberEntity>,
+      messageRepo,
+      workerRepo,
+      taskRepoStub,
+      outboxService,
+      routerAgentService,
+      lightChatService,
+      streamService,
+      dataSource,
+    )
+  })
+
+  it('单聊会话应幂等复用（同 owner 同 worker 不重复建）', async () => {
+    const first = await service.createSingle({ workerId: WORKER_ID }, OWNER_ID)
+    const second = await service.createSingle({ workerId: WORKER_ID }, OWNER_ID)
+    expect(first.id).toBe(second.id)
+    expect(conversations).toHaveLength(1)
+    // 成员：owner + worker 两条
+    expect(members.filter(m => m.memberType === AI_MEMBER_TYPE.USER)).toHaveLength(1)
+    expect(members.filter(m => m.memberType === AI_MEMBER_TYPE.WORKER)).toHaveLength(1)
+  })
+
+  it('单聊对象停用时应拒绝建会话', async () => {
+    workerEnabled = false
+    await expect(service.createSingle({ workerId: WORKER_ID }, OWNER_ID)).rejects.toMatchObject({
+      code: AiErrorCode.CONVERSATION_WORKER_INVALID.code,
+    })
+  })
+
+  it('非会话所有者发言应拒绝', async () => {
+    conversations.push(buildConversation())
+    await expect(service.getMessages(CONV_ID, '00000000-0000-4000-8000-000000009999', 1, 20)).rejects.toMatchObject({
+      code: AiErrorCode.CONVERSATION_NOT_EXISTS.code,
+    })
+  })
+
+  it('发送消息应落用户消息与员工回复并发布 SSE', async () => {
+    conversations.push(buildConversation())
+    members.push({ conversationId: CONV_ID, memberType: AI_MEMBER_TYPE.WORKER, memberId: WORKER_ID })
+    const { userMessage, reply } = await service.sendMessage(CONV_ID, { content: '帮我看看商品库' }, OWNER_ID)
+    expect(String((userMessage.content as { text: string }).text)).toBe('帮我看看商品库')
+    expect(String((reply?.content as { text: string }).text)).toBe('您好，已收到。')
+    expect(messages).toHaveLength(2)
+    // worker 消息携带轻对话 token
+    const workerMessage = messages.find(m => m.senderType === 1)
+    expect(workerMessage?.tokenInput).toBe(100)
+    expect(published.length).toBe(2)
+  })
+
+  it('轻对话失败应落系统提示消息（通道保持可读）', async () => {
+    conversations.push(buildConversation())
+    members.push({ conversationId: CONV_ID, memberType: AI_MEMBER_TYPE.WORKER, memberId: WORKER_ID })
+    lightReply.mockRejectedValue(new Error('模型配置不可用'))
+    const { reply } = await service.sendMessage(CONV_ID, { content: '在吗' }, OWNER_ID)
+    const notice = (reply?.content as { text: string }).text
+    expect(notice).toContain('员工回复失败')
+    expect(messages).toHaveLength(2)
+  })
+})

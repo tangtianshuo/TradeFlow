@@ -1,0 +1,116 @@
+/*
+ * 作者: Void
+ * 创建: 2026-12-16
+ *
+ * 描述: AI 员工（ai）模块装配：注册实体、权限点，导出 Outbox 处理器供 worker 进程登记
+ */
+import { Module, OnModuleInit, Optional } from '@nestjs/common'
+import { TypeOrmModule } from '@nestjs/typeorm'
+
+import { AiApprovalController } from './approval/approval.controller'
+import { AiApprovalService } from './approval/approval.service'
+import { AiChatController } from './chat/chat.controller'
+import { AiChatService } from './chat/chat.service'
+import { AiCredentialController } from './credential/credential.controller'
+import { AiCredentialService } from './credential/credential.service'
+import { AiApprovalEntity } from './entities/ai-approval.entity'
+import { AiConversationMemberEntity } from './entities/ai-conversation-member.entity'
+import { AiConversationEntity } from './entities/ai-conversation.entity'
+import { AiCredentialEntity } from './entities/ai-credential.entity'
+import { AiMessageEntity } from './entities/ai-message.entity'
+import { AiMonthlyUsageEntity } from './entities/ai-monthly-usage.entity'
+import { AiSkillEntity } from './entities/ai-skill.entity'
+import { AiTaskEventEntity } from './entities/ai-task-event.entity'
+import { AiTaskEntity } from './entities/ai-task.entity'
+import { AiWorkerSkillEntity } from './entities/ai-worker-skill.entity'
+import { AiWorkerEntity } from './entities/ai-worker.entity'
+import { AgentLoopService } from './executor/agent-loop.service'
+import { AiBudgetService } from './executor/ai-budget.service'
+import { AiTaskDispatchHandler } from './executor/ai-task-dispatch.handler'
+import { AiToolRegistry } from './executor/ai-tool.registry'
+import { LightChatService } from './executor/light-chat.service'
+import { AI_MODULE_NAME, AI_PERMISSIONS } from './permissions'
+import { NotificationModule } from '../notification/notification.module'
+import { DeepseekClient } from './executor/deepseek.client'
+import { RouterAgentService } from './executor/router-agent.service'
+import { AiSkillController } from './skill/ai-skill.controller'
+import { AiSkillService } from './skill/ai-skill.service'
+import { AiStreamController } from './stream/ai-stream.controller'
+import { AiStreamService } from './stream/ai-stream.service'
+import { AiTaskController } from './task/task.controller'
+import { AiTaskService } from './task/task.service'
+import { AiWorkerController } from './worker/worker.controller'
+import { AiWorkerService } from './worker/worker.service'
+import { CrmContactEntity } from '../crm/entities/crm-contact.entity'
+import { CrmInquiryEntity } from '../crm/entities/crm-inquiry.entity'
+import { GrowthAiProviderEntity } from '../growth/entities/growth-ai-provider.entity'
+import { OrderSalesOrderEntity } from '../order/entities/order-sales-order.entity'
+import { PimProductEntity } from '../pim/entities/pim-product.entity'
+import { RolePermissionEntity } from '../system/entities/role-permission.entity'
+import { RoleEntity } from '../system/entities/role.entity'
+import { UserRoleEntity } from '../system/entities/user-role.entity'
+import { UserEntity } from '../system/entities/user.entity'
+import { PermissionRegistry } from '../system/permissions'
+
+const AI_ENTITIES = [
+  AiWorkerEntity,
+  AiTaskEntity,
+  AiTaskEventEntity,
+  AiApprovalEntity,
+  AiCredentialEntity,
+  AiConversationEntity,
+  AiConversationMemberEntity,
+  AiMessageEntity,
+  AiSkillEntity,
+  AiWorkerSkillEntity,
+  AiMonthlyUsageEntity,
+  // 服务账号联动：system 用户 / 角色域实体（写入侧）
+  UserEntity,
+  RoleEntity,
+  RolePermissionEntity,
+  UserRoleEntity,
+  // 内置只读工具依赖的业务实体仓储
+  GrowthAiProviderEntity,
+  OrderSalesOrderEntity,
+  CrmContactEntity,
+  CrmInquiryEntity,
+  PimProductEntity,
+]
+
+@Module({
+  imports: [NotificationModule, TypeOrmModule.forFeature(AI_ENTITIES)],
+  controllers: [AiWorkerController, AiTaskController, AiApprovalController, AiCredentialController, AiChatController, AiStreamController, AiSkillController],
+  providers: [
+    AiWorkerService,
+    AiChatService,
+    AiSkillService,
+    AiTaskService,
+    AiApprovalService,
+    AiCredentialService,
+    AiToolRegistry,
+    DeepseekClient,
+    AgentLoopService,
+    AiBudgetService,
+    LightChatService,
+    RouterAgentService,
+    AiStreamService,
+    AiTaskDispatchHandler,
+  ],
+  // Outbox 处理器由 WorkerModule 注入登记（见 worker.module.spec 的装配契约守护）
+  exports: [AiTaskDispatchHandler, AiTaskService],
+})
+export class AiModule implements OnModuleInit {
+  constructor(
+    @Optional()
+    private readonly permissionRegistry?: PermissionRegistry,
+  ) {}
+
+  onModuleInit(): void {
+    if (this.permissionRegistry) {
+      this.permissionRegistry.registerModule({
+        module: AI_MODULE_NAME,
+        points: AI_PERMISSIONS,
+      })
+    }
+  }
+}

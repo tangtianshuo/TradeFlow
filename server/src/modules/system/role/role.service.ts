@@ -6,7 +6,7 @@
  */
 import { Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import { In, Like } from 'typeorm'
+import { In, Like, Not } from 'typeorm'
 import type { FindOptionsWhere, Repository } from 'typeorm'
 
 import { businessError } from '../../../common/exceptions/business-error'
@@ -40,7 +40,7 @@ export class RoleService {
 
   /** 分页查询（名称模糊、状态精确过滤） */
   async getPage(dto: RolePageDto): Promise<PageResult<RoleVo>> {
-    const where: FindOptionsWhere<RoleEntity> = {}
+    const where: FindOptionsWhere<RoleEntity> = { code: Not(Like('ai\\_worker:%')) }
     if (dto.name !== undefined)
       where.name = Like(`%${dto.name}%`)
     if (dto.status !== undefined)
@@ -60,7 +60,7 @@ export class RoleService {
       where: { status: true },
       order: { sort: 'ASC', createTime: 'ASC' },
     })
-    return list.map(role => this.toVo(role))
+    return list.filter(role => !role.code.startsWith('ai_worker:')).map(role => this.toVo(role))
   }
 
   /** 角色详情（含权限串回显，读取侧不过滤注册表） */
@@ -72,7 +72,7 @@ export class RoleService {
 
   /** 创建角色：code 查重；内置保留编码拒绝创建（防止伪造内置角色） */
   async create(dto: RoleCreateDto): Promise<string> {
-    if (BUILTIN_ROLE_CODES.includes(dto.code))
+    if (dto.code.startsWith('ai_worker:') || BUILTIN_ROLE_CODES.includes(dto.code))
       throw businessError(SystemErrorCode.ROLE_CODE_DUPLICATE.message, {
         code: SystemErrorCode.ROLE_CODE_DUPLICATE,
       })
@@ -154,7 +154,7 @@ export class RoleService {
   /** 按主键查角色：不存在（含已软删）抛 ROLE_NOT_EXISTS */
   private async getExistsRole(id: string): Promise<RoleEntity> {
     const role = await this.roleRepository.findOne({ where: { id } })
-    if (!role)
+    if (!role || role.code?.startsWith('ai_worker:'))
       throw businessError(SystemErrorCode.ROLE_NOT_EXISTS.message, { code: SystemErrorCode.ROLE_NOT_EXISTS })
     return role
   }

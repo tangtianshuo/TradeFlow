@@ -64,6 +64,10 @@ const DOMAIN_LABELS: Record<string, string> = {
   dashboard: '经营看板',
   profit: '毛利查看',
   snapshot: '看板快照',
+  worker: 'AI 员工卡',
+  task: 'AI 任务',
+  approval: 'AI 审批',
+  credential: 'AI 凭据',
 }
 
 /** 按权限串域段分组（code 形如 system:user:query，第二段为域） */

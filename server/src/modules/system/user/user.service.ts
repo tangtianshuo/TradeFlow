@@ -58,7 +58,7 @@ export class UserService {
 
   /** 分页查询（账号 / 昵称模糊、状态与部门精确过滤；部门名与岗位以两笔批量查询补全，避免 N+1） */
   async getPage(dto: UserPageDto): Promise<PageResult<UserVo>> {
-    const where: FindOptionsWhere<UserEntity> = {}
+    const where: FindOptionsWhere<UserEntity> = { isAi: false }
     if (dto.username !== undefined)
       where.username = Like(`%${dto.username}%`)
     if (dto.nickname !== undefined)
@@ -144,6 +144,11 @@ export class UserService {
     const existing = await this.userRoleRepository.find({ where: { userId: user.id } })
     const existingRoleIds = new Set(existing.map(relation => relation.roleId))
     const targetRoleIds = new Set(dto.roleIds)
+    if (targetRoleIds.size) {
+      const roles = await this.roleRepository.find({ where: { id: In([...targetRoleIds]) } })
+      if (roles.length !== targetRoleIds.size || roles.some(role => role.code.startsWith('ai_worker:')))
+        throw businessError('不能手工分配 AI 专属或无效角色')
+    }
     // 解绑场景校验：现有绑定含 super_admin 而目标集不含，且该用户是最后一名启用超管时拒绝
     const superAdminRole = await this.roleRepository.findOne({ where: { code: SUPER_ADMIN_ROLE_CODE } })
     if (superAdminRole && existingRoleIds.has(superAdminRole.id) && !targetRoleIds.has(superAdminRole.id))
@@ -314,7 +319,7 @@ export class UserService {
   /** 按主键查用户：不存在（含已软删）抛 USER_NOT_EXISTS */
   private async getExistsUser(id: string): Promise<UserEntity> {
     const user = await this.userRepository.findOne({ where: { id } })
-    if (!user)
+    if (!user || user.isAi)
       throw businessError(SystemErrorCode.USER_NOT_EXISTS.message, { code: SystemErrorCode.USER_NOT_EXISTS })
     return user
   }

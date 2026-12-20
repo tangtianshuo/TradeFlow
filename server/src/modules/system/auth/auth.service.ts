@@ -39,7 +39,7 @@ export class AuthService {
   /** 登录：校验账号口令后签发 JWT；四条路径均埋登录日志（用户不存在与口令错误同码同文案，防账号枚举） */
   async login(username: string, password: string, client: ClientInfo): Promise<{ token: string }> {
     const user = await this.userRepository.findOne({ where: { username } })
-    if (!user || !bcrypt.compareSync(password, user.password)) {
+    if (!user || user.isAi || !bcrypt.compareSync(password, user.password)) {
       // 失败路径：userId 无法确定（用户不存在）或不宜回填（口令错），统一记 null
       this.recordLoginLog(LOGIN_LOG_TYPE_LOGIN, null, username, client, SystemErrorCode.AUTH_LOGIN_FAILED)
       throw businessError(SystemErrorCode.AUTH_LOGIN_FAILED.message, {
@@ -81,7 +81,7 @@ export class AuthService {
   /** 按有效 token 中的用户 id 查启用用户：不存在 / 已删除 / 已停用均返回 null（Guard 存在性校验，ADR-003 即时失效语义） */
   async getActiveUserById(id: string): Promise<UserEntity | null> {
     const user = await this.userRepository.findOne({ where: { id } })
-    return user?.status ? user : null
+    return user?.status && !user.isAi ? user : null
   }
 
   /** 权限信息：前端守卫登录后一次拉齐（用户 + 角色 + 权限集合 + 数据范围） */

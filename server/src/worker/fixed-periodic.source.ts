@@ -7,6 +7,7 @@
 import { Injectable } from '@nestjs/common'
 
 import type { PeriodicTaskDraft, OutboxPeriodicSource } from './periodic-task.interface'
+import { AI_OUTBOX_TASKS } from '../modules/ai/ai.constants'
 import { CRM_OUTBOX_TASKS } from '../modules/crm/crm.constants'
 import { GROWTH_OUTBOX_TASKS } from '../modules/growth/growth.constants'
 import { ORDER_OUTBOX_TASKS } from '../modules/order/order.constants'
@@ -31,6 +32,11 @@ export class FixedWindowPeriodicSource implements OutboxPeriodicSource {
     // 同步枚举固定窗口，签名保持与异步来源一致（邮箱来源需查库）
     const nowIso = now.toISOString()
     return Promise.resolve([
+      {
+        taskType: AI_OUTBOX_TASKS.TASK_DISPATCH,
+        idempotencyKey: `ai:approval:expire:${bucketKey(now, SLA_SCAN_INTERVAL_MS)}`,
+        payload: { action: 'expire' },
+      },
       {
         taskType: CRM_OUTBOX_TASKS.SLA_CHECK,
         idempotencyKey: `crm:sla:cron:${bucketKey(now, SLA_SCAN_INTERVAL_MS)}`,
