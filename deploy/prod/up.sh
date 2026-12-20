@@ -19,6 +19,8 @@ if [ ! -f "$ENV_FILE" ]; then
   S3_ACCESS_KEY_ID=$(openssl rand -hex 24)
   S3_SECRET_ACCESS_KEY=$(openssl rand -hex 24)
   CREDENTIALS_MASTER_KEY=$(openssl rand -hex 32)
+  AI_SANDBOX_TOKEN=$(openssl rand -hex 24)
+  AI_MCP_TOKEN=$(openssl rand -hex 24)
   sed \
     -e "s|^\(DB_PASSWORD=\).*|\1$DB_PASSWORD|" \
     -e "s|^\(JWT_SECRET=\).*|\1$JWT_SECRET|" \
@@ -26,6 +28,8 @@ if [ ! -f "$ENV_FILE" ]; then
     -e "s|^\(S3_ACCESS_KEY_ID=\).*|\1$S3_ACCESS_KEY_ID|" \
     -e "s|^\(S3_SECRET_ACCESS_KEY=\).*|\1$S3_SECRET_ACCESS_KEY|" \
     -e "s|^\(CREDENTIALS_MASTER_KEY=\).*|\1$CREDENTIALS_MASTER_KEY|" \
+    -e "s|^\(AI_SANDBOX_TOKEN=\).*|\1$AI_SANDBOX_TOKEN|" \
+    -e "s|^\(AI_MCP_TOKEN=\).*|\1$AI_MCP_TOKEN|" \
     "$PROD_DIR/server.env.example" > "$ENV_FILE"
   chmod 600 "$ENV_FILE"
   echo "（已生成随机密钥并限制权限 600；admin 初始口令见 server.env 的 USER_INIT_PASSWORD）"
@@ -40,6 +44,9 @@ fi
 IMAGE=tradeflow:shanghai-$SHORT_SHA
 SIGNATURE_SECRET=$(grep '^SIGNATURE_SECRET=' "$ENV_FILE" | cut -d= -f2-)
 
+# 国内构建机 alpine apk 源提速（沙箱镜像构建参数，compose 经 ${ALPINE_MIRROR:-} 插值；官方源可达可不传）
+export ALPINE_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/alpine
+
 echo "== 构建镜像 $IMAGE =="
 # BuildKit 构建（docker 29 无 buildx 插件时 legacy builder 会挂死；更低版本无内置 BuildKit 时移除本行）
 export DOCKER_BUILDKIT=1
@@ -47,6 +54,10 @@ export DOCKER_BUILDKIT=1
 docker build -t "$IMAGE" -t tradeflow:latest \
   --build-arg VITE_SIGN_SECRET="$SIGNATURE_SECRET" \
   --build-arg NPM_REGISTRY=https://registry.npmmirror.com .
+
+# 沙箱镜像显式构建（含 dispatcher.js 更新随发布同步；compose up 对已存在镜像不会自动重建）
+echo "== 构建沙箱镜像 =="
+$COMPOSE build sandbox
 
 # 3. 拉起编排（TRAFEFLOW_IMAGE 经 shell 环境注入插值，优先于 --env-file）
 echo "== 拉起编排 =="

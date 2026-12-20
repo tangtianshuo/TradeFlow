@@ -68,6 +68,10 @@ services:
       retries: 5
       start_period: 90s
     mem_limit: 768m
+    # 沙箱 sidecar 仅内网可达：API 侧经 sandbox-internal 调用（default 网络保留数据库互访）
+    networks:
+      - default
+      - sandbox-internal
 
   worker:
     image: ${TRAFEFLOW_IMAGE:-tradeflow:latest}
@@ -82,6 +86,36 @@ services:
     env_file:
       - ./server.env
     mem_limit: 512m
+    # agent loop（任务执行在 worker 进程）经 sandbox-internal 调用沙箱 sidecar
+    networks:
+      - default
+      - sandbox-internal
+
+  # AI 代码沙箱 sidecar（阶段二·子阶段 A）：server 经内网调用，无宿主端口映射、无外网出口
+  # 令牌与 server.env 的 AI_SANDBOX_TOKEN 同值（up.sh 首次生成随机）；server 侧未配置令牌 = 沙箱未启用（run_script 工具自动隐藏）
+  sandbox:
+    build:
+      context: ./sandbox
+      dockerfile: Dockerfile
+      args:
+        # 国内构建机 apk 源提速（up.sh 已 export；手动构建不传则走官方源）
+        ALPINE_MIRROR: ${ALPINE_MIRROR:-}
+    image: tradeflow-sandbox:prod
+    container_name: tradeflow-sandbox
+    restart: unless-stopped
+    environment:
+      AI_SANDBOX_TOKEN: ${AI_SANDBOX_TOKEN}
+    # 容器边界（主）：只读 rootfs / 非 root / pids 与内存限额 / 禁止提权；脚本数据仅经 stdin/stdout
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 256m
+    pids_limit: 64
+    security_opt:
+      - no-new-privileges
+    # 仅挂 internal 网络：无任何外网路由（脚本断网由网络层保证，bwrap 不可用时降级直跑由容器层兜底）
+    networks:
+      - sandbox-internal
 
   storefront:
     image: ${TRAFEFLOW_IMAGE:-tradeflow:latest}
@@ -106,6 +140,11 @@ services:
       # 上域名改同源反代后调整为 /api
       NUXT_PUBLIC_API_BASE: "http://123.206.121.79:8080/api"
     mem_limit: 512m
+
+networks:
+  # internal 网络：沙箱无外网路由；server 侧经服务名 sandbox 互访
+  sandbox-internal:
+    internal: true
 
 volumes:
   tradeflow_pg_data:
