@@ -1,6 +1,7 @@
 import { describe, expect, it, jest } from '@jest/globals'
 
 import { AiToolRegistry, ScriptPendingApprovalError } from './ai-tool.registry'
+import { GROWTH_PERMISSION_CODES } from '../../growth/permissions'
 import { ORDER_PERMISSION_CODES } from '../../order/permissions'
 import { DATA_SCOPE_SELF } from '../../system/system.constants'
 import { AI_APPROVAL_KIND_CODE_EXEC } from '../ai.constants'
@@ -26,6 +27,15 @@ function makeDeps(options: { enableCodeExec?: boolean, sandboxEnabled?: boolean 
     execute: jest.fn(() => Promise.resolve({ exitCode: 0, stdout: 'done', stderr: '', durationMs: 5, truncated: false })),
   }
   const qb = { alias: 'order', andWhere: jest.fn(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getMany: jest.fn(() => Promise.resolve([])) }
+  const evidenceQuery = {
+    innerJoin: jest.fn().mockReturnThis(),
+    select: jest.fn().mockReturnThis(),
+    addSelect: jest.fn().mockReturnThis(),
+    where: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
+    getQueryAndParameters: () => ['SELECT 1', []],
+  }
+  const evidence = { createQueryBuilder: () => evidenceQuery, query: jest.fn(() => Promise.resolve([])) }
   const registry = new AiToolRegistry(
     { createQueryBuilder: () => qb } as never,
     {} as never,
@@ -35,11 +45,25 @@ function makeDeps(options: { enableCodeExec?: boolean, sandboxEnabled?: boolean 
     scope as never,
     approvals as never,
     sandbox as never,
+    evidence as never,
   )
-  return { codes, qb, approvals, sandbox, registry }
+  return { codes, qb, approvals, sandbox, registry, evidenceQuery, evidence }
 }
 
 describe('员工工具权限', () => {
+  it('获客工具只读授权站点证据，执行前撤权不再查询', async () => {
+    const { codes, registry, evidenceQuery, evidence } = makeDeps()
+    codes.add(GROWTH_PERMISSION_CODES.PROSPECT_QUERY)
+    const tool = (await registry.authorized('w')).find(t => t.spec.name === 'lookup_prospects')!
+    const ctx = { taskId: 't', workerId: 'w', bizRef: null }
+    await tool.execute({ keyword: 'filter' }, ctx)
+    expect(evidenceQuery.andWhere).toHaveBeenCalledWith(expect.stringContaining('p.siteId'), { sites: ['site-a'] })
+    expect(evidenceQuery.where).toHaveBeenCalledWith(expect.stringContaining('ignored'))
+    codes.clear()
+    await expect(tool.execute({}, ctx)).rejects.toThrow('工具授权已失效')
+    expect(evidence.query).toHaveBeenCalledTimes(1)
+  })
+
   it('空授权只能汇报，执行前重新检查授权、站点和负责人', async () => {
     const { codes, qb, registry } = makeDeps()
     expect((await registry.authorized('w')).map(t => t.spec.name)).toEqual(['report_result'])

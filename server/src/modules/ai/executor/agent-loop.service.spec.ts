@@ -381,7 +381,7 @@ describe('AgentLoopService（步进循环、熔断与审批冻结）', () => {
         return { worker: buildWorker({ enableCodeExec: reason !== '关闭代码执行' }), codes: new Set() }
       } } as never,
       { getScopeContext: () => ({ hasValidScope: reason !== '数据权限失效' }) } as never,
-      {} as never, { enabled: true } as never,
+      {} as never, { enabled: true } as never, {} as never,
     )
     Object.assign(service, { toolRegistry: registry })
     await expect(service.run(TASK_ID, { resume: true })).rejects.toThrow(/授权已失效|员工停用|数据权限已失效|审批快照无效/)

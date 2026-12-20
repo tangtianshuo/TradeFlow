@@ -48,6 +48,7 @@ import { AiWorkerService } from './worker/worker.service'
 import { CrmContactEntity } from '../crm/entities/crm-contact.entity'
 import { CrmInquiryEntity } from '../crm/entities/crm-inquiry.entity'
 import { GrowthAiProviderEntity } from '../growth/entities/growth-ai-provider.entity'
+import { ProspectEvidence } from '../growth/prospect/prospect.entity'
 import { OrderSalesOrderEntity } from '../order/entities/order-sales-order.entity'
 import { PimProductEntity } from '../pim/entities/pim-product.entity'
 import { RolePermissionEntity } from '../system/entities/role-permission.entity'
@@ -75,6 +76,7 @@ const AI_ENTITIES = [
   UserRoleEntity,
   // 内置只读工具依赖的业务实体仓储
   GrowthAiProviderEntity,
+  ProspectEvidence,
   OrderSalesOrderEntity,
   CrmContactEntity,
   CrmInquiryEntity,

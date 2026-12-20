@@ -639,7 +639,7 @@ describe('AI 员工模块 (e2e)', () => {
       .send({
         name: 'MCP 接入员',
         ownerUserId: ADMIN_ID,
-        permissionCodes: ['order:order:query', 'crm:account:query', 'crm:inquiry:query', 'pim:product:query'],
+        permissionCodes: ['order:order:query', 'crm:account:query', 'crm:inquiry:query', 'pim:product:query', 'growth:prospect:query'],
       })
       .expect(200)
     const workerId = (createdWorker.body as ApiResponse<string>).data!
@@ -651,7 +651,7 @@ describe('AI 员工模块 (e2e)', () => {
       .send({ jsonrpc: '2.0', id: 3, method: 'tools/list' })
       .expect(200)
     const names = ((res.body as { result: { tools: { name: string }[] } }).result.tools).map(tool => tool.name)
-    expect(names).toEqual(expect.arrayContaining(['query_orders', 'lookup_customers', 'lookup_inquiries', 'search_products', 'report_result']))
+    expect(names).toEqual(expect.arrayContaining(['query_orders', 'lookup_customers', 'lookup_inquiries', 'search_products', 'lookup_prospects', 'report_result']))
     expect(names).not.toContain('run_script')
   })
 
