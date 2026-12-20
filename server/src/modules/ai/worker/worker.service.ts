@@ -164,6 +164,7 @@ export class AiWorkerService {
           roleId: role.id,
           modelProviderId: dto.modelProviderId ?? null,
           monthlyBudget: dto.monthlyBudget != null ? String(dto.monthlyBudget) : null,
+          enableCodeExec: dto.enableCodeExec === true,
           status: true,
         }),
       )
@@ -185,6 +186,8 @@ export class AiWorkerService {
       worker.modelProviderId = dto.modelProviderId ?? null
     if (dto.monthlyBudget !== undefined)
       worker.monthlyBudget = dto.monthlyBudget != null ? String(dto.monthlyBudget) : null
+    if (dto.enableCodeExec !== undefined)
+      worker.enableCodeExec = dto.enableCodeExec
     worker.status = dto.status
     await this.workerRepository.save(worker)
 
@@ -318,6 +321,7 @@ export class AiWorkerService {
       modelProviderId: worker.modelProviderId,
       monthlyBudget: worker.monthlyBudget != null ? Number(worker.monthlyBudget) : null,
       status: worker.status,
+      enableCodeExec: worker.enableCodeExec,
       createTime: worker.createTime,
       updateTime: worker.updateTime,
     }

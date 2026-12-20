@@ -48,4 +48,8 @@ export class AiWorkerEntity extends BaseEntity {
   /** 启用状态：false 时不可派单，进行中任务照常收尾 */
   @Column({ type: 'boolean', default: true })
   status: boolean
+
+  /** 代码执行能力开关：true 时 run_script 工具可见（脚本执行仍须逐次审批） */
+  @Column({ type: 'boolean', default: false })
+  enableCodeExec: boolean
 }

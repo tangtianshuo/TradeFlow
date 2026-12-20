@@ -7,6 +7,7 @@
  */
 import { Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
+import { createHash } from 'node:crypto'
 import type { Repository } from 'typeorm'
 
 import type { ToolSpec } from './deepseek.client'
@@ -22,7 +23,24 @@ import { PimProductEntity } from '../../pim/entities/pim-product.entity'
 import { PIM_PERMISSION_CODES } from '../../pim/permissions'
 import { SiteScopeService } from '../../system/scope/site-scope.service'
 import type { DataScopeContext } from '../../system/scope/site-scope.service'
+import {
+  AI_APPROVAL_KIND_CODE_EXEC,
+  AI_APPROVAL_TIMEOUT_HOURS,
+  AI_SCRIPT_LANGUAGES,
+  AI_SCRIPT_MAX_CHARS,
+  AI_SCRIPT_TOOL_NAME,
+} from '../ai.constants'
+import { AiApprovalService } from '../approval/approval.service'
 import { AiWorkerService } from '../worker/worker.service'
+import { AiSandboxClient } from './sandbox/sandbox.client'
+
+/** run_script 送审信号：脚本已建审批单、任务冻结待主人决议，loop 以待审批状态正常收场（非失败） */
+export class ScriptPendingApprovalError extends Error {
+  constructor() {
+    super('脚本已送审，等待主人批准后恢复执行')
+    this.name = 'ScriptPendingApprovalError'
+  }
+}
 
 /** 工具执行上下文（任务归属，供工具按需读取） */
 export interface ToolContext {
@@ -41,7 +59,23 @@ export interface AiTool {
 /** 收尾工具名：执行即产出任务结论并结束 loop */
 export const REPORT_TOOL_NAME = 'report_result'
 
+/** 查询工具 → 所需权限点映射（可见性判定与技能工具目录共用同一出处） */
+export const TOOL_PERMISSION_MAP: Record<string, string> = {
+  query_orders: ORDER_PERMISSION_CODES.ORDER_QUERY,
+  lookup_customers: CRM_PERMISSION_CODES.ACCOUNT_QUERY,
+  lookup_inquiries: CRM_PERMISSION_CODES.INQUIRY_QUERY,
+  search_products: PIM_PERMISSION_CODES.PRODUCT_QUERY,
+}
+
 const QUERY_LIMIT = 10
+
+/** 工具目录条目（技能随挂工具白名单与前端工具目录接口的数据源） */
+export interface AiToolCatalogEntry {
+  name: string
+  description: string
+  /** 所需权限点 code（收尾工具恒可见、run_script 受代码执行开关门控，均不参与技能挂载） */
+  permissionCode: string
+}
 
 @Injectable()
 export class AiToolRegistry {
@@ -56,23 +90,19 @@ export class AiToolRegistry {
     private readonly productRepository: Repository<PimProductEntity>,
     private readonly workers: AiWorkerService,
     private readonly scopeService: SiteScopeService,
+    private readonly approvals: AiApprovalService,
+    private readonly sandbox: AiSandboxClient,
   ) {}
 
   /** 声明与执行分别校验，防止模型返回未声明工具或调用期间撤权。 */
   async authorized(workerId: string): Promise<AiTool[]> {
-    const permissions: Record<string, string> = {
-      query_orders: ORDER_PERMISSION_CODES.ORDER_QUERY,
-      lookup_customers: CRM_PERMISSION_CODES.ACCOUNT_QUERY,
-      lookup_inquiries: CRM_PERMISSION_CODES.INQUIRY_QUERY,
-      search_products: PIM_PERMISSION_CODES.PRODUCT_QUERY,
-    }
-    const { codes } = await this.workers.executionAccess(workerId)
-    return this.listTools().filter(tool => tool.spec.name === REPORT_TOOL_NAME || codes.has(permissions[tool.spec.name]))
+    const { codes, worker } = await this.workers.executionAccess(workerId)
+    return this.listTools().filter(tool => this.selectTool(tool.spec.name, codes, worker.enableCodeExec))
       .map(tool => ({
         spec: tool.spec,
         execute: async (args, ctx) => {
           const live = await this.workers.executionAccess(workerId)
-          if (ctx.workerId !== workerId || (tool.spec.name !== REPORT_TOOL_NAME && !live.codes.has(permissions[tool.spec.name])))
+          if (ctx.workerId !== workerId || !this.selectTool(tool.spec.name, live.codes, live.worker.enableCodeExec))
             throw businessError('工具授权已失效', { status: 403 })
           const scope = await this.scopeService.getScopeContext(live.worker.ownerUserId)
           if (!scope.hasValidScope)
@@ -80,6 +110,31 @@ export class AiToolRegistry {
           return tool.execute(args, { ...ctx, scope })
         },
       }))
+  }
+
+  /** 工具目录：可随技能挂载的查询工具（收尾恒可见与 run_script 门控工具不参与挂载） */
+  catalog(): AiToolCatalogEntry[] {
+    return this.listTools()
+      .filter(tool => TOOL_PERMISSION_MAP[tool.spec.name])
+      .map(tool => ({
+        name: tool.spec.name,
+        description: tool.spec.description,
+        permissionCode: TOOL_PERMISSION_MAP[tool.spec.name],
+      }))
+  }
+
+  /** 工具可见性判定：收尾恒可见；run_script 受员工代码执行开关与沙箱可用性门控；其余按实时权限交集 */
+  private selectTool(
+    name: string,
+    codes: Set<string>,
+    enableCodeExec?: boolean,
+  ): boolean {
+    if (name === REPORT_TOOL_NAME)
+      return true
+    if (name === AI_SCRIPT_TOOL_NAME)
+      return Boolean(enableCodeExec) && this.sandbox.enabled
+    const required = TOOL_PERMISSION_MAP[name]
+    return required ? codes.has(required) : false
   }
 
   /** 全量内置工具清单（阶段一为只读 + 收尾，无不可逆动作） */
@@ -208,6 +263,66 @@ export class AiToolRegistry {
               status: product.status,
             })),
           }
+        },
+      },
+      {
+        spec: {
+          name: AI_SCRIPT_TOOL_NAME,
+          description: '在隔离沙箱中执行脚本（bash 或 node），用于批量数据加工、格式转换、统计计算。沙箱无网络访问、文件一次性。执行前须主人审批：首次调用将脚本全文送审（任务暂停待批），批准后任务恢复时再次以相同脚本调用即执行。',
+          parameters: {
+            type: 'object',
+            properties: {
+              script: { type: 'string', description: '完整脚本内容' },
+              language: { type: 'string', enum: [...AI_SCRIPT_LANGUAGES], description: '脚本语言' },
+              purpose: { type: 'string', description: '一句话说明脚本用途（展示给主人审批）' },
+            },
+            required: ['script', 'language', 'purpose'],
+          },
+        },
+        execute: async (args, ctx) => {
+          const script = typeof args.script === 'string' ? args.script : ''
+          const language = AI_SCRIPT_LANGUAGES.find(item => item === args.language)
+          const purpose = typeof args.purpose === 'string' ? args.purpose.trim() : ''
+          if (!script.trim())
+            return { ok: false, error: '脚本内容为空' }
+          if (!language)
+            return { ok: false, error: `脚本语言仅支持：${AI_SCRIPT_LANGUAGES.join(' / ')}` }
+          if (script.length > AI_SCRIPT_MAX_CHARS)
+            return { ok: false, error: `脚本超出长度上限（${AI_SCRIPT_MAX_CHARS} 字符），请拆分处理` }
+
+          // 已批准且未消费的同脚本（哈希匹配）→ 直接执行；审批兑现以「脚本实际进入沙箱」为准
+          const scriptHash = createHash('sha256').update(script).digest('hex')
+          const approved = await this.approvals.findApprovedScript(ctx.taskId, scriptHash)
+          if (approved) {
+            let result
+            try {
+              result = await this.sandbox.execute({ script, language, timeoutMs: this.sandbox.timeoutMs })
+            }
+            catch {
+              // 沙箱不可用：审批保留（未兑现），模型可稍后重试或改走站内工具
+              return { ok: false, error: '代码沙箱暂不可用，请稍后重试或改用站内查询工具完成' }
+            }
+            await this.approvals.consumeApprovedScript(approved.id)
+            return {
+              ok: result.exitCode === 0,
+              exitCode: result.exitCode,
+              stdout: result.stdout,
+              stderr: result.stderr,
+              durationMs: result.durationMs,
+              truncated: result.truncated,
+            }
+          }
+
+          // 无已批准脚本 → 脚本全文送审并冻结任务（loop 捕获信号后以待审批状态收场）
+          await this.approvals.createPending(ctx.taskId, ctx.workerId, {
+            kind: AI_APPROVAL_KIND_CODE_EXEC,
+            script,
+            scriptHash,
+            language,
+            purpose: purpose || '（模型未说明用途）',
+            timeoutHint: `${AI_APPROVAL_TIMEOUT_HOURS}h`,
+          })
+          throw new ScriptPendingApprovalError()
         },
       },
       {

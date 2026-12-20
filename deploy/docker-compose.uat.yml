@@ -19,6 +19,10 @@ services:
     extra_hosts:
       # 数据库与本机同机时，DB_HOST 填 host.docker.internal
       - "host.docker.internal:host-gateway"
+    # 沙箱内网：app 进程承载单聊轻对话（含 run_script 工具循环）
+    networks:
+      - default
+      - sandbox-internal
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1/api/health"]
       interval: 15s
@@ -40,6 +44,32 @@ services:
       - ./uat/server.env
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    networks:
+      - default
+      - sandbox-internal
+
+  # AI 代码沙箱 sidecar（阶段二·子阶段 A）：server 经内网调用，无宿主端口映射、无外网出口
+  # 令牌与 uat/server.env 的 AI_SANDBOX_TOKEN 保持一致；未配置时 server 侧视为沙箱未启用（不影响其余功能）
+  sandbox:
+    build:
+      context: ./sandbox
+      dockerfile: Dockerfile
+    image: tradeflow-sandbox:uat
+    container_name: tradeflow-uat-sandbox
+    restart: unless-stopped
+    environment:
+      AI_SANDBOX_TOKEN: "${AI_SANDBOX_TOKEN:-uat-sandbox-token-change-me}"
+    # 容器边界（主）：只读 rootfs / 非 root / pids 与内存限额 / 禁止提权；脚本数据仅经 stdin/stdout
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 256m
+    pids_limit: 64
+    security_opt:
+      - no-new-privileges
+    # 仅挂 internal 网络：无任何外网路由（脚本断网由网络层保证，bwrap 在部分环境不可用时兜底）
+    networks:
+      - sandbox-internal
 
   storefront:
     image: tradeflow:uat
@@ -65,3 +95,8 @@ services:
       NUXT_PUBLIC_API_BASE: "http://localhost:8080/api"
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
+# 沙箱专用内网：internal = 无外网路由；仅 app / worker（工具执行方）与 sandbox 互通
+networks:
+  sandbox-internal:
+    internal: true

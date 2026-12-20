@@ -102,6 +102,31 @@
             placeholder="Markdown 技能说明书（注入员工 system prompt；要求先查证事实、禁止编造）"
           />
         </el-form-item>
+        <el-form-item label="随挂工具">
+          <el-select
+            v-model="editForm.tools"
+            multiple
+            clearable
+            filterable
+            placeholder="选择该技能预计使用的站内工具（可留空）"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="tool in toolCatalog"
+              :key="tool.name"
+              :value="tool.name"
+              :label="tool.name"
+            >
+              <div class="tool-option">
+                <span class="tool-name">{{ tool.name }}</span>
+                <span class="tool-desc">{{ tool.description }}</span>
+              </div>
+            </el-option>
+          </el-select>
+          <div class="tool-tip">
+            仅作能力声明不提权：员工具备对应权限点时工具才实际生效，技能装载后提示注入执行上下文。
+          </div>
+        </el-form-item>
         <el-form-item v-if="editingId" label="启用">
           <el-switch v-model="editForm.status" />
         </el-form-item>
@@ -176,15 +201,16 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { onMounted, reactive, ref } from 'vue'
 
-import type { AiSkillVO } from '@/api/ai/skill'
 import {
   assignAiSkillApi,
   createAiSkillApi,
   deleteAiSkillApi,
   generateAiSkillApi,
   getAiSkillPageApi,
+  getAiSkillToolCatalogApi,
   updateAiSkillApi,
 } from '@/api/ai/skill'
+import type { AiSkillVO, AiToolCatalogEntry  } from '@/api/ai/skill'
 import type { AiWorkerVO } from '@/api/ai/worker'
 import { getAiWorkerPageApi } from '@/api/ai/worker'
 import N1Table from '@/components/N1Table/index.vue'
@@ -212,7 +238,9 @@ const query = reactive({ pageNo: 1, pageSize: 20, keyword: '' })
 const editVisible = ref(false)
 const submitting = ref(false)
 const editingId = ref('')
-const editForm = reactive({ name: '', title: '', description: '', instructions: '', status: true })
+const editForm = reactive({ name: '', title: '', description: '', instructions: '', tools: [] as string[], status: true })
+/** 随挂工具目录（弹窗首次打开时加载，server 单一事实源） */
+const toolCatalog = ref<AiToolCatalogEntry[]>([])
 
 const generatorVisible = ref(false)
 const generating = ref(false)
@@ -251,7 +279,9 @@ function openCreate(): void {
   editForm.title = ''
   editForm.description = ''
   editForm.instructions = ''
+  editForm.tools = []
   editForm.status = true
+  void loadToolCatalog()
   editVisible.value = true
 }
 
@@ -261,8 +291,22 @@ function openEdit(row: AiSkillVO): void {
   editForm.title = row.title
   editForm.description = row.description
   editForm.instructions = row.instructions
+  editForm.tools = [...(row.tools ?? [])]
   editForm.status = row.status
+  void loadToolCatalog()
   editVisible.value = true
+}
+
+/** 随挂工具目录：仅拉一次，失败不打断编辑（保存侧仍有白名单校验兜底） */
+async function loadToolCatalog(): Promise<void> {
+  if (toolCatalog.value.length > 0)
+    return
+  try {
+    toolCatalog.value = await getAiSkillToolCatalogApi()
+  }
+  catch {
+    console.error('随挂工具目录加载失败')
+  }
 }
 
 async function handleSubmit(): Promise<void> {
@@ -277,6 +321,7 @@ async function handleSubmit(): Promise<void> {
         title: editForm.title,
         description: editForm.description,
         instructions: editForm.instructions,
+        tools: editForm.tools,
         status: editForm.status,
       })
       ElMessage.success('已保存（已分配员工即时生效新版本）')
@@ -404,6 +449,33 @@ onMounted(loadPage)
 
 .assign-desc {
   font-size: 12px;
+  color: var(--n1-text-secondary, #9ca3af);
+}
+
+.tool-option {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tool-name {
+  flex-shrink: 0;
+  font-family: monospace;
+}
+
+.tool-desc {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--n1-text-secondary, #9ca3af);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-tip {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--n1-text-secondary, #9ca3af);
 }
 </style>

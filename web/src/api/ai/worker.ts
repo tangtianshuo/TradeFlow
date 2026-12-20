@@ -19,6 +19,8 @@ export interface AiWorkerVO {
   modelProviderId: string | null
   monthlyBudget: number | null
   status: boolean
+  /** 代码执行能力开关（开启后 run_script 工具可见，脚本仍须逐次审批） */
+  enableCodeExec: boolean
   createTime: number
   updateTime: number
 }
@@ -40,6 +42,7 @@ export interface AiWorkerCreateData {
   ownerUserId: string
   modelProviderId?: string | null
   monthlyBudget?: number | null
+  enableCodeExec?: boolean
   permissionCodes: string[]
 }
 
@@ -50,6 +53,7 @@ export interface AiWorkerUpdateData {
   modelProviderId?: string | null
   monthlyBudget?: number | null
   status: boolean
+  enableCodeExec?: boolean
 }
 
 /** 分页查询 AI 员工 */

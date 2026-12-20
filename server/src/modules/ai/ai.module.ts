@@ -29,6 +29,9 @@ import { AiBudgetService } from './executor/ai-budget.service'
 import { AiTaskDispatchHandler } from './executor/ai-task-dispatch.handler'
 import { AiToolRegistry } from './executor/ai-tool.registry'
 import { LightChatService } from './executor/light-chat.service'
+import { AiSandboxClient } from './executor/sandbox/sandbox.client'
+import { McpController } from './mcp/mcp.controller'
+import { McpService } from './mcp/mcp.service'
 import { AI_MODULE_NAME, AI_PERMISSIONS } from './permissions'
 import { NotificationModule } from '../notification/notification.module'
 import { DeepseekClient } from './executor/deepseek.client'
@@ -79,7 +82,7 @@ const AI_ENTITIES = [
 
 @Module({
   imports: [NotificationModule, TypeOrmModule.forFeature(AI_ENTITIES)],
-  controllers: [AiWorkerController, AiTaskController, AiApprovalController, AiCredentialController, AiChatController, AiStreamController, AiSkillController],
+  controllers: [AiWorkerController, AiTaskController, AiApprovalController, AiCredentialController, AiChatController, AiStreamController, AiSkillController, McpController],
   providers: [
     AiWorkerService,
     AiChatService,
@@ -88,7 +91,9 @@ const AI_ENTITIES = [
     AiApprovalService,
     AiCredentialService,
     AiToolRegistry,
+    McpService,
     DeepseekClient,
+    AiSandboxClient,
     AgentLoopService,
     AiBudgetService,
     LightChatService,

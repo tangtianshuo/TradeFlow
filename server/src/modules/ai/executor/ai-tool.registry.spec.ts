@@ -1,18 +1,47 @@
 import { describe, expect, it, jest } from '@jest/globals'
 
-import { AiToolRegistry } from './ai-tool.registry'
+import { AiToolRegistry, ScriptPendingApprovalError } from './ai-tool.registry'
 import { ORDER_PERMISSION_CODES } from '../../order/permissions'
 import { DATA_SCOPE_SELF } from '../../system/system.constants'
+import { AI_APPROVAL_KIND_CODE_EXEC } from '../ai.constants'
+
+const SCOPE_STUB = {
+  hasValidScope: true, userId: 'owner', effectiveScope: DATA_SCOPE_SELF, hasExplicitSiteRestriction: true, allowedSiteIds: ['site-a'],
+}
+
+function makeDeps(options: { enableCodeExec?: boolean, sandboxEnabled?: boolean } = {}) {
+  const codes = new Set<string>()
+  const workers = {
+    executionAccess: () => Promise.resolve({ worker: { ownerUserId: 'owner', enableCodeExec: options.enableCodeExec === true }, codes }),
+  }
+  const scope = { getScopeContext: () => Promise.resolve(SCOPE_STUB) }
+  const approvals = {
+    findApprovedScript: jest.fn<() => Promise<{ id: string } | null>>(() => Promise.resolve(null)),
+    createPending: jest.fn(() => Promise.resolve('approval-1')),
+    consumeApprovedScript: jest.fn(() => Promise.resolve(true)),
+  }
+  const sandbox = {
+    enabled: options.sandboxEnabled !== false,
+    timeoutMs: 30_000,
+    execute: jest.fn(() => Promise.resolve({ exitCode: 0, stdout: 'done', stderr: '', durationMs: 5, truncated: false })),
+  }
+  const qb = { alias: 'order', andWhere: jest.fn(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getMany: jest.fn(() => Promise.resolve([])) }
+  const registry = new AiToolRegistry(
+    { createQueryBuilder: () => qb } as never,
+    {} as never,
+    {} as never,
+    {} as never,
+    workers as never,
+    scope as never,
+    approvals as never,
+    sandbox as never,
+  )
+  return { codes, qb, approvals, sandbox, registry }
+}
 
 describe('员工工具权限', () => {
   it('空授权只能汇报，执行前重新检查授权、站点和负责人', async () => {
-    const codes = new Set<string>()
-    const workers = { executionAccess: () => Promise.resolve({ worker: { ownerUserId: 'owner' }, codes }) }
-    const scope = { getScopeContext: () => Promise.resolve({
-      hasValidScope: true, userId: 'owner', effectiveScope: DATA_SCOPE_SELF, hasExplicitSiteRestriction: true, allowedSiteIds: ['site-a'],
-    }) }
-    const qb = { alias: 'order', andWhere: jest.fn(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getMany: jest.fn(() => Promise.resolve([])) }
-    const registry = new AiToolRegistry({ createQueryBuilder: () => qb } as never, {} as never, {} as never, {} as never, workers as never, scope as never)
+    const { codes, qb, registry } = makeDeps()
     expect((await registry.authorized('w')).map(t => t.spec.name)).toEqual(['report_result'])
     codes.add(ORDER_PERMISSION_CODES.ORDER_QUERY)
     const tool = (await registry.authorized('w')).find(t => t.spec.name === 'query_orders')!
@@ -23,5 +52,66 @@ describe('员工工具权限', () => {
     codes.clear()
     await expect(tool.execute({}, ctx)).rejects.toThrow('工具授权已失效')
     expect(qb.getMany).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('run_script 代码执行工具', () => {
+  const ctx = { taskId: 't', workerId: 'w', bizRef: null }
+
+  it('员工关闭代码执行开关或沙箱未启用时，工具不出现在清单中', async () => {
+    const disabledWorker = makeDeps({ enableCodeExec: false })
+    expect((await disabledWorker.registry.authorized('w')).map(t => t.spec.name)).not.toContain('run_script')
+    const sandboxOff = makeDeps({ enableCodeExec: true, sandboxEnabled: false })
+    expect((await sandboxOff.registry.authorized('w')).map(t => t.spec.name)).not.toContain('run_script')
+    const enabled = makeDeps({ enableCodeExec: true })
+    expect((await enabled.registry.authorized('w')).map(t => t.spec.name)).toContain('run_script')
+  })
+
+  it('首次调用应送审建单并抛出送审信号，loop 据此以待审批收场', async () => {
+    const { approvals, registry } = makeDeps({ enableCodeExec: true })
+    const tool = (await registry.authorized('w')).find(t => t.spec.name === 'run_script')!
+    await expect(tool.execute({ script: 'echo hi', language: 'bash', purpose: '测试' }, ctx))
+      .rejects.toBeInstanceOf(ScriptPendingApprovalError)
+    expect(approvals.createPending).toHaveBeenCalledWith(
+      't',
+      'w',
+      expect.objectContaining({
+        kind: AI_APPROVAL_KIND_CODE_EXEC,
+        script: 'echo hi',
+        language: 'bash',
+        purpose: '测试',
+        scriptHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+      }),
+    )
+  })
+
+  it('命中已批准脚本应执行沙箱并消费审批，结果回给模型', async () => {
+    const { approvals, sandbox, registry } = makeDeps({ enableCodeExec: true })
+    approvals.findApprovedScript.mockImplementation(() => Promise.resolve({ id: 'approval-9' }))
+    const tool = (await registry.authorized('w')).find(t => t.spec.name === 'run_script')!
+    const output = await tool.execute({ script: 'echo hi', language: 'bash', purpose: '测试' }, ctx)
+    expect(sandbox.execute).toHaveBeenCalledWith({ script: 'echo hi', language: 'bash', timeoutMs: 30_000 })
+    expect(approvals.consumeApprovedScript).toHaveBeenCalledWith('approval-9')
+    expect(output).toMatchObject({ ok: true, exitCode: 0, stdout: 'done' })
+  })
+
+  it('沙箱不可用时应返回可读失败且不消费审批（模型可改走站内工具）', async () => {
+    const { approvals, sandbox, registry } = makeDeps({ enableCodeExec: true })
+    approvals.findApprovedScript.mockImplementation(() => Promise.resolve({ id: 'approval-9' }))
+    sandbox.execute.mockImplementation(() => Promise.reject(new Error('down')))
+    const tool = (await registry.authorized('w')).find(t => t.spec.name === 'run_script')!
+    const output = await tool.execute({ script: 'echo hi', language: 'bash', purpose: '测试' }, ctx)
+    expect(output).toMatchObject({ ok: false })
+    expect(String((output as { error: string }).error)).toContain('沙箱暂不可用')
+    expect(approvals.consumeApprovedScript).not.toHaveBeenCalled()
+  })
+
+  it('入参不合法应直接拒绝：空脚本、语言白名单、超长脚本均不建审批单', async () => {
+    const { approvals, registry } = makeDeps({ enableCodeExec: true })
+    const tool = (await registry.authorized('w')).find(t => t.spec.name === 'run_script')!
+    expect(await tool.execute({ script: '  ', language: 'bash', purpose: 'x' }, ctx)).toMatchObject({ ok: false })
+    expect(await tool.execute({ script: 'echo', language: 'python', purpose: 'x' }, ctx)).toMatchObject({ ok: false })
+    expect(await tool.execute({ script: 'a'.repeat(64_001), language: 'bash', purpose: 'x' }, ctx)).toMatchObject({ ok: false })
+    expect(approvals.createPending).not.toHaveBeenCalled()
   })
 })

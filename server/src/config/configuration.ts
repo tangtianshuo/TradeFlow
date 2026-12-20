@@ -52,6 +52,20 @@ export default () => ({
     // 凭据加密主密钥（AES-256-GCM）：支持 64 位 Hex 或 32 字节 Base64；生产必须显式配置
     masterKey: process.env.CREDENTIALS_MASTER_KEY ?? '',
   },
+  ai: {
+    sandbox: {
+      // 代码沙箱 sidecar 地址（docker compose 服务名）；本地不起容器时保持默认即可
+      url: process.env.AI_SANDBOX_URL ?? 'http://sandbox:3081',
+      // Bearer 令牌：与 sandbox 容器侧 AI_SANDBOX_TOKEN 一致；缺省 = 沙箱未启用（run_script 工具自动摘除）
+      token: process.env.AI_SANDBOX_TOKEN ?? '',
+      // 单次脚本执行超时（毫秒），sidecar 侧同样钳制
+      timeoutMs: parseInt(process.env.AI_SANDBOX_TIMEOUT_MS ?? '30000', 10),
+    },
+    mcp: {
+      // MCP 工具桥 Bearer 令牌（内网执行平面接入站内工具）；缺省 = MCP 端点整体禁用（404）
+      token: process.env.AI_MCP_TOKEN ?? '',
+    },
+  },
   storage: {
     driver: (process.env.STORAGE_DRIVER ?? 'local') as 'local' | 's3',
     localRoot: process.env.STORAGE_LOCAL_ROOT ?? './storage',

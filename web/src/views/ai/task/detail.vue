@@ -46,7 +46,14 @@
       <template #header>
         <span class="approval-title">待主人审批</span>
       </template>
-      <div class="summary-block">
+      <!-- 代码脚本审批：脚本全文 + 用途（批准后脚本进入沙箱执行） -->
+      <template v-if="pendingApproval.actionSnapshot?.kind === 'code_execution'">
+        <div class="script-meta">
+          语言：{{ pendingApproval.actionSnapshot.language }} · 用途：{{ pendingApproval.actionSnapshot.purpose }}
+        </div>
+        <pre class="script-block">{{ pendingApproval.actionSnapshot.script }}</pre>
+      </template>
+      <div v-else class="summary-block">
         {{ pendingApproval.actionSnapshot?.resultSummary ?? '(无产出快照)' }}
       </div>
       <div class="approval-actions">
@@ -209,6 +216,26 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   white-space: pre-wrap;
   word-break: break-word;
+  background: var(--n1-fill-color-light);
+}
+
+/* 脚本审批：语言/用途行 + 等宽脚本全文块 */
+.script-meta {
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--n1-text-secondary);
+}
+
+.script-block {
+  max-height: 320px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border-radius: 6px;
   background: var(--n1-fill-color-light);
 }
 

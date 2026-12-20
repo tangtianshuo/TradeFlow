@@ -48,6 +48,10 @@
       <el-form-item label="启用">
         <el-switch v-model="form.status" />
       </el-form-item>
+      <el-form-item label="代码执行">
+        <el-switch v-model="form.enableCodeExec" />
+        <span class="form-tip">开启后员工可起草脚本，经沙箱执行；每次执行前脚本全文须主人审批</span>
+      </el-form-item>
       <el-form-item label="授权清单">
         <el-select
           v-model="form.permissionCodes"
@@ -103,6 +107,7 @@ const form = reactive({
   ownerUserId: '',
   monthlyBudget: undefined as number | undefined,
   status: true,
+  enableCodeExec: false,
   permissionCodes: [] as string[],
 })
 
@@ -124,6 +129,7 @@ function open(id?: string): void {
   form.ownerUserId = ''
   form.monthlyBudget = undefined
   form.status = true
+  form.enableCodeExec = false
   form.permissionCodes = []
   originalCodes.value = []
   visible.value = true
@@ -143,6 +149,7 @@ async function loadDetail(id: string): Promise<void> {
   form.roleDesc = detail.roleDesc
   form.monthlyBudget = detail.monthlyBudget ?? undefined
   form.status = detail.status
+  form.enableCodeExec = detail.enableCodeExec
   form.permissionCodes = [...detail.grantedCodes]
   originalCodes.value = [...detail.grantedCodes]
 }
@@ -161,6 +168,7 @@ async function handleSubmit(): Promise<void> {
         roleDesc: form.roleDesc,
         monthlyBudget: form.monthlyBudget ?? null,
         status: form.status,
+        enableCodeExec: form.enableCodeExec,
       })
       // 授权清单变化时全量重绑
       const changed = form.permissionCodes.length !== originalCodes.value.length
@@ -176,6 +184,7 @@ async function handleSubmit(): Promise<void> {
         roleDesc: form.roleDesc,
         ownerUserId: form.ownerUserId,
         monthlyBudget: form.monthlyBudget ?? null,
+        enableCodeExec: form.enableCodeExec,
         permissionCodes: form.permissionCodes,
       })
       ElMessage.success('已创建（服务账号与专属角色已联动建立）')

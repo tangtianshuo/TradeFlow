@@ -57,6 +57,10 @@ export const AiErrorCode = {
   EXECUTOR_STEP_EXCEEDED: new ErrorCode(110050002, '任务步数超出上限，已熔断'),
   /** 任务预算超出上限，已熔断 */
   EXECUTOR_BUDGET_EXCEEDED: new ErrorCode(110050003, '任务预算超出上限，已熔断'),
+  /** 代码沙箱不可用（sidecar 未部署或不可达） */
+  EXECUTOR_SANDBOX_UNAVAILABLE: new ErrorCode(110050004, '代码沙箱暂不可用'),
+  /** 脚本内容超出长度上限 */
+  EXECUTOR_SCRIPT_TOO_LARGE: new ErrorCode(110050005, '脚本内容超出长度上限'),
 
   // ===== 子域 006：会话 =====
   /** AI 会话不存在 */

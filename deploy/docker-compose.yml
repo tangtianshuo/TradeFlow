@@ -20,3 +20,19 @@ services:
       timeout: 5s
       retries: 3
       start_period: 60s
+
+  # AI 代码沙箱 sidecar（可选）：server.env 配置 AI_SANDBOX_TOKEN 后放开本段，并在 server.env 中
+  # 增加 AI_SANDBOX_URL=http://sandbox:3081 与同名令牌；不启用时 server 侧视为沙箱未启用（零影响）
+  # sandbox:
+  #   image: tradeflow-sandbox:latest
+  #   container_name: n1-sandbox
+  #   restart: unless-stopped
+  #   environment:
+  #     AI_SANDBOX_TOKEN: "<与 server.env 的 AI_SANDBOX_TOKEN 一致>"
+  #   read_only: true
+  #   tmpfs:
+  #     - /tmp
+  #   mem_limit: 256m
+  #   pids_limit: 64
+  #   security_opt:
+  #     - no-new-privileges

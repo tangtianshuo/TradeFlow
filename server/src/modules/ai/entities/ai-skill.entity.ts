@@ -27,6 +27,10 @@ export class AiSkillEntity extends BaseEntity {
   @Column({ type: 'text' })
   instructions: string
 
+  /** 随技能挂载的站内工具名（白名单见 AiToolRegistry.catalog，仅声明不提权） */
+  @Column({ type: 'jsonb', default: () => '\'[]\'::jsonb' })
+  tools: string[]
+
   /** 版本号（编辑已分配技能时递增） */
   @Column({ type: 'int', default: 1 })
   version: number

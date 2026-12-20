@@ -16,10 +16,11 @@ import {
   AI_TASK_STEP_LIMIT,
 } from '../ai.constants'
 import { AiBudgetService } from './ai-budget.service'
-import { AiToolRegistry, REPORT_TOOL_NAME } from './ai-tool.registry'
+import { AiToolRegistry, REPORT_TOOL_NAME, ScriptPendingApprovalError } from './ai-tool.registry'
 import type { ToolContext } from './ai-tool.registry'
 import { DeepseekClient } from './deepseek.client'
 import type { LoopMessage } from './deepseek.client'
+import { AiSandboxClient } from './sandbox/sandbox.client'
 import { AiApprovalService } from '../approval/approval.service'
 import { AiApprovalEntity } from '../entities/ai-approval.entity'
 import { AiTaskEntity } from '../entities/ai-task.entity'
@@ -48,31 +49,84 @@ export class AgentLoopService {
     private readonly skillService: AiSkillService,
     private readonly taskService: AiTaskService,
     private readonly approvalService: AiApprovalService,
+    private readonly sandboxClient: AiSandboxClient,
   ) {}
 
   /**
    * 执行任务主流程：状态推进 → 组装上下文 → 步进循环 → 收尾。
    * 异常向上抛由 handler 统一置 failed（终态 + 事件留痕），不交 Outbox 自动重试。
+   * resume 模式：脚本审批批准后恢复执行——任务已由批准侧转回 RUNNING，不重走 DRAFT 领取。
    */
-  async run(taskId: string): Promise<{ status: number }> {
+  async run(taskId: string, opts?: { resume?: boolean }): Promise<{ status: number }> {
     const task = await this.taskService.getExistsTask(taskId)
-    // 终态或已冻结任务直接跳过（幂等重放保护）
-    if (task.status !== AI_TASK_STATUS.DRAFT) {
-      return { status: task.status }
+    if (opts?.resume) {
+      // 恢复领取：仅 RUNNING 可恢复（批准侧已转；期间被撤销 / 收尾则跳过）
+      const resumed = await this.taskRepository.update(
+        { id: taskId, status: AI_TASK_STATUS.RUNNING },
+        { finishedAt: null },
+      )
+      if (!resumed.affected)
+        return { status: task.status }
+      await this.taskService.appendEvent(task.id, { message: '审批通过，恢复执行' }, 'system')
+    }
+    else {
+      // 终态或已冻结任务直接跳过（幂等重放保护）
+      if (task.status !== AI_TASK_STATUS.DRAFT) {
+        return { status: task.status }
+      }
+      const claimed = await this.taskRepository.update({ id: taskId, status: AI_TASK_STATUS.DRAFT }, { status: AI_TASK_STATUS.PLANNING })
+      if (!claimed.affected)
+        return { status: (await this.taskService.getExistsTask(taskId)).status }
+      await this.taskService.appendEvent(task.id, { message: '任务已领取' }, 'system')
     }
 
-    const claimed = await this.taskRepository.update({ id: taskId, status: AI_TASK_STATUS.DRAFT }, { status: AI_TASK_STATUS.PLANNING })
-    if (!claimed.affected)
-      return { status: (await this.taskService.getExistsTask(taskId)).status }
-    await this.taskService.appendEvent(task.id, { message: '任务已领取' }, 'system')
     const worker = await this.workerRepository.findOne({ where: { id: task.workerId } })
     if (!worker)
       throw businessError(AiErrorCode.WORKER_NOT_EXISTS.message, { code: AiErrorCode.WORKER_NOT_EXISTS })
-    await this.updateRunning(task.id, AI_TASK_STATUS.PLANNING, { status: AI_TASK_STATUS.RUNNING })
+    if (!opts?.resume)
+      await this.updateRunning(task.id, AI_TASK_STATUS.PLANNING, { status: AI_TASK_STATUS.RUNNING })
     task.status = AI_TASK_STATUS.RUNNING
 
     const modelConfig = await this.client.resolveModelConfig(worker.modelProviderId)
     const messages = await this.buildInitialMessages(task, worker)
+    if (opts?.resume) {
+      // 恢复执行：已批准脚本由 loop 直接代执行（主人批准的确定性执行，模型只解读结果），
+      // 不依赖模型复刻脚本文本（复刻哈希必然漂移）。执行产物照常 tool_result 留档回放。
+      const approved = await this.approvalService.findLatestApprovedScript(task.id)
+      const snapshot = approved?.actionSnapshot
+      const approvedScript = typeof snapshot?.script === 'string' ? snapshot.script : ''
+      if (approved && snapshot && approvedScript) {
+        const language = snapshot.language === 'node' ? 'node' : 'bash'
+        const purpose = typeof snapshot.purpose === 'string' ? snapshot.purpose : ''
+        await this.taskService.appendEvent(task.id, { message: '执行主人已批准的脚本' }, 'system')
+        let execResult: Record<string, unknown>
+        try {
+          const result = await this.sandboxClient.execute({
+            script: approvedScript,
+            language,
+            timeoutMs: this.sandboxClient.timeoutMs,
+          })
+          await this.approvalService.consumeApprovedScript(approved.id)
+          execResult = {
+            ok: result.exitCode === 0,
+            exitCode: result.exitCode,
+            stdout: result.stdout,
+            stderr: result.stderr,
+            durationMs: result.durationMs,
+            truncated: result.truncated,
+          }
+        }
+        catch {
+          // 沙箱不可用：审批保留（未兑现），恢复提示告知模型改走站内路线
+          execResult = { ok: false, error: '代码沙箱暂不可用，脚本未执行；请改用站内查询工具完成结论' }
+        }
+        await this.taskService.appendEvent(task.id, { tool: 'run_script', result: this.truncate(JSON.stringify(execResult)) }, 'tool_result')
+        messages.push({
+          role: 'user',
+          content: `主人已批准的脚本（用途：${purpose}）已由系统在沙箱中执行完毕，结果：${JSON.stringify(execResult)}。请基于该结果继续完成任务，结论用 report_result 提交。`,
+        })
+      }
+    }
     const ctx: ToolContext = { taskId: task.id, workerId: worker.id, bizRef: task.bizRef }
 
     while (task.stepCount < AI_TASK_STEP_LIMIT) {
@@ -118,7 +172,11 @@ export class AgentLoopService {
             continue
           }
 
-          const output = await tool.execute(args, ctx)
+          const output = await this.executeTool(tool, args, ctx, task.id)
+          if (output === null) {
+            // 脚本送审收场：任务已冻结为待审批，本轮 loop 正常结束
+            return { status: AI_TASK_STATUS.AWAITING_APPROVAL }
+          }
           const serialized = JSON.stringify(output)
           await this.taskService.appendEvent(
             task.id,
@@ -155,6 +213,28 @@ export class AgentLoopService {
     })
   }
 
+  /**
+   * 工具执行包装。返回 null 表示脚本送审收场：建单侧已把任务冻结为待审批，
+   * loop 以待审批状态正常结束（不置失败、不冒泡给 handler 的失败兜底）。
+   */
+  private async executeTool(
+    tool: { execute: (args: Record<string, unknown>, ctx: ToolContext) => Promise<Record<string, unknown>> },
+    args: Record<string, unknown>,
+    ctx: ToolContext,
+    taskId: string,
+  ): Promise<Record<string, unknown> | null> {
+    try {
+      return await tool.execute(args, ctx)
+    }
+    catch (err: unknown) {
+      if (err instanceof ScriptPendingApprovalError) {
+        await this.taskService.appendEvent(taskId, { message: '脚本已送审，任务冻结待主人批准' }, 'system')
+        return null
+      }
+      throw err
+    }
+  }
+
   private async updateRunning(id: string, status: number, patch: Partial<AiTaskEntity>) {
     const result = await this.taskRepository.update({ id, status }, patch)
     if (!result.affected)
@@ -180,13 +260,17 @@ export class AgentLoopService {
     return { status: AI_TASK_STATUS.AWAITING_APPROVAL }
   }
 
-  /** 组装初始上下文：人设 + 启用技能 + 边界 + 目标与来源业务 */
+  /** 组装初始上下文：人设 + 启用技能（含随挂工具提示）+ 边界 + 目标与来源业务 */
   private async buildInitialMessages(task: AiTaskEntity, worker: AiWorkerEntity): Promise<LoopMessage[]> {
-    const skills = await this.skillService.getEnabledInstructions(worker.id)
+    const [skills, toolHints] = await Promise.all([
+      this.skillService.getEnabledInstructions(worker.id),
+      this.skillService.getEnabledToolHints(worker.id),
+    ])
     const boundary = [
       `你是外贸经营平台的 AI 员工「${worker.name}」。`,
       worker.roleDesc ? `职责：${worker.roleDesc}` : '',
       skills.length > 0 ? `已装载技能（执行相关任务时严格遵循技能说明书）：\n${skills.join('\n\n')}` : '',
+      toolHints.length > 0 ? `技能随挂工具提示（实际可用以工具清单为准）：\n${toolHints.join('\n')}` : '',
       '工作边界：',
       '- 只能依赖工具返回的数据，不得编造；',
       '- 结论必须调用 report_result 工具提交，summary 用中文完整陈述；',

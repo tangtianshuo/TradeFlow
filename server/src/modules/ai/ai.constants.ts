@@ -130,3 +130,27 @@ export const AI_CHAT_LIGHT_STEP_LIMIT = 6
 
 /** 流通道 ticket 有效期（毫秒），一次性消费 */
 export const AI_STREAM_TICKET_TTL_MS = 60_000
+
+/** 审批动作快照 kind：任务产出收尾审批（阶段一） */
+export const AI_APPROVAL_KIND_TASK_REPORT = 'task_report'
+/** 审批动作快照 kind：代码脚本执行审批（阶段二·子阶段 A，执行前人审脚本全文） */
+export const AI_APPROVAL_KIND_CODE_EXEC = 'code_execution'
+
+/** 脚本内容长度上限（字符），超出即拒绝送审 */
+export const AI_SCRIPT_MAX_CHARS = 64_000
+
+/** 脚本语言白名单（沙箱侧同步钳制） */
+export const AI_SCRIPT_LANGUAGES = ['bash', 'node'] as const
+export type AiScriptLanguage = (typeof AI_SCRIPT_LANGUAGES)[number]
+
+/** run_script 工具名（阶段二·子阶段 A 代码执行） */
+export const AI_SCRIPT_TOOL_NAME = 'run_script'
+
+/** 单技能随挂工具上限（防工具面膨胀，阶段二·子阶段 B） */
+export const AI_SKILL_TOOLS_MAX = 8
+
+/** MCP 协议版本支持列表（2025-06-18 为现行稳定版；协商失败以服务器最新版响应） */
+export const AI_MCP_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26'] as const
+
+/** MCP server 标识（initialize 握手 serverInfo 回执） */
+export const AI_MCP_SERVER_INFO = { name: 'tradeflow-ai-mcp', version: '0.2.0' } as const

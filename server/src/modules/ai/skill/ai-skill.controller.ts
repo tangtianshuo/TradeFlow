@@ -26,6 +26,7 @@ import { OperateLog } from '../../../common/decorators/operate-log.decorator'
 import { PageParamDto } from '../../../common/dto/page.dto'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
 import { RequirePermissions } from '../../system/permissions'
+import { AI_SKILL_TOOLS_MAX } from '../ai.constants'
 import { AI_PERMISSION_CODES } from '../permissions'
 
 class SkillPageDto extends PageParamDto {
@@ -34,7 +35,15 @@ class SkillPageDto extends PageParamDto {
   keyword?: string
 }
 
-class SkillCreateDto {
+class SkillToolsDto {
+  @IsOptional()
+  @IsArray({ message: '随挂工具必须为数组' })
+  @ArrayMaxSize(AI_SKILL_TOOLS_MAX, { message: `单技能随挂工具上限 ${AI_SKILL_TOOLS_MAX} 个` })
+  @IsString({ each: true, message: '随挂工具必须为字符串数组' })
+  tools?: string[]
+}
+
+class SkillCreateDto extends SkillToolsDto {
   @IsString()
   @IsNotEmpty({ message: '技能名不能为空' })
   @MaxLength(60)
@@ -60,7 +69,7 @@ class SkillCreateDto {
   source?: string
 }
 
-class SkillUpdateDto {
+class SkillUpdateDto extends SkillToolsDto {
   @IsOptional()
   @IsString()
   @MaxLength(80)
@@ -110,6 +119,13 @@ export class AiSkillController {
   @Get()
   async getPage(@Query() dto: SkillPageDto): Promise<PageResult<unknown>> {
     return this.skillService.getPage(dto)
+  }
+
+  @ApiOperation({ summary: '随挂工具目录（技能编辑器选项与白名单数据源）' })
+  @RequirePermissions(AI_PERMISSION_CODES.SKILL_MANAGE)
+  @Get('tool-catalog')
+  getToolCatalog(): unknown {
+    return this.skillService.getToolCatalog()
   }
 
   @ApiOperation({ summary: '全量重设员工技能装载' })

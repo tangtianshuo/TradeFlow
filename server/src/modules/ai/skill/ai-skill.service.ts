@@ -11,10 +11,12 @@ import type { Repository } from 'typeorm'
 
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
+import { AI_SKILL_TOOLS_MAX } from '../ai.constants'
 import { AiSkillEntity } from '../entities/ai-skill.entity'
 import { AiWorkerSkillEntity } from '../entities/ai-worker-skill.entity'
 import { AiWorkerEntity } from '../entities/ai-worker.entity'
 import { AiErrorCode } from '../error-codes'
+import { AiToolRegistry } from '../executor/ai-tool.registry'
 import { DeepseekClient } from '../executor/deepseek.client'
 
 /** 单员工技能装载上限（防 system prompt 膨胀） */
@@ -43,6 +45,7 @@ export class AiSkillService {
     private readonly workerSkillRepository: Repository<AiWorkerSkillEntity>,
     @InjectRepository(AiWorkerEntity)
     private readonly workerRepository: Repository<AiWorkerEntity>,
+    private readonly toolRegistry: AiToolRegistry,
     private readonly client: DeepseekClient,
   ) {}
 
@@ -68,8 +71,13 @@ export class AiSkillService {
     return { skill, workerCount: count }
   }
 
+  /** 随挂工具目录（技能编辑器选项与保存侧白名单的同一出处） */
+  getToolCatalog() {
+    return this.toolRegistry.catalog()
+  }
+
   /** 创建技能（name 唯一；人工确认后落库） */
-  async create(input: { name: string, title: string, description?: string, instructions: string, source?: string }, operatorId: string): Promise<string> {
+  async create(input: { name: string, title: string, description?: string, instructions: string, tools?: string[], source?: string }, operatorId: string): Promise<string> {
     const name = input.name.trim().toLowerCase()
     if (!/^[a-z][a-z0-9_]{1,59}$/.test(name)) {
       throw businessError('技能名必须为小写字母开头的下划线组合（2-60 位）', { code: AiErrorCode.MESSAGE_EMPTY })
@@ -78,12 +86,14 @@ export class AiSkillService {
     if (duplicate) {
       throw businessError('技能名已存在', { code: AiErrorCode.MESSAGE_EMPTY })
     }
+    const tools = this.normalizeTools(input.tools)
     const skill = await this.skillRepository.save(
       this.skillRepository.create({
         name,
         title: input.title.trim(),
         description: input.description?.trim() ?? '',
         instructions: input.instructions,
+        tools,
         version: 1,
         source: input.source ?? 'generated',
         status: true,
@@ -94,7 +104,7 @@ export class AiSkillService {
   }
 
   /** 更新技能：已分配时版本递增（生效即时） */
-  async update(id: string, input: { title?: string, description?: string, instructions?: string, status?: boolean }): Promise<void> {
+  async update(id: string, input: { title?: string, description?: string, instructions?: string, tools?: string[], status?: boolean }): Promise<void> {
     const skill = await this.getExistsSkill(id)
     if (input.title !== undefined)
       skill.title = input.title.trim()
@@ -103,6 +113,8 @@ export class AiSkillService {
     const instructionsChanged = input.instructions !== undefined && input.instructions !== skill.instructions
     if (input.instructions !== undefined)
       skill.instructions = input.instructions
+    if (input.tools !== undefined)
+      skill.tools = this.normalizeTools(input.tools)
     if (input.status !== undefined)
       skill.status = input.status
     if (instructionsChanged) {
@@ -159,6 +171,35 @@ export class AiSkillService {
       where: { id: In(relations.map(row => row.skillId)), status: true },
     })
     return skills.map(skill => `【技能：${skill.title}】\n${skill.instructions}`)
+  }
+
+  /** 员工启用技能的随挂工具提示（agent-loop 注入，帮助模型规划工具调用；仅声明不提权） */
+  async getEnabledToolHints(workerId: string): Promise<string[]> {
+    const relations = await this.workerSkillRepository.find({ where: { workerId, enabled: true } })
+    if (relations.length === 0)
+      return []
+    const skills = await this.skillRepository.find({
+      where: { id: In(relations.map(row => row.skillId)), status: true },
+    })
+    return skills
+      .filter(skill => Array.isArray(skill.tools) && skill.tools.length > 0)
+      .map(skill => `技能「${skill.title}」预计使用工具：${skill.tools.join('、')}`)
+  }
+
+  /** 随挂工具校验：去空白去重、上限钳制、白名单（工具目录）外拒绝（fail-fast 防静默失效） */
+  private normalizeTools(tools?: string[]): string[] {
+    if (tools === undefined)
+      return []
+    if (!Array.isArray(tools) || tools.some(item => typeof item !== 'string'))
+      throw businessError('随挂工具必须为字符串数组', { code: AiErrorCode.MESSAGE_EMPTY })
+    const cleaned = [...new Set(tools.map(item => item.trim()).filter(Boolean))]
+    if (cleaned.length > AI_SKILL_TOOLS_MAX)
+      throw businessError(`单技能随挂工具上限 ${AI_SKILL_TOOLS_MAX} 个`, { code: AiErrorCode.MESSAGE_EMPTY })
+    const catalogNames = new Set(this.toolRegistry.catalog().map(entry => entry.name))
+    const unknown = cleaned.filter(name => !catalogNames.has(name))
+    if (unknown.length > 0)
+      throw businessError(`未知工具：${unknown.join('、')}（以工具目录为准）`, { code: AiErrorCode.MESSAGE_EMPTY })
+    return cleaned
   }
 
   /** 技能生成器：受控 LLM 起草（不落库，草稿经前端预览确认后走 create） */

@@ -51,9 +51,22 @@ export class AiTaskDispatchHandler implements OutboxTaskHandler {
       return { outcome: 'succeeded', result: { skipped: true, reason: '任务不存在或已删除' } }
     }
 
-    // 阶段三扩展点：运行中动作冻结后的恢复执行；阶段一产出审批由批准侧直接收尾
+    // 恢复执行（阶段二·子阶段 A 启用）：脚本审批批准侧已把任务转回 RUNNING，以恢复模式重入 loop
     if (action === 'resume') {
-      return { outcome: 'succeeded', result: { skipped: true, reason: '恢复执行将在阶段三 computer use 启用' } }
+      try {
+        const { status } = await this.agentLoopService.run(taskId, { resume: true })
+        this.logger.log(`AI 任务恢复执行完成 [taskId=${taskId}, status=${status}]`)
+        await this.notifyOwner(taskId, status, status === AI_TASK_STATUS.AWAITING_APPROVAL ? '任务待主人审批' : '任务已结束')
+        return { outcome: 'succeeded', result: { taskId, status, resumed: true } }
+      }
+      catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err)
+        if (!await this.taskService.failInterrupted(taskId, message))
+          return { outcome: 'succeeded', result: { skipped: true, reason: '任务已结束或不可恢复' } }
+        await this.notifyOwner(taskId, AI_TASK_STATUS.FAILED, `任务恢复执行失败：${message.slice(0, 60)}`)
+        this.logger.warn(`AI 任务恢复执行失败，已置为失败终态 [taskId=${taskId}]：${message}`)
+        return { outcome: 'succeeded', result: { taskId, status: AI_TASK_STATUS.FAILED, error: message } }
+      }
     }
 
     if (task.status === AI_TASK_STATUS.PLANNING || task.status === AI_TASK_STATUS.RUNNING) {
@@ -74,7 +87,7 @@ export class AiTaskDispatchHandler implements OutboxTaskHandler {
     try {
       const { status } = await this.agentLoopService.run(taskId)
       this.logger.log(`AI 任务执行完成 [taskId=${taskId}, status=${status}]`)
-      await this.notifyOwner(taskId, status, status === AI_TASK_STATUS.AWAITING_APPROVAL ? '产出待主人审批' : '任务已结束')
+      await this.notifyOwner(taskId, status, status === AI_TASK_STATUS.AWAITING_APPROVAL ? '任务待主人审批' : '任务已结束')
       return { outcome: 'succeeded', result: { taskId, status } }
     }
     catch (err: unknown) {

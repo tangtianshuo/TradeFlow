@@ -21,6 +21,7 @@ import { AiWorkerEntity } from '../src/modules/ai/entities/ai-worker.entity'
 import { AiBudgetService } from '../src/modules/ai/executor/ai-budget.service'
 import { AiTaskDispatchHandler } from '../src/modules/ai/executor/ai-task-dispatch.handler'
 import { DeepseekClient } from '../src/modules/ai/executor/deepseek.client'
+import { AiSandboxClient } from '../src/modules/ai/executor/sandbox/sandbox.client'
 import { DeptEntity } from '../src/modules/system/entities/dept.entity'
 import { LoginLogEntity } from '../src/modules/system/entities/login-log.entity'
 import { OperateLogEntity } from '../src/modules/system/entities/operate-log.entity'
@@ -34,6 +35,7 @@ import { OutboxTaskEntity } from '../src/worker/entities/outbox-task.entity'
 
 process.env.SIGNATURE_ENABLED = 'false'
 process.env.JWT_SECRET = 'e2e-jwt-secret'
+process.env.AI_MCP_TOKEN = 'e2e-mcp-token'
 
 const PASSWORD_HASH = '$2a$10$8yeFDSyUDUfl4SwuLGEah.XGaPS4uQLJb53EwXiCqXjUyxFKFAkLC'
 // 固定 id 必须为合法 v4 形态（version 位为 4），否则 DTO 的 @IsUUID() 会拒绝（见接入指南第 0 节）
@@ -92,7 +94,15 @@ function makeMemoryRepository<T extends { id?: string, userId?: string, roleId?:
         : Promise.reject(new Error('内存仓储桩未找到匹配记录'))
     },
     create: (entity: Partial<T>) => ({ ...(entity as object) }) as T,
-    insert: () => Promise.resolve({}),
+    // insert 落内存数组（员工创建的专属角色授权 writeRolePermissions 走 insert 批量写入）
+    insert: (entities: T | T[]) => {
+      const list = Array.isArray(entities) ? entities : [entities]
+      for (const entity of list) {
+        const row = { ...(entity as object), id: (entity as { id?: string }).id ?? randomUUID(), createTime: new Date() }
+        rows.push(row as unknown as T)
+      }
+      return Promise.resolve({})
+    },
     delete: () => Promise.resolve({}),
     softRemove: (entity: T) => Promise.resolve(entity),
     // 简化 QB 桩：链式调用透传，忽略过滤条件（e2e 用例不依赖过滤语义），仅保证分页切片；
@@ -149,7 +159,10 @@ describe('AI 员工模块 (e2e)', () => {
   const approvalRows: AiApprovalEntity[] = []
   const credentialRows: AiCredentialEntity[] = []
   const operateLogs: unknown[] = []
+  const outboxRows: OutboxTaskEntity[] = []
   let chatCalls = 0
+  /** 脚本审批闭环用例的模型工具调用注入点：置位后下一次 chat 返回该调用（用例末尾自动复位） */
+  let scriptedToolCall: { name: string, arguments: string } | null = null
 
   beforeAll(async () => {
     const aiWorkerRepo = makeMemoryRepository(workerRows)
@@ -162,7 +175,7 @@ describe('AI 员工模块 (e2e)', () => {
     const rolePermissionRepo = makeMemoryRepository([] as RolePermissionEntity[])
     const userRoleRepo = makeMemoryRepository(userRoles as never)
     // 事务桩映射：员工卡建号（worker.service）与派单入队（task.service）的同事务写入
-    const outboxRepo = makeMemoryRepository([] as OutboxTaskEntity[])
+    const outboxRepo = makeMemoryRepository(outboxRows)
     const txRepos = new Map<abstract new (...args: never[]) => unknown, object>([
       [UserEntity, userRepo],
       [RoleEntity, roleRepo],
@@ -219,7 +232,8 @@ describe('AI 员工模块 (e2e)', () => {
       .useValue(makeMemoryRepository([] as never))
       .overrideProvider(getRepositoryToken(AiWorkerSkillEntity))
       .useValue(makeMemoryRepository([] as never))
-      // 模型出口打桩：返回一次 report_result 工具调用（不外呼 DeepSeek API）
+      // 模型出口打桩：默认返回一次 report_result 工具调用（不外呼 DeepSeek API）；
+      // scriptedToolCall 置位时先消费一次该工具调用（脚本审批闭环用例）
       .overrideProvider(AiBudgetService)
       .useValue({ run: (_worker: unknown, call: () => unknown) => call() })
       .overrideProvider(DeepseekClient)
@@ -227,6 +241,16 @@ describe('AI 员工模块 (e2e)', () => {
         resolveModelConfig: () => Promise.resolve({ baseUrl: 'https://stub.local', apiKey: 'stub', model: 'deepseek-stub' }),
         chat: () => {
           chatCalls += 1
+          if (scriptedToolCall) {
+            const call = scriptedToolCall
+            scriptedToolCall = null
+            return Promise.resolve({
+              content: null,
+              toolCalls: [{ id: `call-e2e-${chatCalls}`, name: call.name, arguments: call.arguments }],
+              finishReason: 'tool_calls',
+              usage: { promptTokens: 40, completionTokens: 20 },
+            })
+          }
           return Promise.resolve({
             content: null,
             toolCalls: [{
@@ -238,6 +262,13 @@ describe('AI 员工模块 (e2e)', () => {
             usage: { promptTokens: 120, completionTokens: 60 },
           })
         },
+      })
+      // 代码沙箱打桩：不外呼 sidecar（真机沙箱验收另行在本地 compose 完成）
+      .overrideProvider(AiSandboxClient)
+      .useValue({
+        enabled: true,
+        timeoutMs: 5000,
+        execute: () => Promise.resolve({ exitCode: 0, stdout: 'sandbox-ok', stderr: '', durationMs: 3, truncated: false }),
       })
       .compile()
 
@@ -389,6 +420,69 @@ describe('AI 员工模块 (e2e)', () => {
     expect(afterDetail.resultSummary).toContain('回复草稿')
   })
 
+  it('代码脚本审批闭环：首次调用送审冻结任务，批准后转回执行中并入队恢复派发', async () => {
+    // 开启代码执行能力的员工（关闭开关的员工清单中无 run_script，由单测覆盖）
+    const createdWorker = await request(server)
+      .post('/api/ai/workers')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: '数据加工员', ownerUserId: ADMIN_ID, enableCodeExec: true, permissionCodes: [] })
+      .expect(200)
+    const scriptWorkerId = (createdWorker.body as ApiResponse<string>).data!
+
+    scriptedToolCall = {
+      name: 'run_script',
+      arguments: JSON.stringify({ script: 'echo "total=42"', language: 'bash', purpose: '汇总订单金额' }),
+    }
+    const created = await request(server)
+      .post('/api/ai/tasks')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ workerId: scriptWorkerId, title: '汇总本月订单', goal: '用脚本汇总订单金额', requireApproval: true })
+      .expect(200)
+    const taskId = (created.body as ApiResponse<string>).data!
+
+    const handler = app.get(AiTaskDispatchHandler)
+    const outcome = await handler.handle({ payload: { taskId, action: 'run' } } as never)
+    expect(outcome.outcome).toBe('succeeded')
+
+    const detail = await request(server)
+      .get(`/api/ai/tasks/${taskId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200)
+    const taskDetail = (detail.body as ApiResponse<{ status: number, approvals: { id: string }[] }>).data!
+    expect(taskDetail.status).toBe(AI_TASK_STATUS.AWAITING_APPROVAL)
+    expect(taskDetail.approvals).toHaveLength(1)
+
+    const pending = await request(server)
+      .get('/api/ai/approvals')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200)
+    const scriptApproval = (pending.body as ApiResponse<{ list: { id: string, taskId: string, actionSnapshot: Record<string, unknown> }[] }>).data!.list
+      .find(item => item.taskId === taskId)!
+    expect(scriptApproval.actionSnapshot).toMatchObject({
+      kind: 'code_execution',
+      script: 'echo "total=42"',
+      language: 'bash',
+      purpose: '汇总订单金额',
+    })
+
+    await request(server)
+      .post(`/api/ai/approvals/${scriptApproval.id}/handle`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'approve' })
+      .expect(200)
+
+    const after = await request(server)
+      .get(`/api/ai/tasks/${taskId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200)
+    const afterDetail = (after.body as ApiResponse<{ status: number }>).data!
+    expect(afterDetail.status).toBe(AI_TASK_STATUS.RUNNING)
+
+    // 批准侧已入队恢复派发（ai.task.dispatch + action=resume）
+    const resumed = outboxRows.find(row => (row.payload as { action?: string }).action === 'resume')
+    expect(resumed).toBeTruthy()
+  })
+
   it('凭据录入后分页出参不得包含密文（不回显契约）', async () => {
     const workerId = workerRows[0].id
     const created = await request(server)
@@ -407,5 +501,82 @@ describe('AI 员工模块 (e2e)', () => {
     expect(list).toHaveLength(1)
     expect(Object.keys(list[0])).not.toContain('encryptedPayload')
     expect(JSON.stringify(page.body)).not.toContain('p@ss')
+  })
+
+  it('MCP 工具桥：initialize 握手协商协议版本并宣告 serverInfo（响应为裸 JSON-RPC 体）', async () => {
+    const res = await request(server)
+      .post('/api/ai/mcp')
+      .set('Authorization', 'Bearer e2e-mcp-token')
+      .send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })
+      .expect(200)
+    expect(res.body).toMatchObject({ jsonrpc: '2.0', id: 1 })
+    expect((res.body as { result: Record<string, unknown> }).result.serverInfo).toEqual({ name: 'tradeflow-ai-mcp', version: '0.2.0' })
+  })
+
+  it('MCP 工具桥：令牌错误返回 401', async () => {
+    await request(server)
+      .post('/api/ai/mcp')
+      .set('Authorization', 'Bearer wrong-token')
+      .send({ jsonrpc: '2.0', id: 1, method: 'initialize' })
+      .expect(401)
+  })
+
+  it('MCP 工具桥：tools/list 缺员工身份请求头返回 -32602', async () => {
+    const res = await request(server)
+      .post('/api/ai/mcp')
+      .set('Authorization', 'Bearer e2e-mcp-token')
+      .send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
+      .expect(400)
+    expect((res.body as { error: { code: number } }).error.code).toBe(-32602)
+  })
+
+  it('MCP 工具桥：tools/list 按员工实时授权裁剪（代码执行未开启则无 run_script）', async () => {
+    const createdWorker = await request(server)
+      .post('/api/ai/workers')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        name: 'MCP 接入员',
+        ownerUserId: ADMIN_ID,
+        permissionCodes: ['order:order:query', 'crm:account:query', 'crm:inquiry:query', 'pim:product:query'],
+      })
+      .expect(200)
+    const workerId = (createdWorker.body as ApiResponse<string>).data!
+
+    const res = await request(server)
+      .post('/api/ai/mcp')
+      .set('Authorization', 'Bearer e2e-mcp-token')
+      .set('X-AI-Worker-Id', workerId)
+      .send({ jsonrpc: '2.0', id: 3, method: 'tools/list' })
+      .expect(200)
+    const names = ((res.body as { result: { tools: { name: string }[] } }).result.tools).map(tool => tool.name)
+    expect(names).toEqual(expect.arrayContaining(['query_orders', 'lookup_customers', 'lookup_inquiries', 'search_products', 'report_result']))
+    expect(names).not.toContain('run_script')
+  })
+
+  it('MCP 工具桥：tools/call 执行工具回 structuredContent，未知工具回 isError（查询工具执行链路由单测与真机覆盖）', async () => {
+    const createdWorker = await request(server)
+      .post('/api/ai/workers')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'MCP 调用员', ownerUserId: ADMIN_ID, permissionCodes: ['order:order:query'] })
+      .expect(200)
+    const workerId = (createdWorker.body as ApiResponse<string>).data!
+
+    const ok = await request(server)
+      .post('/api/ai/mcp')
+      .set('Authorization', 'Bearer e2e-mcp-token')
+      .set('X-AI-Worker-Id', workerId)
+      .send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'report_result', arguments: { summary: 'MCP 通道结论' } } })
+      .expect(200)
+    const call = (ok.body as { result: { structuredContent: { reported: boolean }, isError?: boolean } }).result
+    expect(call.isError).toBeFalsy()
+    expect(call.structuredContent.reported).toBe(true)
+
+    const bad = await request(server)
+      .post('/api/ai/mcp')
+      .set('Authorization', 'Bearer e2e-mcp-token')
+      .set('X-AI-Worker-Id', workerId)
+      .send({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'lookup_customers', arguments: {} } })
+      .expect(200)
+    expect(((bad.body as { result: { isError: boolean, content: { text: string }[] } }).result).isError).toBe(true)
   })
 })

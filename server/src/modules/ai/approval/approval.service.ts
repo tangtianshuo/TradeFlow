@@ -11,8 +11,17 @@ import type { Repository } from 'typeorm'
 
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
+import { OutboxService } from '../../../worker/outbox.service'
 import { NotificationService } from '../../notification/notification.service'
-import { AI_APPROVAL_STATUS, AI_APPROVAL_TIMEOUT_HOURS, AI_TASK_STATUS } from '../ai.constants'
+import {
+  AI_APPROVAL_KIND_CODE_EXEC,
+  AI_APPROVAL_KIND_TASK_REPORT,
+  AI_APPROVAL_STATUS,
+  AI_APPROVAL_TIMEOUT_HOURS,
+  AI_OUTBOX_TASKS,
+  AI_TASK_RUN_KEY_PREFIX,
+  AI_TASK_STATUS,
+} from '../ai.constants'
 import { AiApprovalEntity } from '../entities/ai-approval.entity'
 import { AiTaskEntity } from '../entities/ai-task.entity'
 import { AiWorkerEntity } from '../entities/ai-worker.entity'
@@ -31,6 +40,7 @@ export class AiApprovalService {
     private readonly workerRepository: Repository<AiWorkerEntity>,
     private readonly taskService: AiTaskService,
     private readonly notifications: NotificationService,
+    private readonly outboxService: OutboxService,
   ) {}
 
   /** 分页查询审批单（默认查待审） */
@@ -91,22 +101,84 @@ export class AiApprovalService {
       approval.comment = dto.comment?.trim() ?? null
       await approvals.save(approval)
 
-      // 任务收尾：批准采纳产出（快照中带回 resultSummary），拒绝取消
-      task.status = approved ? AI_TASK_STATUS.COMPLETED : AI_TASK_STATUS.CANCELLED
-      task.finishedAt = new Date()
-      if (approved && !task.resultSummary) {
-        const snapshotSummary = approval.actionSnapshot.resultSummary
-        task.resultSummary = typeof snapshotSummary === 'string' ? snapshotSummary : null
+      const kind = approval.actionSnapshot?.kind === AI_APPROVAL_KIND_CODE_EXEC
+        ? AI_APPROVAL_KIND_CODE_EXEC
+        : AI_APPROVAL_KIND_TASK_REPORT
+      if (kind === AI_APPROVAL_KIND_CODE_EXEC) {
+        // 脚本审批：批准 = 任务回 RUNNING 并入队 resume（loop 以恢复模式重入，命中已批准脚本后执行）；
+        // 拒绝 = 任务取消（脚本不可执行，主人诉求已在事件流留痕）
+        if (approved) {
+          task.status = AI_TASK_STATUS.RUNNING
+          task.finishedAt = null
+          await manager.getRepository(AiTaskEntity).save(task)
+          await this.outboxService.enqueue(
+            {
+              taskType: AI_OUTBOX_TASKS.TASK_DISPATCH,
+              idempotencyKey: `${AI_TASK_RUN_KEY_PREFIX}${task.id}:resume:${approval.id}`,
+              connectionKey: `ai-task:${task.id}`,
+              payload: { taskId: task.id, action: 'resume' },
+            },
+            manager,
+          )
+        }
+        else {
+          task.status = AI_TASK_STATUS.CANCELLED
+          task.finishedAt = approval.decidedAt
+          await manager.getRepository(AiTaskEntity).save(task)
+        }
       }
-      await manager.getRepository(AiTaskEntity).save(task)
+      else {
+        // 任务产出收尾：批准采纳产出（快照中带回 resultSummary），拒绝取消
+        task.status = approved ? AI_TASK_STATUS.COMPLETED : AI_TASK_STATUS.CANCELLED
+        task.finishedAt = approval.decidedAt
+        if (approved && !task.resultSummary) {
+          const snapshotSummary = approval.actionSnapshot.resultSummary
+          task.resultSummary = typeof snapshotSummary === 'string' ? snapshotSummary : null
+        }
+        await manager.getRepository(AiTaskEntity).save(task)
+      }
 
       await this.taskService.appendEvent(task.id, {
         approvalId: approval.id,
+        kind,
         action: dto.action,
         approverId: operatorId,
         comment: approval.comment,
+        message: kind === AI_APPROVAL_KIND_CODE_EXEC
+          ? (approved ? '脚本已批准，任务恢复执行' : '脚本被拒绝，任务已取消')
+          : null,
       }, 'approval', manager)
     })
+  }
+
+  /** 查任务内已批准且未消费的脚本审批（脚本哈希匹配）：resume 后 run_script 再次调用时命中即执行。
+   * 单任务审批单个位数，按 taskId+status 查后内存过滤快照字段，避免 jsonb 表达式查询 */
+  async findApprovedScript(taskId: string, scriptHash: string): Promise<AiApprovalEntity | null> {
+    const list = await this.approvalRepository.find({ where: { taskId, status: AI_APPROVAL_STATUS.APPROVED } })
+    return list.find(item =>
+      item.actionSnapshot?.kind === AI_APPROVAL_KIND_CODE_EXEC
+      && item.actionSnapshot?.scriptHash === scriptHash
+      && !item.actionSnapshot?.consumedAt,
+    ) ?? null
+  }
+
+  /** 查任务内最新一笔已批准且未消费的脚本审批（resume 恢复提示注入脚本全文用） */
+  async findLatestApprovedScript(taskId: string): Promise<AiApprovalEntity | null> {
+    const list = await this.approvalRepository.find({ where: { taskId, status: AI_APPROVAL_STATUS.APPROVED } })
+    return list
+      .filter(item => item.actionSnapshot?.kind === AI_APPROVAL_KIND_CODE_EXEC && !item.actionSnapshot?.consumedAt)
+      .sort((a, b) => (b.decidedAt?.getTime() ?? 0) - (a.decidedAt?.getTime() ?? 0))[0] ?? null
+  }
+
+  /** 标记脚本审批已消费（脚本已实际进入沙箱）；已被消费时返回 false。
+   * loop 内工具顺序执行且 resume 单飞，find-then-save 的并发窗口不构成实际竞争 */
+  async consumeApprovedScript(approvalId: string): Promise<boolean> {
+    const approval = await this.approvalRepository.findOne({ where: { id: approvalId } })
+    if (approval?.status !== AI_APPROVAL_STATUS.APPROVED || approval.actionSnapshot?.consumedAt != null)
+      return false
+    approval.actionSnapshot = { ...approval.actionSnapshot, consumedAt: new Date().toISOString() }
+    await this.approvalRepository.save(approval)
+    return true
   }
 
   /** 冻结侧建单（executor 触达待审产出时调用）：任务进入待审批 + 事件留痕 */

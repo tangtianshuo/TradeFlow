@@ -34,6 +34,7 @@ export interface WorkerVo {
   modelProviderId: string | null
   monthlyBudget: number | null
   status: boolean
+  enableCodeExec: boolean
   createTime: Date
   updateTime: Date
 }
@@ -63,6 +64,11 @@ export class WorkerCreateDto {
   @IsNotEmpty({ message: '员工名称不能为空' })
   @MaxLength(60, { message: '员工名称不能超过 60 个字符' })
   name: string
+
+  @ApiPropertyOptional({ description: '是否开启代码执行能力（开启后 run_script 工具可见，脚本仍须逐次审批）' })
+  @IsOptional()
+  @IsBoolean({ message: '代码执行开关必须为布尔值' })
+  enableCodeExec?: boolean
 
   @ApiPropertyOptional({ description: '职责描述（注入 AI 的人设与边界）' })
   @IsOptional()
@@ -106,6 +112,11 @@ export class WorkerUpdateDto {
   @IsNotEmpty({ message: '员工名称不能为空' })
   @MaxLength(60, { message: '员工名称不能超过 60 个字符' })
   name: string
+
+  @ApiPropertyOptional({ description: '是否开启代码执行能力（开启后 run_script 工具可见，脚本仍须逐次审批）' })
+  @IsOptional()
+  @IsBoolean({ message: '代码执行开关必须为布尔值' })
+  enableCodeExec?: boolean
 
   @ApiPropertyOptional({ description: '职责描述' })
   @IsOptional()
