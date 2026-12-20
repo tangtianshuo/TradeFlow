@@ -93,6 +93,7 @@ describe('AgentLoopService（步进循环、熔断与审批冻结）', () => {
   let sandboxExecute: jest.Mock<import('./sandbox/sandbox.client').AiSandboxClient['execute']>
   let chat: jest.Mock<DeepseekClient['chat']>
   let skillServiceStub: { getEnabledInstructions: jest.Mock<() => Promise<string[]>>, getEnabledToolHints: jest.Mock<() => Promise<string[]>> }
+  let orchestratorStub: { planAndSpawn: jest.Mock<(task: AiTaskEntity, worker: AiWorkerEntity) => Promise<number>>, loadChildOutcomes: jest.Mock<(taskId: string) => Promise<AiTaskEntity[]>>, summarize: jest.Mock<(task: AiTaskEntity, worker: AiWorkerEntity, children: AiTaskEntity[]) => Promise<string>> }
 
   beforeEach(() => {
     task = buildTask()
@@ -120,6 +121,11 @@ describe('AgentLoopService（步进循环、熔断与审批冻结）', () => {
     skillServiceStub = {
       getEnabledInstructions: jest.fn(() => Promise.resolve([])),
       getEnabledToolHints: jest.fn(() => Promise.resolve([])),
+    }
+    orchestratorStub = {
+      planAndSpawn: jest.fn(() => Promise.resolve(0)),
+      loadChildOutcomes: jest.fn(() => Promise.resolve([])),
+      summarize: jest.fn(() => Promise.resolve('汇总结论')),
     }
 
     const client = {
@@ -156,6 +162,7 @@ describe('AgentLoopService（步进循环、熔断与审批冻结）', () => {
       taskService,
       approvalService,
       sandboxClient,
+      orchestratorStub as unknown as import('./ai-orchestrator.service').AiOrchestratorService,
     )
   })
 
@@ -187,6 +194,50 @@ describe('AgentLoopService（步进循环、熔断与审批冻结）', () => {
     const systemMessage = messages.find(message => message.role === 'system')
     expect(systemMessage?.content).toContain('技能「跟单助手」预计使用工具：query_orders、lookup_customers')
     expect(systemMessage?.content).toContain('【技能：跟单助手】')
+  })
+
+  it('顶层编排任务领取后应分解为子任务树并挂起（不进入模型步进）', async () => {
+    task.orchestration = true
+    orchestratorStub.planAndSpawn.mockResolvedValue(3)
+    const { status } = await service.run(TASK_ID)
+    expect(status).toBe(AI_TASK_STATUS.RUNNING)
+    expect(orchestratorStub.planAndSpawn).toHaveBeenCalledWith(task, expect.objectContaining({ id: WORKER_ID }))
+    expect(dbStatus).toBe(AI_TASK_STATUS.RUNNING)
+    expect(chat).not.toHaveBeenCalled()
+  })
+
+  it('分解失败（0 个子任务）应回退普通直接执行', async () => {
+    task.orchestration = true
+    orchestratorStub.planAndSpawn.mockResolvedValue(0)
+    chat.mockResolvedValue({
+      content: null,
+      toolCalls: [{ id: 'call-1', name: REPORT_TOOL_NAME, arguments: JSON.stringify({ summary: '直接执行完成' }) }],
+      finishReason: 'tool_calls',
+      usage: { promptTokens: 10, completionTokens: 5 },
+    })
+    const { status } = await service.run(TASK_ID)
+    expect(status).toBe(AI_TASK_STATUS.COMPLETED)
+    expect(task.resultSummary).toBe('直接执行完成')
+    expect(chat).toHaveBeenCalledTimes(1)
+  })
+
+  it('orchestrate 模式应聚合子任务结果收尾（无产出审批直接完成）', async () => {
+    task.status = AI_TASK_STATUS.RUNNING
+    dbStatus = AI_TASK_STATUS.RUNNING
+    orchestratorStub.summarize.mockResolvedValue('全部子任务完成：综合结论如下')
+    orchestratorStub.loadChildOutcomes.mockResolvedValue([task])
+    const { status } = await service.run(TASK_ID, { orchestrate: true })
+    expect(status).toBe(AI_TASK_STATUS.COMPLETED)
+    expect(task.resultSummary).toBe('全部子任务完成：综合结论如下')
+    expect(orchestratorStub.summarize).toHaveBeenCalledWith(task, expect.objectContaining({ id: WORKER_ID }), [task])
+    expect(chat).not.toHaveBeenCalled()
+  })
+
+  it('orchestrate 模式遇到非挂起态任务应跳过（Outbox 重放幂等）', async () => {
+    task.status = AI_TASK_STATUS.COMPLETED
+    const { status } = await service.run(TASK_ID, { orchestrate: true })
+    expect(status).toBe(AI_TASK_STATUS.COMPLETED)
+    expect(orchestratorStub.summarize).not.toHaveBeenCalled()
   })
 
   it('requireApproval 任务完成执行后应冻结待审批并创建审批单', async () => {

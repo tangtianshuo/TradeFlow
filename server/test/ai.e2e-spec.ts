@@ -32,6 +32,7 @@ import { UserSiteScopeEntity } from '../src/modules/system/entities/user-site-sc
 import { UserEntity } from '../src/modules/system/entities/user.entity'
 import { PermissionRegistry } from '../src/modules/system/permissions'
 import { OutboxTaskEntity } from '../src/worker/entities/outbox-task.entity'
+import { OutboxService } from '../src/worker/outbox.service'
 
 process.env.SIGNATURE_ENABLED = 'false'
 process.env.JWT_SECRET = 'e2e-jwt-secret'
@@ -163,10 +164,23 @@ describe('AI 员工模块 (e2e)', () => {
   let chatCalls = 0
   /** 脚本审批闭环用例的模型工具调用注入点：置位后下一次 chat 返回该调用（用例末尾自动复位） */
   let scriptedToolCall: { name: string, arguments: string } | null = null
+  /** 编排闭环用例注入点：分解输出（JSON 数组文本）与汇总输出（结论文本），各消费一次 */
+  let scriptedPlan: string | null = null
+  let scriptedSummary: string | null = null
 
   beforeAll(async () => {
     const aiWorkerRepo = makeMemoryRepository(workerRows)
-    const aiTaskRepo = makeMemoryRepository(taskRows)
+    const baseAiTaskRepo = makeMemoryRepository(taskRows)
+    // 编排分解在事务内落子任务并入队派发（阶段二·子阶段 C）：manager 桩按实体分流
+    const aiTaskRepo = {
+      ...baseAiTaskRepo,
+      manager: {
+        transaction: async <T>(work: (m: { getRepository: (entity: unknown) => unknown }) => Promise<T>): Promise<T> =>
+          work({
+            getRepository: () => baseAiTaskRepo,
+          }),
+      },
+    }
     const aiEventRepo = makeMemoryRepository(eventRows)
     const aiApprovalRepo = makeMemoryRepository(approvalRows)
     const aiCredentialRepo = makeMemoryRepository(credentialRows)
@@ -176,6 +190,7 @@ describe('AI 员工模块 (e2e)', () => {
     const userRoleRepo = makeMemoryRepository(userRoles as never)
     // 事务桩映射：员工卡建号（worker.service）与派单入队（task.service）的同事务写入
     const outboxRepo = makeMemoryRepository(outboxRows)
+
     const txRepos = new Map<abstract new (...args: never[]) => unknown, object>([
       [UserEntity, userRepo],
       [RoleEntity, roleRepo],
@@ -241,6 +256,26 @@ describe('AI 员工模块 (e2e)', () => {
         resolveModelConfig: () => Promise.resolve({ baseUrl: 'https://stub.local', apiKey: 'stub', model: 'deepseek-stub' }),
         chat: () => {
           chatCalls += 1
+          if (scriptedPlan) {
+            const content = scriptedPlan
+            scriptedPlan = null
+            return Promise.resolve({
+              content,
+              toolCalls: [],
+              finishReason: 'stop',
+              usage: { promptTokens: 30, completionTokens: 25 },
+            })
+          }
+          if (scriptedSummary) {
+            const content = scriptedSummary
+            scriptedSummary = null
+            return Promise.resolve({
+              content,
+              toolCalls: [],
+              finishReason: 'stop',
+              usage: { promptTokens: 35, completionTokens: 45 },
+            })
+          }
           if (scriptedToolCall) {
             const call = scriptedToolCall
             scriptedToolCall = null
@@ -261,6 +296,21 @@ describe('AI 员工模块 (e2e)', () => {
             finishReason: 'tool_calls',
             usage: { promptTokens: 120, completionTokens: 60 },
           })
+        },
+      })
+      // Outbox 入队打桩：带/不带事务统一落内存数组（唤醒链的编排派发不经事务入队）
+      .overrideProvider(OutboxService)
+      .useValue({
+        enqueue: (input: { idempotencyKey: string, payload: Record<string, unknown> }) => {
+          outboxRows.push({
+            id: `outbox-${outboxRows.length + 1}`,
+            taskType: input.idempotencyKey,
+            idempotencyKey: input.idempotencyKey,
+            payload: input.payload,
+            status: 0,
+            attempts: 0,
+          } as never)
+          return Promise.resolve({ id: `outbox-${outboxRows.length}` })
         },
       })
       // 代码沙箱打桩：不外呼 sidecar（真机沙箱验收另行在本地 compose 完成）
@@ -501,6 +551,58 @@ describe('AI 员工模块 (e2e)', () => {
     expect(list).toHaveLength(1)
     expect(Object.keys(list[0])).not.toContain('encryptedPayload')
     expect(JSON.stringify(page.body)).not.toContain('p@ss')
+  })
+
+  it('长程编排闭环：父任务分解 → 子任务串行执行 → 全终态唤醒汇总 → 父任务完成', async () => {
+    const createdWorker = await request(server)
+      .post('/api/ai/workers')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: '编排调研员', ownerUserId: ADMIN_ID, permissionCodes: ['order:order:query'], enableTaskOrchestration: true })
+      .expect(200)
+    const orchestratorWorkerId = (createdWorker.body as ApiResponse<string>).data!
+
+    scriptedPlan = JSON.stringify([
+      { title: '子任务一：查询订单', goal: '查询订单概要并记录' },
+      { title: '子任务二：整理结论素材', goal: '基于已知信息整理素材' },
+    ])
+    const created = await request(server)
+      .post('/api/ai/tasks')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ workerId: orchestratorWorkerId, title: '竞品调研汇总', goal: '调研并出报告', requireApproval: false })
+      .expect(200)
+    const parentId = (created.body as ApiResponse<string>).data!
+
+    // 父任务领取分解：挂起 RUNNING，子任务落库并派发首个
+    const handler = app.get(AiTaskDispatchHandler)
+    const parentOutcome = await handler.handle({ payload: { taskId: parentId, action: 'run' } } as never)
+    expect(parentOutcome.outcome).toBe('succeeded')
+    const parentRow = taskRows.find(row => row.id === parentId)!
+    expect(parentRow.status).toBe(AI_TASK_STATUS.RUNNING)
+    const childRows = taskRows.filter(row => row.parentTaskId === parentId)
+    expect(childRows).toHaveLength(2)
+    expect(childRows.map(row => row.planOrder)).toEqual([1, 2])
+    expect(childRows.every(row => row.status === AI_TASK_STATUS.DRAFT && row.requireApproval === false)).toBe(true)
+
+    // 子任务一执行完成 → 唤醒链派发子任务二
+    const firstRun = outboxRows.find(row => (row.payload as { taskId?: string }).taskId === childRows[0].id)
+    expect(firstRun).toBeTruthy()
+    await handler.handle(firstRun as never)
+    expect(childRows[0].status).toBe(AI_TASK_STATUS.COMPLETED)
+    const secondRun = outboxRows.find(row => (row.payload as { taskId?: string }).taskId === childRows[1].id)
+    expect(secondRun).toBeTruthy()
+
+    // 子任务二执行完成 → 全部终态 → 唤醒链入队父任务汇总
+    await handler.handle(secondRun as never)
+    expect(childRows[1].status).toBe(AI_TASK_STATUS.COMPLETED)
+    const orchestrateRow = outboxRows.find(row => (row.payload as { action?: string }).action === 'orchestrate')
+    expect(orchestrateRow).toBeTruthy()
+    expect((orchestrateRow!.payload as { taskId?: string }).taskId).toBe(parentId)
+
+    // 父任务汇总收尾
+    scriptedSummary = '综合两个子任务结果：调研完成，报告结论已汇总。'
+    await handler.handle(orchestrateRow as never)
+    expect(parentRow.status).toBe(AI_TASK_STATUS.COMPLETED)
+    expect(parentRow.resultSummary).toContain('报告结论已汇总')
   })
 
   it('MCP 工具桥：initialize 握手协商协议版本并宣告 serverInfo（响应为裸 JSON-RPC 体）', async () => {

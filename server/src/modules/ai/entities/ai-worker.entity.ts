@@ -52,4 +52,8 @@ export class AiWorkerEntity extends BaseEntity {
   /** 代码执行能力开关：true 时 run_script 工具可见（脚本执行仍须逐次审批） */
   @Column({ type: 'boolean', default: false })
   enableCodeExec: boolean
+
+  /** 任务编排开关：开启后派单任务默认走分解 → 子任务 → 汇总编排链（阶段二·子阶段 C） */
+  @Column({ type: 'boolean', default: false })
+  enableTaskOrchestration: boolean
 }

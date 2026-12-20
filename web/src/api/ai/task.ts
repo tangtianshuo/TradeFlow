@@ -102,6 +102,10 @@ export interface AiTaskVO {
   triggerType: number
   bizRef: string | null
   requireApproval: boolean
+  /** 长程编排：是否分解为子任务树执行（阶段二·子阶段 C） */
+  orchestration: boolean
+  parentTaskId: string | null
+  planOrder: number | null
   resultSummary: string | null
   tokenInput: number
   tokenOutput: number
@@ -112,10 +116,20 @@ export interface AiTaskVO {
   updateTime: number
 }
 
-/** 任务详情（附事件流与审批单） */
+/** 编排子任务摘要（父任务详情附带） */
+export interface AiTaskChildVO {
+  id: string
+  title: string
+  planOrder: number
+  status: number
+  resultSummary: string | null
+}
+
+/** 任务详情（附事件流、审批单与编排子任务树） */
 export interface AiTaskDetailVO extends AiTaskVO {
   events: AiTaskEventVO[]
   approvals: AiTaskApprovalVO[]
+  children: AiTaskChildVO[]
 }
 
 export interface AiTaskPageParam extends Partial<PageParam> {

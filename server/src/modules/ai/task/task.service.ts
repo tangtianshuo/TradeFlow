@@ -80,9 +80,12 @@ export class AiTaskService {
   async getDetail(id: string, ownerUserId: string): Promise<TaskDetailVo> {
     const task = await this.getExistsTask(id)
     await this.assertOwner(task.workerId, ownerUserId)
-    const [events, approvals] = await Promise.all([
+    const [events, approvals, children] = await Promise.all([
       this.eventRepository.find({ where: { taskId: task.id }, order: { seq: 'ASC' } }),
       this.approvalRepository.find({ where: { taskId: task.id }, order: { createTime: 'DESC' } }),
+      task.orchestration
+        ? this.taskRepository.find({ where: { parentTaskId: task.id }, order: { planOrder: 'ASC' } })
+        : Promise.resolve([]),
     ])
     const workerNames = await this.loadWorkerNames([task.workerId])
     return {
@@ -103,6 +106,13 @@ export class AiTaskService {
         decidedAt: approval.decidedAt,
         comment: approval.comment,
         createTime: approval.createTime,
+      })),
+      children: children.map(child => ({
+        id: child.id,
+        title: child.title,
+        planOrder: child.planOrder ?? 0,
+        status: child.status,
+        resultSummary: child.resultSummary,
       })),
     }
   }
@@ -130,6 +140,8 @@ export class AiTaskService {
           triggerType: AI_TASK_TRIGGER.MANUAL,
           bizRef: dto.bizRef?.trim() ?? null,
           requireApproval: dto.requireApproval ?? false,
+          // 编排开关：员工开启后派单默认走分解 → 子任务 → 汇总链（子阶段 C）
+          orchestration: worker.enableTaskOrchestration,
           // 计数字段显式初始化（不依赖 DB 默认回读，执行器与预算口径直接可用）
           tokenInput: 0,
           tokenOutput: 0,
@@ -149,7 +161,7 @@ export class AiTaskService {
     })
   }
 
-  /** 撤单：仅草稿与待审批状态可撤 */
+  /** 撤单：仅草稿与待审批状态可撤；编排父任务同事务级联取消全部草稿子任务（执行中的子任务自然终态，唤醒链父状态校验兜底） */
   async cancel(id: string, ownerUserId: string): Promise<void> {
     await this.withLockedTask(id, async (task, manager) => {
       await this.assertOwner(task.workerId, ownerUserId)
@@ -160,6 +172,15 @@ export class AiTaskService {
       await manager.getRepository(AiApprovalEntity).update({ taskId: task.id, status: AI_APPROVAL_STATUS.PENDING },
         { status: AI_APPROVAL_STATUS.CANCELLED, decidedAt: task.finishedAt })
       await this.appendEvent(task.id, { message: '任务已撤单' }, 'system', manager)
+
+      const childRepo = manager.getRepository(AiTaskEntity)
+      const drafts = await childRepo.find({ where: { parentTaskId: task.id, status: AI_TASK_STATUS.DRAFT } })
+      for (const child of drafts) {
+        child.status = AI_TASK_STATUS.CANCELLED
+        child.finishedAt = task.finishedAt
+        await childRepo.save(child)
+        await this.appendEvent(child.id, { message: '父任务已撤单，子任务级联取消' }, 'system', manager)
+      }
     })
   }
 
@@ -252,6 +273,9 @@ export class AiTaskService {
       triggerType: task.triggerType,
       bizRef: task.bizRef,
       requireApproval: task.requireApproval,
+      orchestration: task.orchestration,
+      parentTaskId: task.parentTaskId,
+      planOrder: task.planOrder,
       resultSummary: task.resultSummary,
       tokenInput: task.tokenInput,
       tokenOutput: task.tokenOutput,

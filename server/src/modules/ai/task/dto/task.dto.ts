@@ -52,6 +52,9 @@ export interface TaskVo {
   triggerType: number
   bizRef: string | null
   requireApproval: boolean
+  orchestration: boolean
+  parentTaskId: string | null
+  planOrder: number | null
   resultSummary: string | null
   tokenInput: number
   tokenOutput: number
@@ -62,10 +65,20 @@ export interface TaskVo {
   updateTime: Date
 }
 
-/** AI 任务详情出参（附事件流与审批单） */
+/** 编排子任务摘要（父任务详情附带） */
+export interface TaskChildVo {
+  id: string
+  title: string
+  planOrder: number
+  status: number
+  resultSummary: string | null
+}
+
+/** AI 任务详情出参（附事件流、审批单与编排子任务树） */
 export interface TaskDetailVo extends TaskVo {
   events: TaskEventVo[]
   approvals: TaskApprovalVo[]
+  children: TaskChildVo[]
 }
 
 export class TaskPageDto extends PageParamDto {

@@ -35,6 +35,7 @@ export interface WorkerVo {
   monthlyBudget: number | null
   status: boolean
   enableCodeExec: boolean
+  enableTaskOrchestration: boolean
   createTime: Date
   updateTime: Date
 }
@@ -69,6 +70,11 @@ export class WorkerCreateDto {
   @IsOptional()
   @IsBoolean({ message: '代码执行开关必须为布尔值' })
   enableCodeExec?: boolean
+
+  @ApiPropertyOptional({ description: '是否开启任务编排（长程任务分解为子任务树，全部终态后汇总收尾）' })
+  @IsOptional()
+  @IsBoolean({ message: '任务编排开关必须为布尔值' })
+  enableTaskOrchestration?: boolean
 
   @ApiPropertyOptional({ description: '职责描述（注入 AI 的人设与边界）' })
   @IsOptional()
@@ -117,6 +123,11 @@ export class WorkerUpdateDto {
   @IsOptional()
   @IsBoolean({ message: '代码执行开关必须为布尔值' })
   enableCodeExec?: boolean
+
+  @ApiPropertyOptional({ description: '是否开启任务编排（长程任务分解为子任务树，全部终态后汇总收尾）' })
+  @IsOptional()
+  @IsBoolean({ message: '任务编排开关必须为布尔值' })
+  enableTaskOrchestration?: boolean
 
   @ApiPropertyOptional({ description: '职责描述' })
   @IsOptional()

@@ -72,4 +72,16 @@ export class AiTaskEntity extends BaseEntity {
   /** 失败原因（终态为 failed 时记录） */
   @Column({ type: 'text', nullable: true })
   lastError: string | null
+
+  /** 父任务 id（长程编排子任务归属，null = 顶层任务） */
+  @Column({ type: 'uuid', nullable: true })
+  parentTaskId: string | null
+
+  /** 子任务在父计划中的执行序（串行派发依据） */
+  @Column({ type: 'smallint', nullable: true })
+  planOrder: number | null
+
+  /** 是否启用任务编排（领取后分解为子任务树，全部终态后汇总收尾） */
+  @Column({ type: 'boolean', default: false })
+  orchestration: boolean
 }

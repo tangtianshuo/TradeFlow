@@ -149,6 +149,9 @@ export const AI_SCRIPT_TOOL_NAME = 'run_script'
 /** 单技能随挂工具上限（防工具面膨胀，阶段二·子阶段 B） */
 export const AI_SKILL_TOOLS_MAX = 8
 
+/** 单父任务子任务数上限（长程编排，阶段二·子阶段 C） */
+export const AI_ORCHESTRATION_MAX_CHILDREN = 8
+
 /** MCP 协议版本支持列表（2025-06-18 为现行稳定版；协商失败以服务器最新版响应） */
 export const AI_MCP_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26'] as const
 

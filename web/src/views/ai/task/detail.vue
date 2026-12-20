@@ -42,6 +42,22 @@
       </el-descriptions>
     </el-card>
 
+    <el-card v-if="task?.children?.length" class="table-card">
+      <template #header>
+        <span>子任务树（长程编排，串行执行）</span>
+      </template>
+      <div class="child-task-list">
+        <div v-for="child in task.children" :key="child.id" class="child-task-row">
+          <span class="child-order">{{ child.planOrder }}.</span>
+          <el-tag :type="getAiTaskStatusMeta(child.status).tagType" size="small">
+            {{ getAiTaskStatusMeta(child.status).label }}
+          </el-tag>
+          <span class="child-title">{{ child.title }}</span>
+          <span v-if="child.resultSummary" class="child-summary">{{ child.resultSummary }}</span>
+        </div>
+      </div>
+    </el-card>
+
     <el-card v-if="pendingApproval" class="table-card approval-card">
       <template #header>
         <span class="approval-title">待主人审批</span>
@@ -220,6 +236,36 @@ onBeforeUnmount(() => {
 }
 
 /* 脚本审批：语言/用途行 + 等宽脚本全文块 */
+.child-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.child-task-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.child-order {
+  flex-shrink: 0;
+  color: var(--n1-text-secondary, #9ca3af);
+  font-family: monospace;
+}
+
+.child-title {
+  font-weight: 500;
+}
+
+.child-summary {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--n1-text-secondary, #9ca3af);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .script-meta {
   margin-bottom: 8px;
   font-size: 13px;

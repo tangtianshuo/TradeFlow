@@ -21,6 +21,7 @@ export interface AiWorkerVO {
   status: boolean
   /** 代码执行能力开关（开启后 run_script 工具可见，脚本仍须逐次审批） */
   enableCodeExec: boolean
+  enableTaskOrchestration: boolean
   createTime: number
   updateTime: number
 }
@@ -43,6 +44,7 @@ export interface AiWorkerCreateData {
   modelProviderId?: string | null
   monthlyBudget?: number | null
   enableCodeExec?: boolean
+  enableTaskOrchestration?: boolean
   permissionCodes: string[]
 }
 
@@ -54,6 +56,7 @@ export interface AiWorkerUpdateData {
   monthlyBudget?: number | null
   status: boolean
   enableCodeExec?: boolean
+  enableTaskOrchestration?: boolean
 }
 
 /** 分页查询 AI 员工 */

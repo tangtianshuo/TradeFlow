@@ -165,6 +165,7 @@ export class AiWorkerService {
           modelProviderId: dto.modelProviderId ?? null,
           monthlyBudget: dto.monthlyBudget != null ? String(dto.monthlyBudget) : null,
           enableCodeExec: dto.enableCodeExec === true,
+          enableTaskOrchestration: dto.enableTaskOrchestration === true,
           status: true,
         }),
       )
@@ -188,6 +189,8 @@ export class AiWorkerService {
       worker.monthlyBudget = dto.monthlyBudget != null ? String(dto.monthlyBudget) : null
     if (dto.enableCodeExec !== undefined)
       worker.enableCodeExec = dto.enableCodeExec
+    if (dto.enableTaskOrchestration !== undefined)
+      worker.enableTaskOrchestration = dto.enableTaskOrchestration
     worker.status = dto.status
     await this.workerRepository.save(worker)
 
@@ -322,6 +325,7 @@ export class AiWorkerService {
       monthlyBudget: worker.monthlyBudget != null ? Number(worker.monthlyBudget) : null,
       status: worker.status,
       enableCodeExec: worker.enableCodeExec,
+      enableTaskOrchestration: worker.enableTaskOrchestration,
       createTime: worker.createTime,
       updateTime: worker.updateTime,
     }

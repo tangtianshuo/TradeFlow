@@ -10,6 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm'
 import type { Repository } from 'typeorm'
 
 import { AgentLoopService } from './agent-loop.service'
+import { AiOrchestratorService } from './ai-orchestrator.service'
 import { OutboxTaskEntity } from '../../../worker/entities/outbox-task.entity'
 import type { OutboxTaskHandler, OutboxTaskOutcome } from '../../../worker/worker-handler.registry'
 import { AI_OUTBOX_TASKS, AI_TASK_STATUS } from '../ai.constants'
@@ -35,6 +36,7 @@ export class AiTaskDispatchHandler implements OutboxTaskHandler {
     private readonly streamService: AiStreamService,
     private readonly approvals: AiApprovalService,
     private readonly chatService: AiChatService,
+    private readonly orchestrator: AiOrchestratorService,
   ) {}
 
   async handle(outboxTask: OutboxTaskEntity): Promise<OutboxTaskOutcome> {
@@ -42,10 +44,27 @@ export class AiTaskDispatchHandler implements OutboxTaskHandler {
     if (payload?.action === 'expire')
       return { outcome: 'succeeded', result: { scanned: await this.approvals.expirePending() } }
     const taskId = typeof payload?.taskId === 'string' ? payload.taskId : ''
-    const action = payload?.action === 'resume' ? 'resume' : 'run'
+    const action = payload?.action === 'resume' ? 'resume' : payload?.action === 'orchestrate' ? 'orchestrate' : 'run'
     if (!taskId)
       throw new Error('AI 任务派发载荷缺少 taskId')
 
+    try {
+      return await this.dispatch(outboxTask, taskId, action)
+    }
+    finally {
+      // 编排唤醒链（阶段二·子阶段 C）：子任务终态后推进串行派发 / 入队父任务汇总；
+      // 非子任务 findOne 无 parent 直接返回，任何结局（含失败兜底）都必须推进
+      try {
+        await this.orchestrator.onChildSettled(taskId)
+      }
+      catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err)
+        this.logger.warn(`编排唤醒链推进失败 [taskId=${taskId}]：${message}`)
+      }
+    }
+  }
+
+  private async dispatch(outboxTask: OutboxTaskEntity, taskId: string, action: 'run' | 'resume' | 'orchestrate'): Promise<OutboxTaskOutcome> {
     const task = await this.taskRepository.findOne({ where: { id: taskId } })
     if (!task) {
       return { outcome: 'succeeded', result: { skipped: true, reason: '任务不存在或已删除' } }
@@ -65,6 +84,26 @@ export class AiTaskDispatchHandler implements OutboxTaskHandler {
           return { outcome: 'succeeded', result: { skipped: true, reason: '任务已结束或不可恢复' } }
         await this.notifyOwner(taskId, AI_TASK_STATUS.FAILED, `任务恢复执行失败：${message.slice(0, 60)}`)
         this.logger.warn(`AI 任务恢复执行失败，已置为失败终态 [taskId=${taskId}]：${message}`)
+        return { outcome: 'succeeded', result: { taskId, status: AI_TASK_STATUS.FAILED, error: message } }
+      }
+    }
+
+    // 编排汇总（阶段二·子阶段 C）：子任务全部终态后唤醒链入队——重放 / 非挂起态直接跳过
+    if (action === 'orchestrate') {
+      if (task.status !== AI_TASK_STATUS.RUNNING || task.finishedAt)
+        return { outcome: 'succeeded', result: { skipped: true, reason: '任务不在挂起等待态，跳过汇总' } }
+      try {
+        const { status } = await this.agentLoopService.run(taskId, { orchestrate: true })
+        this.logger.log(`AI 任务编排汇总完成 [taskId=${taskId}, status=${status}]`)
+        await this.notifyOwner(taskId, status, status === AI_TASK_STATUS.AWAITING_APPROVAL ? '任务待主人审批' : '任务已结束')
+        return { outcome: 'succeeded', result: { taskId, status, orchestrated: true } }
+      }
+      catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err)
+        if (!await this.taskService.failInterrupted(taskId, message))
+          return { outcome: 'succeeded', result: { skipped: true, reason: '任务已结束，汇总失败不再迁移' } }
+        await this.notifyOwner(taskId, AI_TASK_STATUS.FAILED, `任务汇总失败：${message.slice(0, 60)}`)
+        this.logger.warn(`AI 任务编排汇总失败，已置为失败终态 [taskId=${taskId}]：${message}`)
         return { outcome: 'succeeded', result: { taskId, status: AI_TASK_STATUS.FAILED, error: message } }
       }
     }

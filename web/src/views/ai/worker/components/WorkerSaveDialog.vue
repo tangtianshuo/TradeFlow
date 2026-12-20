@@ -52,6 +52,10 @@
         <el-switch v-model="form.enableCodeExec" />
         <span class="form-tip">开启后员工可起草脚本，经沙箱执行；每次执行前脚本全文须主人审批</span>
       </el-form-item>
+      <el-form-item label="任务编排">
+        <el-switch v-model="form.enableTaskOrchestration" />
+        <span class="form-tip">开启后长程任务自动分解为子任务树串行执行，全部完成后汇总结论（每个子任务仍走完整审批门禁）</span>
+      </el-form-item>
       <el-form-item label="授权清单">
         <el-select
           v-model="form.permissionCodes"
@@ -108,6 +112,7 @@ const form = reactive({
   monthlyBudget: undefined as number | undefined,
   status: true,
   enableCodeExec: false,
+  enableTaskOrchestration: false,
   permissionCodes: [] as string[],
 })
 
@@ -130,6 +135,7 @@ function open(id?: string): void {
   form.monthlyBudget = undefined
   form.status = true
   form.enableCodeExec = false
+  form.enableTaskOrchestration = false
   form.permissionCodes = []
   originalCodes.value = []
   visible.value = true
@@ -150,6 +156,7 @@ async function loadDetail(id: string): Promise<void> {
   form.monthlyBudget = detail.monthlyBudget ?? undefined
   form.status = detail.status
   form.enableCodeExec = detail.enableCodeExec
+  form.enableTaskOrchestration = detail.enableTaskOrchestration
   form.permissionCodes = [...detail.grantedCodes]
   originalCodes.value = [...detail.grantedCodes]
 }
@@ -169,6 +176,7 @@ async function handleSubmit(): Promise<void> {
         monthlyBudget: form.monthlyBudget ?? null,
         status: form.status,
         enableCodeExec: form.enableCodeExec,
+        enableTaskOrchestration: form.enableTaskOrchestration,
       })
       // 授权清单变化时全量重绑
       const changed = form.permissionCodes.length !== originalCodes.value.length
@@ -185,6 +193,7 @@ async function handleSubmit(): Promise<void> {
         ownerUserId: form.ownerUserId,
         monthlyBudget: form.monthlyBudget ?? null,
         enableCodeExec: form.enableCodeExec,
+        enableTaskOrchestration: form.enableTaskOrchestration,
         permissionCodes: form.permissionCodes,
       })
       ElMessage.success('已创建（服务账号与专属角色已联动建立）')

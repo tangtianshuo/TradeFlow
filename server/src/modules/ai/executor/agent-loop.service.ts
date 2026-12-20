@@ -16,6 +16,7 @@ import {
   AI_TASK_STEP_LIMIT,
 } from '../ai.constants'
 import { AiBudgetService } from './ai-budget.service'
+import { AiOrchestratorService } from './ai-orchestrator.service'
 import { AiToolRegistry, REPORT_TOOL_NAME, ScriptPendingApprovalError } from './ai-tool.registry'
 import type { ToolContext } from './ai-tool.registry'
 import { DeepseekClient } from './deepseek.client'
@@ -50,15 +51,32 @@ export class AgentLoopService {
     private readonly taskService: AiTaskService,
     private readonly approvalService: AiApprovalService,
     private readonly sandboxClient: AiSandboxClient,
+    private readonly orchestrator: AiOrchestratorService,
   ) {}
 
   /**
    * 执行任务主流程：状态推进 → 组装上下文 → 步进循环 → 收尾。
    * 异常向上抛由 handler 统一置 failed（终态 + 事件留痕），不交 Outbox 自动重试。
    * resume 模式：脚本审批批准后恢复执行——任务已由批准侧转回 RUNNING，不重走 DRAFT 领取。
+   * orchestrate 模式：编排父任务汇总——子任务全部终态后由唤醒链入队，聚合产出父任务结论。
    */
-  async run(taskId: string, opts?: { resume?: boolean }): Promise<{ status: number }> {
+  async run(taskId: string, opts?: { resume?: boolean, orchestrate?: boolean }): Promise<{ status: number }> {
     const task = await this.taskService.getExistsTask(taskId)
+
+    if (opts?.orchestrate) {
+      // 汇总领取：仅挂起等待态（RUNNING）可汇总；已终态 / 被撤则跳过（Outbox 重放幂等）
+      if (task.status !== AI_TASK_STATUS.RUNNING)
+        return { status: task.status }
+      const parentWorker = await this.workerRepository.findOne({ where: { id: task.workerId } })
+      if (!parentWorker)
+        throw businessError(AiErrorCode.WORKER_NOT_EXISTS.message, { code: AiErrorCode.WORKER_NOT_EXISTS })
+      const children = await this.orchestrator.loadChildOutcomes(task.id)
+      await this.taskService.appendEvent(task.id, { message: `全部子任务已终态，开始汇总（${children.length} 个）` }, 'system')
+      const summary = await this.orchestrator.summarize(task, parentWorker, children)
+      await this.taskService.appendEvent(task.id, { message: summary }, 'text')
+      return this.finish(task, parentWorker, summary)
+    }
+
     if (opts?.resume) {
       // 恢复领取：仅 RUNNING 可恢复（批准侧已转；期间被撤销 / 收尾则跳过）
       const resumed = await this.taskRepository.update(
@@ -83,6 +101,19 @@ export class AgentLoopService {
     const worker = await this.workerRepository.findOne({ where: { id: task.workerId } })
     if (!worker)
       throw businessError(AiErrorCode.WORKER_NOT_EXISTS.message, { code: AiErrorCode.WORKER_NOT_EXISTS })
+
+    // 长程编排（阶段二·子阶段 C）：顶层编排任务领取后先受控分解——产出子任务树并派发首个（串行链），
+    // 父任务转 RUNNING 挂起等待子任务全部终态后由唤醒链入队汇总；分解失败回退普通直接执行。
+    if (!opts?.resume && task.orchestration && !task.parentTaskId) {
+      const childCount = await this.orchestrator.planAndSpawn(task, worker)
+      if (childCount > 0) {
+        await this.updateRunning(task.id, AI_TASK_STATUS.PLANNING, { status: AI_TASK_STATUS.RUNNING })
+        task.status = AI_TASK_STATUS.RUNNING
+        await this.taskService.appendEvent(task.id, { message: '父任务挂起，等待子任务串行执行' }, 'system')
+        return { status: AI_TASK_STATUS.RUNNING }
+      }
+    }
+
     if (!opts?.resume)
       await this.updateRunning(task.id, AI_TASK_STATUS.PLANNING, { status: AI_TASK_STATUS.RUNNING })
     task.status = AI_TASK_STATUS.RUNNING

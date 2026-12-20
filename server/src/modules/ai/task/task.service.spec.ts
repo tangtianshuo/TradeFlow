@@ -55,6 +55,8 @@ describe('AiTaskService（状态机与派单入队）', () => {
     const taskRepo = {
       findOne: jest.fn((criteria: { where: { id: string } }) =>
         Promise.resolve(tasks.find(task => task.id === criteria.where.id) ?? null)),
+      find: jest.fn(({ where: { status } }: { where: { status: number } }) =>
+        Promise.resolve(tasks.filter(task => task.parentTaskId && task.status === status))),
       save: taskSave,
       create: (entity: Partial<AiTaskEntity>) => ({ ...entity }) as AiTaskEntity,
     } as unknown as Repository<AiTaskEntity>

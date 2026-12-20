@@ -26,6 +26,7 @@ import { AiWorkerSkillEntity } from './entities/ai-worker-skill.entity'
 import { AiWorkerEntity } from './entities/ai-worker.entity'
 import { AgentLoopService } from './executor/agent-loop.service'
 import { AiBudgetService } from './executor/ai-budget.service'
+import { AiOrchestratorService } from './executor/ai-orchestrator.service'
 import { AiTaskDispatchHandler } from './executor/ai-task-dispatch.handler'
 import { AiToolRegistry } from './executor/ai-tool.registry'
 import { LightChatService } from './executor/light-chat.service'
@@ -96,6 +97,7 @@ const AI_ENTITIES = [
     AiSandboxClient,
     AgentLoopService,
     AiBudgetService,
+    AiOrchestratorService,
     LightChatService,
     RouterAgentService,
     AiStreamService,
