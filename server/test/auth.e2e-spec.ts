@@ -315,4 +315,19 @@ describe('Auth (e2e)', () => {
     const admin = users.find(user => user.id === ADMIN_ID)
     admin!.password = PASSWORD_HASH
   })
+
+  it('统一身份管理需要平台超管，普通员工只能读取本人授权', async () => {
+    const endpoint = '/api/system/iam'
+    await request(server).get(`${endpoint}/me`).expect(401)
+    const login = await request(server).post('/api/system/auth/login')
+      .send({ username: 'nobody', password: 'admin123' })
+    const token = (login.body as ApiResponse<{ token: string }>).data!.token
+    await request(server).get(`${endpoint}/me`).set('Authorization', `Bearer ${token}`).expect(200)
+    await request(server).get(`${endpoint}/applications`).set('Authorization', `Bearer ${token}`).expect(403)
+    await request(server).put(`${endpoint}/grants`).set('Authorization', `Bearer ${token}`).send({}).expect(403)
+    const adminLogin = await request(server).post('/api/system/auth/login')
+      .send({ username: 'admin', password: 'admin123' })
+    const adminJwt = (adminLogin.body as ApiResponse<{ token: string }>).data!.token
+    await request(server).get(`${endpoint}/applications`).set('Authorization', `Bearer ${adminJwt}`).expect(200)
+  })
 })
