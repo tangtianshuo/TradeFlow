@@ -7,7 +7,13 @@ WORKDIR /app
 # npm 注册源可经构建参数覆盖（国内构建机传 --build-arg NPM_REGISTRY=https://registry.npmmirror.com 提速；
 # pnpm install 沿用同配置）
 ARG NPM_REGISTRY=https://registry.npmjs.org
-RUN npm config set registry "$NPM_REGISTRY" \
+# Alpine apk 源可经构建参数覆盖（国内构建机直连官方源不稳时传 https://mirrors.tuna.tsinghua.edu.cn/alpine）；
+# 空值 = 保持官方源不替换
+ARG ALPINE_MIRROR=
+RUN if [ -n "$ALPINE_MIRROR" ]; then \
+      sed -i "s|https://dl-cdn.alpinelinux.org/alpine|$ALPINE_MIRROR|g" /etc/apk/repositories; \
+    fi \
+  && npm config set registry "$NPM_REGISTRY" \
   # pnpm 与开发环境对齐（pnpm 11 的 lockfile 须同代 pnpm 消费）；git 供 root 的 lefthook prepare 使用
   && npm install -g pnpm@11.6.0 && apk add --no-cache git
 
