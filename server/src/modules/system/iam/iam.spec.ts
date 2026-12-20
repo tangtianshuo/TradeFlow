@@ -2,9 +2,10 @@ import type { ExecutionContext } from '@nestjs/common'
 import { validate } from 'class-validator'
 import type { DataSource, QueryRunner } from 'typeorm'
 
+import { OPERATE_LOG_METADATA } from '../../../common/decorators/operate-log.decorator'
 import { CreateIam1798900000000 } from '../../../migrations/1798900000000-CreateIam'
 import type { PermissionService } from '../permission.service'
-import { IamAdminGuard } from './iam.controller'
+import { IamAdminGuard, IamController } from './iam.controller'
 import { GrantDto, IdentityDto } from './iam.dto'
 import { IamService } from './iam.service'
 
@@ -15,6 +16,14 @@ it('仅启用的全局超管可管理身份，站点管理员不可代管', asyn
   await expect(guard.canActivate(ctx)).rejects.toThrow('仅平台超级管理员')
   roles.push('super_admin')
   await expect(guard.canActivate(ctx)).resolves.toBe(true)
+})
+
+it.each(['link', 'unlink'] as const)('身份操作 %s 记录审计事件并隐藏身份参数', (action) => {
+  const handler: unknown = Object.getOwnPropertyDescriptor(IamController.prototype, action)?.value
+  if (typeof handler !== 'function')
+    throw new Error('身份管理方法不存在')
+  expect(Reflect.getMetadata(OPERATE_LOG_METADATA, handler))
+    .toMatchObject({ module: '统一身份', omitParams: true })
 })
 
 it('拒绝不安全的签发方和平台角色', async () => {

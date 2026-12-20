@@ -87,13 +87,13 @@ export class IamController {
   }
 
   @Put('identities')
-  @OperateLog('统一身份', '绑定员工身份')
+  @OperateLog('统一身份', '绑定员工身份', { omitParams: true })
   link(@Body() dto: IdentityDto) {
     return this.iam.link(dto)
   }
 
   @Delete('identities')
-  @OperateLog('统一身份', '解绑员工身份')
+  @OperateLog('统一身份', '解绑员工身份', { omitParams: true })
   unlink(@Body() dto: IdentityDto) {
     return this.iam.unlink(dto)
   }
