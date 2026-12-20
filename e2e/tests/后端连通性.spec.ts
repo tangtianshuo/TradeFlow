@@ -11,9 +11,13 @@ test.beforeEach(async ({ page, request }) => {
 })
 
 test.describe('后端连通性', () => {
-  test('首页健康检查显示「正常」', async ({ page }) => {
-    await page.goto('/')
-    await page.getByRole('button', { name: '检查 /api/health' }).click()
-    await expect(page.locator('.el-tag', { hasText: '正常' })).toBeVisible()
+  // 原首页「检查 /api/health」按钮随开发示例（demo）模块下线移除，改为直接验收健康检查端点
+  test('后端健康检查可达且返回统一包装结构', async ({ request }) => {
+    const res = await request.get(`/api/health`)
+    expect(res.ok()).toBeTruthy()
+    const body = await res.json() as { code: number, data?: { status?: string, timestamp?: number } }
+    expect(body.code).toBe(0)
+    expect(body.data?.status).toBe('ok')
+    expect(typeof body.data?.timestamp).toBe('number')
   })
 })
