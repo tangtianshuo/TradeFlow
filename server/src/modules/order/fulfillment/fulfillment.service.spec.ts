@@ -21,7 +21,7 @@ import {
   ORDER_RECEIVABLE_STATUS,
   ORDER_RELEASE_GATE_MODE,
 } from '../order.constants'
-import type { OrderSalesOrderService } from '../sales/sales-order.service'
+import { OrderSalesOrderService } from '../sales/sales-order.service'
 import type {
   FulfillmentBatchCreateDto,
   FulfillmentBatchUpdateDto,
@@ -156,26 +156,7 @@ function buildHarness(order: OrderSalesOrderEntity = buildOrder()) {
       deduplicated: false,
     }),
   }
-  const salesOrderService = {
-    refreshFulfillmentProjection: jest.fn<OrderSalesOrderService['refreshFulfillmentProjection']>()
-      .mockImplementation(async (_manager: EntityManager, orderId: string) => {
-        // 与真实投影同口径：交付数量写回订单行并推进履约状态
-        const items = await itemRepo.find({ where: { orderId } })
-        const rows = await batchItemRepo.find({ where: {} })
-        for (const item of items) {
-          const shipped = rows.filter(row => row.orderItemId === item.id)
-          const total = shipped.reduce((sum, row) => sum + Number(row.shippedQty), 0)
-          item.deliveredQty = total.toFixed(4)
-        }
-        const anyDelivered = items.some(item => Number(item.deliveredQty) > 0)
-        const allDelivered = items.every(item => Number(item.deliveredQty) >= Number(item.orderedQty))
-        order.fulfillmentStatus = allDelivered
-          ? ORDER_FULFILLMENT_STATUS.DELIVERED
-          : anyDelivered
-            ? ORDER_FULFILLMENT_STATUS.PARTIAL
-            : ORDER_FULFILLMENT_STATUS.PENDING
-      }),
-  } as unknown as OrderSalesOrderService
+  const salesOrderService = OrderSalesOrderService.prototype
 
   const txOrderRepo = {
     findOne: jest.fn<(...args: unknown[]) => Promise<OrderSalesOrderEntity | null>>().mockImplementation(async () => orderRepo.findOne({})),
@@ -183,6 +164,7 @@ function buildHarness(order: OrderSalesOrderEntity = buildOrder()) {
   }
   const txItemRepo = { find: jest.fn<(...args: unknown[]) => Promise<OrderSalesOrderItemEntity[]>>().mockImplementation(() => itemRepo.find({})), save: jest.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue([]) }
   const txBatchRepo = {
+    findOne: batchRepo.findOne,
     find: jest.fn<(...args: unknown[]) => Promise<OrderFulfillmentBatchEntity[]>>().mockImplementation(() => batchRepo.find({})),
     save: jest.fn((entity: OrderFulfillmentBatchEntity) => {
       lastSavedBatch = Object.assign(entity, { id: BATCH_ID })
@@ -297,12 +279,12 @@ describe('OrderFulfillmentService 分批履约数量校验', () => {
     h = buildHarness()
   })
 
-  it('首批发货未超量：批次落库、履约状态推进为部分履约', async () => {
+  it('验货占用可发数量但不算交付', async () => {
     const vo = await h.service.createBatch(ORDER_ID, buildCreateDto(), USER_ID)
 
     expect(vo.batchNo).toBe(1)
     expect(vo.items[0]?.shippedQty).toBe(600)
-    expect(h.order.fulfillmentStatus).toBe(ORDER_FULFILLMENT_STATUS.PARTIAL)
+    expect(h.order.fulfillmentStatus).toBe(ORDER_FULFILLMENT_STATUS.PENDING)
     expect(h.outboxService.enqueue).not.toHaveBeenCalled()
   })
 
@@ -339,6 +321,7 @@ describe('OrderFulfillmentService 分批履约数量校验', () => {
     await h.service.createBatch(
       ORDER_ID,
       buildCreateDto({
+        status: ORDER_BATCH_STATUS.DELIVERED,
         items: [
           { orderItemId: ITEM_A_ID, shippedQty: 1000 },
           { orderItemId: ITEM_B_ID, shippedQty: 500 },

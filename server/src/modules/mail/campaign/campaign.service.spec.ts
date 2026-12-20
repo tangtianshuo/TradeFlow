@@ -89,6 +89,12 @@ function buildService(overrides?: {
             return campaignRepo
           if (entity === MailCampaignRecipientEntity)
             return recipientRepo
+          if (entity === MailEspWebhookEventEntity)
+            return webhookEventRepo
+          if (entity === MailSuppressionListEntity)
+            return suppressionRepo
+          if (entity === MailEspChannelEntity)
+            return espChannelRepo
           return createRepoMock()
         },
       }

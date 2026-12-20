@@ -9,7 +9,6 @@ import {
   CRM_REPURCHASE_ATTRIBUTION_KIND,
 } from '../../crm/crm.constants'
 import { CrmAccountEntity } from '../../crm/entities/crm-account.entity'
-import { CrmActivityLogEntity } from '../../crm/entities/crm-activity-log.entity'
 import { CrmAfterSalesIssueEntity } from '../../crm/entities/crm-after-sales-issue.entity'
 import { CrmAfterSalesTaskEntity } from '../../crm/entities/crm-after-sales-task.entity'
 import { CrmInquiryEntity } from '../../crm/entities/crm-inquiry.entity'
@@ -96,7 +95,6 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
   let inquiryRepo: RepoMock
   let oppRepo: RepoMock
   let accountRepo: RepoMock
-  let activityLogRepo: RepoMock
   let reviewRepo: RepoMock
   let afterSalesTaskRepo: RepoMock
   let afterSalesIssueRepo: RepoMock
@@ -114,7 +112,6 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
     inquiryRepo = createRepoMock(createQb({ rawOne: null }), createQb({ rawOne: null }), createQb({ rawMany: [] }))
     oppRepo = createRepoMock(createQb({ rawMany: [] }))
     accountRepo = createRepoMock(createQb())
-    activityLogRepo = createRepoMock(createQb({ rawOne: { orderCount: '0' } }), createQb({ rawMany: [] }))
     reviewRepo = createRepoMock(createQb({ rawMany: [] }))
     afterSalesTaskRepo = createRepoMock(createQb({ rawOne: { createdInWindow: '0', closedInWindow: '0', pendingNow: '0' } }))
     afterSalesIssueRepo = createRepoMock(createQb({ rawOne: { openNow: '0', resolvedInWindow: '0', avgResolveHours: null } }))
@@ -145,7 +142,6 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       inquiryRepo as unknown as Repository<CrmInquiryEntity>,
       oppRepo as unknown as Repository<CrmOpportunityEntity>,
       accountRepo as unknown as Repository<CrmAccountEntity>,
-      activityLogRepo as unknown as Repository<CrmActivityLogEntity>,
       reviewRepo as unknown as Repository<CrmMatchReviewEntity>,
       afterSalesTaskRepo as unknown as Repository<CrmAfterSalesTaskEntity>,
       afterSalesIssueRepo as unknown as Repository<CrmAfterSalesIssueEntity>,
@@ -313,7 +309,6 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       inquiryRepo as unknown as Repository<CrmInquiryEntity>,
       oppRepo as unknown as Repository<CrmOpportunityEntity>,
       accountRepo as unknown as Repository<CrmAccountEntity>,
-      activityLogRepo as unknown as Repository<CrmActivityLogEntity>,
       reviewRepo as unknown as Repository<CrmMatchReviewEntity>,
       afterSalesTaskRepo as unknown as Repository<CrmAfterSalesTaskEntity>,
       afterSalesIssueRepo as unknown as Repository<CrmAfterSalesIssueEntity>,
@@ -370,7 +365,6 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       inquiryRepo as unknown as Repository<CrmInquiryEntity>,
       oppRepo as unknown as Repository<CrmOpportunityEntity>,
       accountRepo as unknown as Repository<CrmAccountEntity>,
-      activityLogRepo as unknown as Repository<CrmActivityLogEntity>,
       reviewRepo as unknown as Repository<CrmMatchReviewEntity>,
       afterSalesTaskRepo as unknown as Repository<CrmAfterSalesTaskEntity>,
       afterSalesIssueRepo as unknown as Repository<CrmAfterSalesIssueEntity>,
@@ -437,7 +431,6 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       inquiryRepo as unknown as Repository<CrmInquiryEntity>,
       oppRepo as unknown as Repository<CrmOpportunityEntity>,
       accountRepo as unknown as Repository<CrmAccountEntity>,
-      activityLogRepo as unknown as Repository<CrmActivityLogEntity>,
       reviewRepo as unknown as Repository<CrmMatchReviewEntity>,
       afterSalesTaskRepo as unknown as Repository<CrmAfterSalesTaskEntity>,
       afterSalesIssueRepo as unknown as Repository<CrmAfterSalesIssueEntity>,
@@ -479,7 +472,6 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       inquiryRepo as unknown as Repository<CrmInquiryEntity>,
       oppRepo as unknown as Repository<CrmOpportunityEntity>,
       accountRepo as unknown as Repository<CrmAccountEntity>,
-      activityLogRepo as unknown as Repository<CrmActivityLogEntity>,
       reviewRepo as unknown as Repository<CrmMatchReviewEntity>,
       afterSalesTaskRepo as unknown as Repository<CrmAfterSalesTaskEntity>,
       afterSalesIssueRepo as unknown as Repository<CrmAfterSalesIssueEntity>,
@@ -519,7 +511,6 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       inquiryRepo as unknown as Repository<CrmInquiryEntity>,
       oppRepo as unknown as Repository<CrmOpportunityEntity>,
       accountRepo as unknown as Repository<CrmAccountEntity>,
-      activityLogRepo as unknown as Repository<CrmActivityLogEntity>,
       reviewRepo as unknown as Repository<CrmMatchReviewEntity>,
       afterSalesTaskRepo as unknown as Repository<CrmAfterSalesTaskEntity>,
       afterSalesIssueRepo as unknown as Repository<CrmAfterSalesIssueEntity>,
@@ -569,7 +560,6 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       inquiryRepo as unknown as Repository<CrmInquiryEntity>,
       oppRepo as unknown as Repository<CrmOpportunityEntity>,
       accountRepo as unknown as Repository<CrmAccountEntity>,
-      activityLogRepo as unknown as Repository<CrmActivityLogEntity>,
       reviewRepo as unknown as Repository<CrmMatchReviewEntity>,
       afterSalesTaskRepo as unknown as Repository<CrmAfterSalesTaskEntity>,
       afterSalesIssueRepo as unknown as Repository<CrmAfterSalesIssueEntity>,
@@ -629,7 +619,7 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
   it('FINANCE_ORDER 下钻应在无成本权限时剥离金额并保留行结构', async () => {
     permissionService.getUserPermissionCodes.mockResolvedValue([])
     const occurredAt = new Date('2026-12-10T10:00:00Z')
-    activityLogRepo = createRepoMock(createQb({
+    const salesOrders = createRepoMock(createQb({
       rawMany: [{
         recordId: 'opp-1',
         recordNo: 'OPP-20261210-0001',
@@ -646,7 +636,7 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       }],
     }))
     orderRepoMocks = [
-      { createQueryBuilder: jest.fn() },
+      salesOrders,
       { createQueryBuilder: jest.fn() },
       { createQueryBuilder: jest.fn() },
       { createQueryBuilder: jest.fn() },
@@ -658,7 +648,6 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       inquiryRepo as unknown as Repository<CrmInquiryEntity>,
       oppRepo as unknown as Repository<CrmOpportunityEntity>,
       accountRepo as unknown as Repository<CrmAccountEntity>,
-      activityLogRepo as unknown as Repository<CrmActivityLogEntity>,
       reviewRepo as unknown as Repository<CrmMatchReviewEntity>,
       afterSalesTaskRepo as unknown as Repository<CrmAfterSalesTaskEntity>,
       afterSalesIssueRepo as unknown as Repository<CrmAfterSalesIssueEntity>,
@@ -683,13 +672,11 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
     expect(page.list[0]).toMatchObject({
       recordId: 'opp-1',
       recordNo: 'OPP-20261210-0001',
-      recordType: 'OPPORTUNITY',
-      siteName: '站A',
-      ownerName: '张三',
+      recordType: 'sales_order',
       statusLabel: '成交',
       occurredAt: occurredAt.getTime(),
     })
-    // 无成本权限：商机估算额剥离
+    // 无成本权限：订单金额剥离
     expect(page.list[0].baseAmount).toBeNull()
   })
 
@@ -712,7 +699,6 @@ describe('AnalyticsDashboardService 聚合与口径守护', () => {
       inquiryRepo as unknown as Repository<CrmInquiryEntity>,
       oppRepo as unknown as Repository<CrmOpportunityEntity>,
       accountRepo as unknown as Repository<CrmAccountEntity>,
-      activityLogRepo as unknown as Repository<CrmActivityLogEntity>,
       reviewRepo as unknown as Repository<CrmMatchReviewEntity>,
       afterSalesTaskRepo as unknown as Repository<CrmAfterSalesTaskEntity>,
       afterSalesIssueRepo as unknown as Repository<CrmAfterSalesIssueEntity>,

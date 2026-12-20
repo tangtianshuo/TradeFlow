@@ -7,8 +7,10 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { DataSource, In } from 'typeorm'
+import type { EntityManager } from 'typeorm'
 import type { Repository } from 'typeorm'
 
+import { completeCampaign } from './complete-campaign'
 import { CredentialsCryptoService } from '../../../common/crypto/credentials-crypto.service'
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
@@ -200,7 +202,7 @@ export class MailCampaignService {
           subject: dto.subject.trim(),
           templateHtml: sanitizedTemplate,
           filterCriteria: dto.filterCriteria ?? {},
-          status: MAIL_CAMPAIGN_STATUS.QUEUED,
+          status: suppressedEmails.size === recipientEmails.length ? MAIL_CAMPAIGN_STATUS.COMPLETED : MAIL_CAMPAIGN_STATUS.QUEUED,
           totalCount: recipientEmails.length,
           sentCount: 0,
           suppressedCount: suppressedEmails.size,
@@ -417,62 +419,70 @@ export class MailCampaignService {
     const espMessageId = readWebhookString(input.body, 'message_id').slice(0, 160) || null
     const occurredAt = typeof input.timestamp === 'number' ? new Date(input.timestamp) : new Date()
 
-    // 乱序幂等：同 (provider, externalEventId) 重复回调直接幂等返回
-    const existingEvent = await this.webhookEventRepo.findOne({
-      where: { providerCode, externalEventId },
-    })
-    if (existingEvent)
-      return { received: true, duplicate: true }
-
-    await this.webhookEventRepo.save(
-      this.webhookEventRepo.create({
-        providerCode,
-        externalEventId,
-        eventType: eventType || 'UNKNOWN',
-        email,
-        rawPayload: input.body,
-        occurredAt,
-      }),
-    )
-
-    // 抑制类事件：立即写全局抑制名单（退订/硬退信/投诉）
-    const suppressionReason = mapEspEventToSuppressionReason(eventType)
-    if (suppressionReason !== null && email) {
-      await this.upsertSuppression(email, suppressionReason, `esp-webhook:${providerCode}:${externalEventId}`)
-    }
-
-    // 投递回执投影：终态优先级不倒退（先 BOUNCED 后迟到的 PROCESSED 不回退）
-    const targetStatus = mapEspEventToRecipientStatus(eventType)
-    if (targetStatus !== null) {
-      await this.projectRecipientStatus({
-        espMessageId,
-        email,
-        targetStatus,
-        lastEventAt: occurredAt,
-        eventType,
+    return this.dataSource.transaction<MailEspWebhookResultVo>(async (manager) => {
+    // 同一通道串行判重，失败时事件及所有投影一起回滚。
+      await manager.getRepository(MailEspChannelEntity).findOne({ where: { id: channel.id }, lock: { mode: 'pessimistic_write' } })
+      const events = manager.getRepository(MailEspWebhookEventEntity)
+      // 乱序幂等：同 (provider, externalEventId) 重复回调直接幂等返回
+      const existingEvent = await events.findOne({
+        where: { providerCode, externalEventId },
       })
-    }
+      if (existingEvent)
+        return { received: true, duplicate: true }
 
-    return { received: true }
+      await events.save(
+        events.create({
+          providerCode,
+          externalEventId,
+          eventType: eventType || 'UNKNOWN',
+          email,
+          rawPayload: input.body,
+          occurredAt,
+        }),
+      )
+
+      // 抑制类事件：立即写全局抑制名单（退订/硬退信/投诉）
+      const suppressionReason = mapEspEventToSuppressionReason(eventType)
+      if (suppressionReason !== null && email) {
+        await this.upsertSuppression(manager, email, suppressionReason, `esp-webhook:${providerCode}:${externalEventId}`)
+      }
+
+      // 投递回执投影：终态优先级不倒退（先 BOUNCED 后迟到的 PROCESSED 不回退）
+      const targetStatus = mapEspEventToRecipientStatus(eventType)
+      if (targetStatus !== null) {
+        await this.projectRecipientStatus(manager, {
+          espMessageId,
+          email,
+          targetStatus,
+          lastEventAt: occurredAt,
+          eventType,
+        })
+      }
+
+      return { received: true }
+    })
   }
 
   /** Webhook 投递结果投影：优先按 espMessageId 精确反查，缺失时按邮箱回退匹配待完成批次 */
-  private async projectRecipientStatus(input: {
+  private async projectRecipientStatus(manager: EntityManager, input: {
     espMessageId: string | null
     email: string
     targetStatus: number
     lastEventAt: Date
     eventType: string
   }): Promise<void> {
+    const recipients = manager.getRepository(MailCampaignRecipientEntity)
     let recipient: MailCampaignRecipientEntity | null = null
 
     if (input.espMessageId) {
-      recipient = await this.recipientRepo.findOne({
+      recipient = await recipients.findOne({
+        lock: { mode: 'pessimistic_write' },
         where: { espMessageId: input.espMessageId },
       })
     }
-    if (!recipient && input.email) {
-      recipient = await this.recipientRepo.findOne({
+    if (!input.espMessageId && input.email) {
+      recipient = await recipients.findOne({
+        lock: { mode: 'pessimistic_write' },
         where: {
           email: input.email,
           status: In([
@@ -494,29 +504,31 @@ export class MailCampaignService {
     const previousStatus = recipient.status
     recipient.status = projected
     recipient.lastEventAt = input.lastEventAt
-    await this.recipientRepo.save(recipient)
+    await recipients.save(recipient)
 
     if (
       projected === MAIL_CAMPAIGN_RECIPIENT_STATUS.HARD_BOUNCED
       && previousStatus !== MAIL_CAMPAIGN_RECIPIENT_STATUS.HARD_BOUNCED
     ) {
-      await this.campaignRepo.increment({ id: recipient.sendId }, 'bouncedCount', 1)
+      await manager.getRepository(MailCampaignSendEntity).increment({ id: recipient.sendId }, 'bouncedCount', 1)
     }
+    await completeCampaign(manager, recipient.sendId)
   }
 
   /** 抑制名单写入（Webhook 来源），已存在时保留最早抑制时刻 */
-  private async upsertSuppression(email: string, reasonType: number, sourceDetail: string): Promise<void> {
+  private async upsertSuppression(manager: EntityManager, email: string, reasonType: number, sourceDetail: string): Promise<void> {
+    const suppression = manager.getRepository(MailSuppressionListEntity)
     const normalized = normalizeEmailAddress(email)
-    const existing = await this.suppressionRepo.findOne({ where: { email: normalized } })
+    const existing = await suppression.findOne({ where: { email: normalized } })
     if (existing) {
       existing.reasonType = reasonType
       existing.sourceDetail = sourceDetail.slice(0, 255)
-      await this.suppressionRepo.save(existing)
+      await suppression.save(existing)
       return
     }
 
-    await this.suppressionRepo.save(
-      this.suppressionRepo.create({
+    await suppression.save(
+      suppression.create({
         email: normalized,
         reasonType,
         sourceDetail: sourceDetail.slice(0, 255),

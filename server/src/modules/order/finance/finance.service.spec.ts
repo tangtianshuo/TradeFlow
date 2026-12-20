@@ -147,9 +147,7 @@ function buildHarness(order: OrderSalesOrderEntity = buildOrder()) {
     save: jest.fn((entity: OrderSalesOrderEntity) => Promise.resolve(entity)),
   }
 
-  const txChangeRepo = {
-    save: jest.fn((entity: OrderChangeRecordEntity) => Promise.resolve(entity)),
-  }
+  const txChangeRepo = changeRepo
   const repoMap = new Map<unknown, unknown>([
     [OrderSalesOrderEntity, txOrderRepo],
     [OrderReceivablePlanEntity, txPlanRepo],

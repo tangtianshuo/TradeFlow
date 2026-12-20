@@ -255,13 +255,19 @@ export class OrderFinanceService {
       throw businessError('仅进行中的订单允许提交改单申请', { code: OrderErrorCode.ORDER_STATUS_INVALID })
     }
 
-    const created = await this.changeRepo.save(this.changeRepo.create({
-      orderId,
-      changeType: dto.changeType,
-      diffSnapshot: dto.diffSnapshot,
-      reason: dto.reason.trim(),
-      approvalStatus: ORDER_CHANGE_APPROVAL_STATUS.PENDING,
-    }))
+    const created = await this.dataSource.transaction(async (manager) => {
+      const current = await manager.getRepository(OrderSalesOrderEntity).findOne({ where: { id: orderId }, lock: { mode: 'pessimistic_write' } })
+      if (current?.orderStatus !== ORDER_MAIN_STATUS.IN_PROGRESS)
+        throw businessError('仅进行中的订单允许提交改单申请', { code: OrderErrorCode.ORDER_STATUS_INVALID })
+      const changes = manager.getRepository(OrderChangeRecordEntity)
+      return changes.save(changes.create({
+        orderId,
+        changeType: dto.changeType,
+        diffSnapshot: dto.diffSnapshot,
+        reason: dto.reason.trim(),
+        approvalStatus: ORDER_CHANGE_APPROVAL_STATUS.PENDING,
+      }))
+    })
     this.logger.log(`订单 ${order.orderNo} 提交改单申请（类型 ${dto.changeType}）：${dto.reason.trim()}`)
     return this.toChangeVo(created)
   }
@@ -280,6 +286,12 @@ export class OrderFinanceService {
       const txChangeRepo = manager.getRepository(OrderChangeRecordEntity)
       const txOrderRepo = manager.getRepository(OrderSalesOrderEntity)
 
+      const active = await txOrderRepo.findOne({ where: { id: record.orderId }, lock: { mode: 'pessimistic_write' } })
+      if (active?.orderStatus !== ORDER_MAIN_STATUS.IN_PROGRESS)
+        throw businessError('仅进行中的订单允许审批改单', { code: OrderErrorCode.ORDER_STATUS_INVALID })
+      const latest = await txChangeRepo.findOne({ where: { id: changeId }, lock: { mode: 'pessimistic_write' } })
+      if (latest?.approvalStatus !== ORDER_CHANGE_APPROVAL_STATUS.PENDING)
+        throw businessError(OrderErrorCode.ORDER_CHANGE_NOT_EXISTS.message, { code: OrderErrorCode.ORDER_CHANGE_NOT_EXISTS })
       record.approvalStatus = dto.approved
         ? ORDER_CHANGE_APPROVAL_STATUS.APPROVED
         : ORDER_CHANGE_APPROVAL_STATUS.REJECTED
@@ -288,11 +300,8 @@ export class OrderFinanceService {
       await txChangeRepo.save(record)
 
       if (dto.approved && record.changeType === 3) {
-        const order = await txOrderRepo.findOne({ where: { id: record.orderId } })
-        if (order?.orderStatus === ORDER_MAIN_STATUS.IN_PROGRESS) {
-          order.orderStatus = ORDER_MAIN_STATUS.CANCELLED
-          await txOrderRepo.save(order)
-        }
+        active.orderStatus = ORDER_MAIN_STATUS.CANCELLED
+        await txOrderRepo.save(active)
       }
     })
     this.logger.log(`改单记录 ${record.id} 审批${dto.approved ? '通过' : '驳回'}（审批人 ${userId}）`)

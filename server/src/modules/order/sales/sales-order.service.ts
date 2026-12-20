@@ -19,6 +19,7 @@ import { SiteScopeService } from '../../system/scope/site-scope.service'
 import { OrderBuyerConfirmationEntity } from '../entities/order-buyer-confirmation.entity'
 import { OrderChangeRecordEntity } from '../entities/order-change-record.entity'
 import { OrderDocumentEntity } from '../entities/order-document.entity'
+import { OrderFulfillmentBatchEntity } from '../entities/order-fulfillment-batch.entity'
 import { OrderFulfillmentItemEntity } from '../entities/order-fulfillment-item.entity'
 import { OrderPaymentAllocationEntity } from '../entities/order-payment-allocation.entity'
 import { OrderQuoteItemEntity } from '../entities/order-quote-item.entity'
@@ -33,16 +34,17 @@ import { OrderNameResolver } from '../order-name.resolver'
 import { applyOrderScope } from '../order-scope'
 import {
   ORDER_CHANGE_APPROVAL_STATUS,
+  ORDER_CHANGE_TYPE,
   ORDER_CONFIRMATION_REVIEW_STATUS,
   ORDER_DOCUMENT_STATUS,
-  ORDER_CHANGE_TYPE,
+  ORDER_BATCH_STATUS,
   ORDER_DOC_RELEASE_STATUS,
   ORDER_DEFAULT_BASE_CURRENCY,
   ORDER_FULFILLMENT_STATUS,
   ORDER_MAIN_STATUS,
   ORDER_PAYMENT_STATUS,
   ORDER_QTY_EPSILON,
-  ORDER_RECEIVABLE_STATUS,
+
   ORDER_RELEASE_GATE_MODE,
   ORDER_REQUIRED_DOC_TYPES,
   ORDER_QUOTE_STATUS,
@@ -142,6 +144,12 @@ export class OrderSalesOrderService {
         ? totalAmount
         : Number((totalAmount * fxRate).toFixed(2))
 
+      const opp = await manager.getRepository(CrmOpportunityEntity).findOne({
+        where: { id: quote.opportunityId },
+      })
+      if (opp?.originSiteId !== quote.siteId || (opp.accountId && quote.accountId && quote.accountId !== opp.accountId))
+        throw businessError('报价与关联商机站点或企业不一致', { code: OrderErrorCode.QUOTE_STATUS_INVALID })
+
       const insertResult = await txOrderRepo
         .createQueryBuilder()
         .insert()
@@ -151,8 +159,8 @@ export class OrderSalesOrderService {
           sourceQuoteId: quote.id,
           siteId: quote.siteId,
           opportunityId: quote.opportunityId,
-          accountId: quote.accountId,
-          contactId: null,
+          accountId: quote.accountId ?? opp.accountId ?? null,
+          contactId: opp.primaryContactId ?? null,
           ownerId: quote.ownerId ?? userId,
           merchandiserId: dto.merchandiserId ?? null,
           financeId: dto.financeId ?? null,
@@ -206,9 +214,6 @@ export class OrderSalesOrderService {
       )
 
       // 商机推进为成交（WON）
-      const opp = await manager.getRepository(CrmOpportunityEntity).findOne({
-        where: { id: quote.opportunityId },
-      })
       if (opp && opp.stage < CRM_OPPORTUNITY_STAGE.WON) {
         opp.stage = CRM_OPPORTUNITY_STAGE.WON
         await manager.getRepository(CrmOpportunityEntity).save(opp)
@@ -421,31 +426,36 @@ export class OrderSalesOrderService {
 
   /** 执行结案关单：任一前置条件不满足即拒绝并携带逐项清单 */
   async close(id: string, dto: OrderCloseDto, userId: string): Promise<void> {
-    const order = await this.getExists(id)
-    await this.siteScopeService.assertRecordAccess(userId, {
-      siteId: order.siteId,
-      ownerId: order.ownerId,
-      creatorId: order.creator,
+    await this.dataSource.transaction(async (manager) => {
+      const orders = manager.getRepository(OrderSalesOrderEntity)
+      const order = await orders.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } })
+      if (!order)
+        throw businessError(OrderErrorCode.ORDER_NOT_EXISTS.message, { code: OrderErrorCode.ORDER_NOT_EXISTS })
+      await this.siteScopeService.assertRecordAccess(userId, {
+        siteId: order.siteId,
+        ownerId: order.ownerId,
+        creatorId: order.creator,
+      }, manager)
+      if (order.orderStatus !== ORDER_MAIN_STATUS.IN_PROGRESS) {
+        throw businessError('仅进行中的订单允许执行关单', { code: OrderErrorCode.ORDER_STATUS_INVALID })
+      }
+
+      const check = await this.buildCloseCheck(order, manager)
+      if (!check.canClose) {
+        throw businessError(OrderErrorCode.ORDER_CLOSE_CHECK_FAILED.message, {
+          code: OrderErrorCode.ORDER_CLOSE_CHECK_FAILED,
+          data: check.checks,
+        })
+      }
+
+      // 关单检查期间若有收退款或取消，保留新流水并让调用方重查。
+      const result = await orders.update({
+        id, orderStatus: ORDER_MAIN_STATUS.IN_PROGRESS, paidAmount: order.paidAmount, refundedAmount: order.refundedAmount,
+      }, { orderStatus: ORDER_MAIN_STATUS.CLOSED, closedAt: new Date() })
+      if (result.affected !== 1)
+        throw businessError('订单状态或收退款已变动，请重新检查关单条件', { code: OrderErrorCode.ORDER_CLOSE_CHECK_FAILED })
+      this.logger.log(`订单 ${order.orderNo} 结案关单${dto.remark ? `：${dto.remark}` : ''}（操作人 ${userId}）`)
     })
-    if (order.orderStatus !== ORDER_MAIN_STATUS.IN_PROGRESS) {
-      throw businessError('仅进行中的订单允许执行关单', { code: OrderErrorCode.ORDER_STATUS_INVALID })
-    }
-
-    const check = await this.buildCloseCheck(order)
-    if (!check.canClose) {
-      throw businessError(OrderErrorCode.ORDER_CLOSE_CHECK_FAILED.message, {
-        code: OrderErrorCode.ORDER_CLOSE_CHECK_FAILED,
-        data: check.checks,
-      })
-    }
-
-    // 关单检查期间若有收退款或取消，保留新流水并让调用方重查。
-    const result = await this.orderRepo.update({
-      id, orderStatus: ORDER_MAIN_STATUS.IN_PROGRESS, paidAmount: order.paidAmount, refundedAmount: order.refundedAmount,
-    }, { orderStatus: ORDER_MAIN_STATUS.CLOSED, closedAt: new Date() })
-    if (result.affected !== 1)
-      throw businessError('订单状态或收退款已变动，请重新检查关单条件', { code: OrderErrorCode.ORDER_CLOSE_CHECK_FAILED })
-    this.logger.log(`订单 ${order.orderNo} 结案关单${dto.remark ? `：${dto.remark}` : ''}（操作人 ${userId}）`)
   }
 
   // ===== 私有辅助 =====
@@ -493,11 +503,14 @@ export class OrderSalesOrderService {
     const txItemRepo = manager.getRepository(OrderSalesOrderItemEntity)
     const txBatchItemRepo = manager.getRepository(OrderFulfillmentItemEntity)
     const items = await txItemRepo.find({ where: { orderId } })
-    for (const item of items) {
-      const rows = await txBatchItemRepo.find({ where: { orderItemId: item.id } })
-      const delivered = rows.reduce((sum, row) => sum + toNumber(row.shippedQty), 0)
-      item.deliveredQty = toMoneyString(delivered, 4)
-    }
+    const batches = await manager.getRepository(OrderFulfillmentBatchEntity).find({ where: { orderId } })
+    const deliveredIds = batches.filter(batch => batch.status === ORDER_BATCH_STATUS.DELIVERED).map(batch => batch.id)
+    const rows = deliveredIds.length ? await txBatchItemRepo.find({ where: { batchId: In(deliveredIds) } }) : []
+    const totals = new Map<string, number>()
+    for (const row of rows)
+      totals.set(row.orderItemId, (totals.get(row.orderItemId) ?? 0) + toNumber(row.shippedQty))
+    for (const item of items)
+      item.deliveredQty = toMoneyString(totals.get(item.id) ?? 0, 4)
     await txItemRepo.save(items)
 
     const txOrderRepo = manager.getRepository(OrderSalesOrderEntity)
@@ -516,62 +529,70 @@ export class OrderSalesOrderService {
     await txOrderRepo.save(order)
   }
 
-  /** 关单四项前置检查：履约完成或差异核准、应收结清、单证齐备放单、无待批改单 */
-  private async buildCloseCheck(order: OrderSalesOrderEntity): Promise<OrderCloseCheckResultVo> {
-    const [items, approvedChanges, pendingChangeCount, documents, plans] = await Promise.all([
-      this.itemRepo.find({ where: { orderId: order.id } }),
-      this.changeRepo.find({
-        where: { orderId: order.id, approvalStatus: ORDER_CHANGE_APPROVAL_STATUS.APPROVED },
-      }),
-      this.changeRepo.count({
+  /** 关单四项前置检查：履约完成、应收结清、单证齐备放单、无待批改单 */
+  private async buildCloseCheck(order: OrderSalesOrderEntity, manager?: EntityManager): Promise<OrderCloseCheckResultVo> {
+    const changes = manager?.getRepository(OrderChangeRecordEntity) ?? this.changeRepo
+    const [items, pendingChangeCount, documents, approved] = await Promise.all([
+      (manager?.getRepository(OrderSalesOrderItemEntity) ?? this.itemRepo).find({ where: { orderId: order.id } }),
+      changes.count({
         where: { orderId: order.id, approvalStatus: ORDER_CHANGE_APPROVAL_STATUS.PENDING },
       }),
-      this.documentRepo.find({ where: { orderId: order.id } }),
-      this.planRepo.find({ where: { orderId: order.id } }),
+      (manager?.getRepository(OrderDocumentEntity) ?? this.documentRepo).find({ where: { orderId: order.id } }),
+      changes.find({ where: { orderId: order.id, changeType: ORDER_CHANGE_TYPE.AMOUNT_QTY, approvalStatus: ORDER_CHANGE_APPROVAL_STATUS.APPROVED } }),
     ])
 
     const checks: OrderCloseCheckItemVo[] = []
 
-    // 1. 履约完成或差异已核准
+    // 1. 履约完成
     const fullyDelivered = items.length > 0
       && items.every(item => toNumber(item.deliveredQty) + ORDER_QTY_EPSILON >= toNumber(item.orderedQty))
-    const diffApproved = approvedChanges.some(change =>
-      change.changeType === ORDER_CHANGE_TYPE.AMOUNT_QTY || change.changeType === ORDER_CHANGE_TYPE.CANCEL,
-    )
+    const covered = items.length > 0 && items.every((item) => {
+      const missing = Number((Number(item.orderedQty) - Number(item.deliveredQty)).toFixed(4))
+      if (missing <= 0)
+        return true
+      return approved.some((change) => {
+        const lines = change.diffSnapshot?.deliveryShortfalls
+        return change.approvedBy && Array.isArray(lines) && lines.some((line: unknown) => {
+          if (!line || typeof line !== 'object')
+            return false
+          const snapshot = line as Record<string, unknown>
+          return snapshot.orderItemId === item.id && snapshot.orderedQty === Number(item.orderedQty) && snapshot.missingQty === missing
+        })
+      })
+    })
     checks.push({
       key: 'fulfillment',
-      title: '履约完成或差异已核准',
-      passed: fullyDelivered || diffApproved,
-      detail: fullyDelivered
-        ? '全部订单行已完成交付'
-        : diffApproved
-          ? '存在已核准的履约差异改单'
-          : '尚有订单行未完成交付',
-      blockingReason: fullyDelivered || diffApproved
-        ? null
-        : '订单行尚有未交付数量，且无已核准的差异改单',
+      title: '履约完成或逐行差异核准',
+      passed: covered,
+      detail: fullyDelivered ? '全部订单行已完成交付' : covered ? '未交付数量已逐行核准' : '尚有订单行未完成交付',
+      blockingReason: covered ? null : '订单行尚有未交付数量',
     })
 
-    // 2. 应收全额核销或差额已批准结清
+    // 收款计划可以只覆盖定金，按整单净实收核对。
     const netPaid = toNumber(order.paidAmount) - toNumber(order.refundedAmount)
-    const plansSettled = toNumber(order.refundedAmount) === 0 && plans.length > 0
-      && plans.every(plan => plan.status === ORDER_RECEIVABLE_STATUS.SETTLED)
-    const paidUp = toNumber(order.totalBaseAmount) > 0
-      && netPaid + ORDER_QTY_EPSILON >= toNumber(order.totalBaseAmount)
+    // 只认对当前合同金额、币种明确核准的累计减免上限，多张审批不叠加。
+    const waived = approved.reduce((limit, change) => {
+      const diff = change.diffSnapshot
+      if (!change.approvedBy || diff?.baseCurrency !== order.baseCurrency || diff.totalBaseAmount !== Number(order.totalBaseAmount))
+        return limit
+      const amount = diff.waivedBaseAmount
+      return typeof amount === 'number' && amount > 0 && amount <= Number(order.totalBaseAmount) && Number(amount.toFixed(2)) === amount
+        ? Math.max(limit, amount)
+        : limit
+    }, 0)
+    const paidUp = netPaid + waived + ORDER_QTY_EPSILON >= toNumber(order.totalBaseAmount)
     const shortfall = Math.max(
       0,
-      Number((toNumber(order.totalBaseAmount) - netPaid).toFixed(2)),
+      Number((toNumber(order.totalBaseAmount) - netPaid - waived).toFixed(2)),
     )
     checks.push({
       key: 'payment',
-      title: '应收全额核销或差额已批准结清',
-      passed: plansSettled || paidUp,
-      detail: plansSettled
-        ? '全部应收节点已结清'
-        : paidUp
-          ? '净实收已覆盖订单本位币金额'
-          : `净实收 ${netPaid.toFixed(2)} ${order.baseCurrency}，缺口 ${shortfall.toFixed(2)}`,
-      blockingReason: plansSettled || paidUp
+      title: '净实收与核准减免覆盖订单金额',
+      passed: paidUp,
+      detail: paidUp
+        ? `净实收与已核准减免 ${waived.toFixed(2)} ${order.baseCurrency} 已覆盖订单金额`
+        : `净实收 ${netPaid.toFixed(2)} ${order.baseCurrency}，缺口 ${shortfall.toFixed(2)}`,
+      blockingReason: paidUp
         ? null
         : `尚有应收未核销，缺口 ${shortfall.toFixed(2)} ${order.baseCurrency}`,
     })

@@ -87,11 +87,11 @@
           {{ row.currency }} {{ Number(row.totalAmount || 0).toFixed(2) }}
         </template>
         <template #estimatedMarginRate="{ row }">
-          {{ row.estimatedMarginRate == null ? '-' : `${Number(row.estimatedMarginRate).toFixed(2)}%` }}
+          {{ row.estimatedMarginRate == null ? '-' : `${(Number(row.estimatedMarginRate) * 100).toFixed(2)}%` }}
         </template>
         <template #status="{ row }">
           <el-tag :type="getQuoteStatusMeta(row.status).tagType" size="small">
-            {{ getQuoteStatusMeta(row.status).label }}
+            {{ row.mailMessageId && !row.frozenAt ? '待核查投递' : getQuoteStatusMeta(row.status).label }}
           </el-tag>
           <el-tag
             v-if="row.latestConfirmation?.reviewStatus === 1"
@@ -110,11 +110,13 @@
             v-hasPermi="'order:quote:update'"
             link
             type="primary"
+            :disabled="!!row.mailMessageId && !row.frozenAt"
             @click="openEdit(row)"
           >
-            {{ isQuoteFrozen(row.status) ? '派生新版' : '编辑' }}
+            {{ row.status !== ORDER_QUOTE_STATUS.DRAFT ? '派生新版' : '编辑' }}
           </el-button>
           <el-button
+            v-if="!isQuoteFrozen(row.status) && !row.mailMessageId"
             v-hasPermi="'order:quote:update'"
             link
             type="primary"
@@ -131,7 +133,7 @@
             预览PDF
           </el-button>
           <el-button
-            v-if="canSubmitQuoteApproval(row.status)"
+            v-if="!row.mailMessageId && canSubmitQuoteApproval(row.status)"
             v-hasPermi="'order:quote:update'"
             link
             type="warning"
@@ -149,7 +151,7 @@
             主管审批
           </el-button>
           <el-button
-            v-if="canSendQuote(row.status)"
+            v-if="!row.mailMessageId && canSendQuote(row.status)"
             v-hasPermi="'order:quote:send'"
             link
             type="success"
@@ -226,6 +228,7 @@ import type { CrmOpportunityVO } from '@/api/crm/account'
 import { getOpportunityPageApi } from '@/api/crm/account'
 import type { OrderQuoteStatus, OrderQuoteVO } from '@/api/order/quote'
 import {
+  ORDER_QUOTE_STATUS,
   ORDER_QUOTE_STATUS_OPTIONS,
   canApproveQuote,
   canConvertQuoteToOrder,

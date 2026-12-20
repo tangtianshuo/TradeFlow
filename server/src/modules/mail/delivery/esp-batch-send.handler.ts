@@ -6,12 +6,12 @@
  */
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import { In } from 'typeorm'
 import type { Repository } from 'typeorm'
 
 import { CredentialsCryptoService } from '../../../common/crypto/credentials-crypto.service'
 import type { OutboxTaskEntity } from '../../../worker/entities/outbox-task.entity'
 import type { OutboxTaskHandler, OutboxTaskOutcome } from '../../../worker/worker-handler.registry'
+import { completeCampaign } from '../campaign/complete-campaign'
 import { MailCampaignRecipientEntity } from '../entities/mail-campaign-recipient.entity'
 import { MailCampaignSendEntity } from '../entities/mail-campaign-send.entity'
 import { MailEspChannelEntity } from '../entities/mail-esp-channel.entity'
@@ -79,8 +79,11 @@ export class MailEspBatchSendHandler implements OutboxTaskHandler {
     if (suppressed) {
       recipient.status = MAIL_CAMPAIGN_RECIPIENT_STATUS.SKIPPED_SUPPRESSED
       recipient.lastEventAt = new Date()
-      await this.recipientRepo.save(recipient)
-      await this.campaignRepo.increment({ id: campaign.id }, 'suppressedCount', 1)
+      await this.campaignRepo.manager.transaction(async (manager) => {
+        await manager.getRepository(MailCampaignRecipientEntity).save(recipient)
+        await manager.getRepository(MailCampaignSendEntity).increment({ id: campaign.id }, 'suppressedCount', 1)
+        await completeCampaign(manager, campaign.id)
+      })
       return {
         outcome: 'succeeded',
         result: { suppressed: true, email: recipient.email, reasonType: suppressed.reasonType },
@@ -89,8 +92,7 @@ export class MailEspBatchSendHandler implements OutboxTaskHandler {
 
     // 首个任务触发时将批次置为投递中
     if (campaign.status === MAIL_CAMPAIGN_STATUS.QUEUED) {
-      campaign.status = MAIL_CAMPAIGN_STATUS.SENDING
-      await this.campaignRepo.save(campaign)
+      await this.campaignRepo.update({ id: campaign.id, status: MAIL_CAMPAIGN_STATUS.QUEUED }, { status: MAIL_CAMPAIGN_STATUS.SENDING })
     }
 
     const apiKeyPlain = this.credentialsCryptoService.decrypt(channel.apiKeyEncrypted)
@@ -109,11 +111,17 @@ export class MailEspBatchSendHandler implements OutboxTaskHandler {
     recipient.status = MAIL_CAMPAIGN_RECIPIENT_STATUS.SENT_TO_ESP
     recipient.espMessageId = sendResult.espMessageId
     recipient.lastEventAt = new Date()
-    await this.recipientRepo.save(recipient)
-    await this.campaignRepo.increment({ id: campaign.id }, 'sentCount', 1)
-
-    // 全部收件人到达终态后批次完成
-    await this.tryCompleteCampaign(campaign.id)
+    await this.campaignRepo.manager.transaction(async (manager) => {
+      const recipients = manager.getRepository(MailCampaignRecipientEntity)
+      const current = await recipients.findOne({ where: { id: recipient.id }, lock: { mode: 'pessimistic_write' } })
+      if (!current || current.espMessageId)
+        return
+      if (current.status !== MAIL_CAMPAIGN_RECIPIENT_STATUS.PENDING)
+        recipient.status = current.status
+      await recipients.save(recipient)
+      await manager.getRepository(MailCampaignSendEntity).increment({ id: campaign.id }, 'sentCount', 1)
+      await completeCampaign(manager, campaign.id)
+    })
 
     return {
       outcome: 'succeeded',
@@ -123,27 +131,6 @@ export class MailEspBatchSendHandler implements OutboxTaskHandler {
         recipientId: recipient.id,
         espMessageId: sendResult.espMessageId,
       },
-    }
-  }
-
-  /** 无待完成收件人（待发/已交 ESP）时将投递中批次置为已完成 */
-  private async tryCompleteCampaign(campaignId: string): Promise<void> {
-    const pendingCount = await this.recipientRepo.count({
-      where: {
-        sendId: campaignId,
-        status: In([
-          MAIL_CAMPAIGN_RECIPIENT_STATUS.PENDING,
-          MAIL_CAMPAIGN_RECIPIENT_STATUS.SENT_TO_ESP,
-        ]),
-      },
-    })
-    if (pendingCount > 0)
-      return
-
-    const campaign = await this.campaignRepo.findOne({ where: { id: campaignId } })
-    if (campaign?.status === MAIL_CAMPAIGN_STATUS.SENDING) {
-      campaign.status = MAIL_CAMPAIGN_STATUS.COMPLETED
-      await this.campaignRepo.save(campaign)
     }
   }
 }

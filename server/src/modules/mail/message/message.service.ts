@@ -9,6 +9,7 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
 import { DataSource, In } from 'typeorm'
 import type { EntityManager, Repository } from 'typeorm'
 
+import { saveDelivery } from '../delivery/quote-delivery'
 import type {
   MailAttachmentVo,
   MailMessageVo,
@@ -233,7 +234,7 @@ export class MailMessageService {
     const sanitizedHtml = sanitizeMailHtml(dto.bodyHtml) ?? ''
 
     const saved = await this.dataSource.transaction(async (manager) => {
-      const thread = await this.resolveThreadForSend(manager, dto, operatorId, now)
+      const thread = await this.resolveThreadForSend(manager, dto, operatorId, now, mailboxId)
 
       const message = await manager.getRepository(MailMessageEntity).save(
         manager.getRepository(MailMessageEntity).create({
@@ -295,7 +296,8 @@ export class MailMessageService {
   /** 撤销排队中的邮件（设计文档 §3.3：QUEUED → CANCELLED，同时取消 Outbox 任务） */
   async cancel(id: string, userId: string): Promise<void> {
     const message = await this.getMessageForOperator(id, userId)
-    if (message.deliveryStatus !== MAIL_DELIVERY_STATUS.QUEUED) {
+    const previous = message.deliveryStatus
+    if (previous !== MAIL_DELIVERY_STATUS.QUEUED && previous !== MAIL_DELIVERY_STATUS.FAILED) {
       throw businessError(MailErrorCode.MESSAGE_CANCEL_FORBIDDEN.message, {
         code: MailErrorCode.MESSAGE_CANCEL_FORBIDDEN,
       })
@@ -303,7 +305,7 @@ export class MailMessageService {
 
     message.deliveryStatus = MAIL_DELIVERY_STATUS.CANCELLED
     message.updater = userId
-    await this.messageRepo.save(message)
+    await saveDelivery(this.messageRepo, message, previous)
 
     const outboxTaskId = typeof message.routingEvidence?.outboxTaskId === 'string'
       ? message.routingEvidence.outboxTaskId
@@ -329,7 +331,7 @@ export class MailMessageService {
         unknownResolution: { resolution: dto.resolution, note: dto.note, resolvedBy: userId, resolvedAt: now.toISOString() },
       }
       message.updater = userId
-      await this.messageRepo.save(message)
+      await saveDelivery(this.messageRepo, message, MAIL_DELIVERY_STATUS.UNKNOWN, now)
       return
     }
 
@@ -342,25 +344,28 @@ export class MailMessageService {
       ? message.routingEvidence.outboxTaskId
       : null
 
-    message.deliveryStatus = MAIL_DELIVERY_STATUS.QUEUED
-    message.routingEvidence = {
-      ...message.routingEvidence,
-      replayNo: nextReplayNo,
-      unknownResolution: { resolution: dto.resolution, note: dto.note, resolvedBy: userId, resolvedAt: now.toISOString() },
-    }
-    message.updater = userId
-    await this.messageRepo.save(message)
-
+    await this.dataSource.transaction(async (manager) => {
+      const messages = manager.getRepository(MailMessageEntity)
+      const locked = await messages.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } })
+      if (locked?.deliveryStatus !== MAIL_DELIVERY_STATUS.UNKNOWN || locked.routingEvidence.replayNo !== message.routingEvidence.replayNo)
+        throw businessError(MailErrorCode.MESSAGE_UNKNOWN_STATUS_INVALID.message, { code: MailErrorCode.MESSAGE_UNKNOWN_STATUS_INVALID })
+      const { task } = await this.outboxService.enqueue({
+        taskType: MAIL_OUTBOX_TASKS.SMTP_SEND,
+        idempotencyKey: `mail:smtp:${message.id}:v${nextReplayNo}`,
+        connectionKey: `mailbox:${message.mailboxId}`,
+        isOutbound: true,
+        payload: { mailMessageId: message.id, replayNo: nextReplayNo },
+      }, manager)
+      locked.deliveryStatus = MAIL_DELIVERY_STATUS.QUEUED
+      locked.routingEvidence = {
+        ...locked.routingEvidence, replayNo: nextReplayNo, outboxTaskId: task.id,
+        unknownResolution: { resolution: dto.resolution, note: dto.note, resolvedBy: userId, resolvedAt: now.toISOString() },
+      }
+      locked.updater = userId
+      await messages.save(locked)
+    })
     if (outboxTaskId)
       await this.outboxService.cancelTask(outboxTaskId, `UNKNOWN 已人工判定未发出并重放 [${userId}]`)
-
-    await this.outboxService.enqueue({
-      taskType: MAIL_OUTBOX_TASKS.SMTP_SEND,
-      idempotencyKey: `mail:smtp:${message.id}:v${nextReplayNo}`,
-      connectionKey: `mailbox:${message.mailboxId}`,
-      isOutbound: true,
-      payload: { mailMessageId: message.id, replayNo: nextReplayNo },
-    })
   }
 
   /** 待归站与 Sent 待确认队列分页 */
@@ -590,6 +595,8 @@ export class MailMessageService {
   /** 按回复链路归并线程：严格 In-Reply-To → References 链 → 兜底新建（供收信管线与发信共用） */
   async findThreadIdByReplyChain(
     manager: EntityManager | null,
+    mailboxId: string,
+    siteId: string,
     inReplyTo: string | null,
     referencesIds: string[],
   ): Promise<string | null> {
@@ -601,7 +608,7 @@ export class MailMessageService {
 
     for (const candidate of candidates) {
       const hit = await repo.findOne({
-        where: { rfcMessageId: candidate },
+        where: { mailboxId, siteId, rfcMessageId: candidate },
         select: { id: true, threadId: true },
       })
       if (hit)
@@ -634,28 +641,27 @@ export class MailMessageService {
     dto: MailSendMessageDto,
     operatorId: string,
     now: Date,
+    mailboxId: string,
   ): Promise<MailThreadEntity> {
     const threadRepo = manager.getRepository(MailThreadEntity)
 
     if (dto.threadId) {
-      const thread = await threadRepo.findOne({ where: { id: dto.threadId } })
+      const thread = await threadRepo.findOne({ where: { id: dto.threadId, siteId: dto.siteId } })
       if (!thread) {
         throw businessError(MailErrorCode.MESSAGE_NOT_EXISTS.message, {
           code: MailErrorCode.MESSAGE_NOT_EXISTS,
         })
       }
+      await this.assertThreadAccess(thread, operatorId)
       return thread
     }
 
-    if (dto.inReplyTo?.trim()) {
-      const hitMessage = await manager.getRepository(MailMessageEntity).findOne({
-        where: { rfcMessageId: dto.inReplyTo.trim() },
-        select: { id: true, threadId: true },
-      })
-      if (hitMessage) {
-        const thread = await threadRepo.findOne({ where: { id: hitMessage.threadId } })
-        if (thread)
-          return thread
+    const replyId = await this.findThreadIdByReplyChain(manager, mailboxId, dto.siteId, dto.inReplyTo ?? null, [])
+    if (replyId) {
+      const thread = await threadRepo.findOne({ where: { id: replyId, siteId: dto.siteId } })
+      if (thread) {
+        await this.assertThreadAccess(thread, operatorId)
+        return thread
       }
     }
 

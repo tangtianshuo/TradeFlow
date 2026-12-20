@@ -122,6 +122,22 @@ export class CrmLifecycleService {
     private readonly orderLookupRegistry: CrmOrderLookupRegistry,
   ) {}
 
+  async requestDeliveryAccount(sourceOrderId: string, batchId: string | null, siteId: string, ownerId: string) {
+    const title = `补录企业并跟进交付回访：订单 ${sourceOrderId}，批次 ${batchId ?? '整单'}`
+    return this.dataSource.transaction(async (manager) => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [title])
+      const todos = manager.getRepository(CrmTodoEntity)
+      const existing = await todos.findOne({ where: { siteId, title, todoType: CRM_TODO_TYPE.AFTER_SALES } })
+      if (existing)
+        return existing.id
+      const todo = await todos.save(todos.create({
+        siteId, assigneeId: ownerId, title, todoType: CRM_TODO_TYPE.AFTER_SALES,
+        dueAt: new Date(Date.now() + 48 * 3600000), status: CRM_TODO_STATUS.PENDING,
+      }))
+      return todo.id
+    })
+  }
+
   /**
    * 交付触发幂等创建售后回访任务：
    * 按 (sourceOrderId, fulfillmentBatchId, taskType) 唯一去重，重复投递直接返回既有任务。

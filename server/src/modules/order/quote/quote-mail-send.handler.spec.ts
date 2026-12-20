@@ -30,7 +30,7 @@ function buildTask(payload: Record<string, unknown>): OutboxTaskEntity {
   task.id = 'mail-task-1'
   task.taskType = 'order.quote.mail_send'
   task.idempotencyKey = 'order:quote:mail:quote-1:20261213T0800'
-  task.payload = payload
+  task.payload = { pdfStorageKey: 'private/order/quotes/site-1/quote-1/quote.pdf', ...payload }
   task.isOutbound = true
   return task
 }
@@ -53,6 +53,7 @@ describe('OrderQuoteMailSendHandler', () => {
       checkSuppression: jest.fn(() => Promise.resolve({ suppressed: false } as never)),
       enqueueOneToOneMail: enqueueOneToOneMail,
     })
+    Object.assign(quoteRepo, { manager: { transaction: (run: (manager: unknown) => unknown) => run({ getRepository: () => quoteRepo }) } })
     handler = new OrderQuoteMailSendHandler(
       quoteRepo as unknown as Repository<OrderQuoteEntity>,
       registry,
@@ -77,15 +78,22 @@ describe('OrderQuoteMailSendHandler', () => {
     expect(enqueueOneToOneMail).not.toHaveBeenCalled()
   })
 
-  it('PDF 未生成时应抛错交由 Outbox 退避，而非发出无附件邮件', async () => {
-    quoteRepo.findOne.mockResolvedValueOnce(makeQuote({ pdfStorageKey: null }))
-
-    await expect(handler.handle(buildTask({ quoteId: 'quote-1', recipientEmail: 'buyer@example.com' })))
-      .rejects.toThrow('PDF')
+  it('排队后附件或版本已被替代时不投递', async () => {
+    quoteRepo.findOne.mockResolvedValueOnce(makeQuote({ status: ORDER_QUOTE_STATUS.SUPERSEDED }))
+    await handler.handle(buildTask({ quoteId: 'quote-1', recipientEmail: 'buyer@example.com' }))
+    quoteRepo.findOne.mockResolvedValueOnce(makeQuote({ pdfStorageKey: 'new.pdf' }))
+    await handler.handle(buildTask({ quoteId: 'quote-1', recipientEmail: 'buyer@example.com' }))
     expect(enqueueOneToOneMail).not.toHaveBeenCalled()
   })
 
-  it('投递成功后应冻结版本并绑定邮件发送证据与附件', async () => {
+  it('报价编辑清除附件后旧任务失效，不允许重试时附上新文件', async () => {
+    quoteRepo.findOne.mockResolvedValueOnce(makeQuote({ pdfStorageKey: null }))
+    const outcome = await handler.handle(buildTask({ quoteId: 'quote-1', recipientEmail: 'buyer@example.com' }))
+    expect(outcome).toMatchObject({ outcome: 'succeeded', result: { skipped: true } })
+    expect(enqueueOneToOneMail).not.toHaveBeenCalled()
+  })
+
+  it('排队只绑定邮件与附件，等待 SMTP 接受', async () => {
     const quote = makeQuote()
     quoteRepo.findOne.mockResolvedValueOnce(quote)
 
@@ -104,11 +112,11 @@ describe('OrderQuoteMailSendHandler', () => {
       attachmentStorageKey: 'private/order/quotes/site-1/quote-1/quote.pdf',
       attachmentFileName: 'Quotation-QT-20261213-000001-v2.pdf',
       siteId: 'site-1',
-    }))
+    }), expect.anything())
     expect(quote.mailMessageId).toBe('mail-1')
-    expect(quote.status).toBe(ORDER_QUOTE_STATUS.SENT)
-    expect(quote.sentAt).toBeInstanceOf(Date)
-    expect(quote.frozenAt).toBeInstanceOf(Date)
+    expect(quote.status).toBe(ORDER_QUOTE_STATUS.READY_TO_SEND)
+    expect(quote.sentAt).toBeFalsy()
+    expect(quote.frozenAt).toBeNull()
   })
 
   it('Mail 端口投递失败应抛错退避，版本保持未冻结', async () => {

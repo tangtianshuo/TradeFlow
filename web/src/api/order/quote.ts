@@ -320,6 +320,9 @@ export interface OrderConfirmationReviewData {
 }
 
 export interface ConvertQuoteToOrderData {
+  baseCurrency?: string
+  fxRate?: number
+  rateBasisNote?: string
   sourceQuoteId: string
   merchandiserId?: string
   financeId?: string

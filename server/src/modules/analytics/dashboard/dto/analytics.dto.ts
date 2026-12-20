@@ -175,6 +175,10 @@ export interface AnalyticsSnapshotRebuildResultVo {
 // ===== 入参 DTO =====
 
 export class AnalyticsQueryDto {
+  @IsOptional()
+  @Matches(/^[A-Z]{3}$/)
+  reportCurrency?: string
+
   @ApiPropertyOptional({ description: '开始日期（含，YYYY-MM-DD，按统计时区切日）', example: '2026-12-01' })
   @IsOptional()
   @Matches(DATE_PATTERN, { message: '开始日期必须为 YYYY-MM-DD 格式' })
@@ -223,6 +227,10 @@ export class AnalyticsQueryDto {
 }
 
 export class AnalyticsDrilldownDto extends PageParamDto {
+  @IsOptional()
+  @Matches(/^[A-Z]{3}$/)
+  reportCurrency?: string
+
   @ApiPropertyOptional({ description: '下钻指标标识（ANALYTICS_DRILLDOWN_METRIC 取值）' })
   @IsString({ message: '下钻指标标识必须为字符串' })
   @IsNotEmpty({ message: '下钻指标标识不能为空' })

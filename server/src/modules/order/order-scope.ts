@@ -9,7 +9,7 @@ import type { ObjectLiteral, SelectQueryBuilder } from 'typeorm'
 import type { DataScopeContext } from '../system/scope/site-scope.service'
 import { DATA_SCOPE_SELF, DATA_SCOPE_SITE, DATA_SCOPE_TEAM } from '../system/system.constants'
 
-export function applyOrderScope<T extends ObjectLiteral>(qb: SelectQueryBuilder<T>, scope: DataScopeContext): void {
+export function applyOrderScope<T extends ObjectLiteral>(qb: SelectQueryBuilder<T>, scope: DataScopeContext, siteColumn = `${qb.alias}.siteId`): void {
   if (!scope.hasValidScope) {
     qb.andWhere('1 = 0')
     return
@@ -24,7 +24,7 @@ export function applyOrderScope<T extends ObjectLiteral>(qb: SelectQueryBuilder<
         qb.andWhere('1 = 0')
         return
       }
-      qb.andWhere(`${alias}.siteId IN (:...allowedSites)`, { allowedSites: scope.allowedSiteIds })
+      qb.andWhere(`${siteColumn} IN (:...allowedSites)`, { allowedSites: scope.allowedSiteIds })
     }
   }
   if (scope.effectiveScope === DATA_SCOPE_SITE)

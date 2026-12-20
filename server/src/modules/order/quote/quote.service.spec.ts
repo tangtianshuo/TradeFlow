@@ -145,9 +145,10 @@ function buildHarness() {
   }
 
   const txQuoteRepo = {
+
     create: jest.fn((data: Partial<OrderQuoteEntity>) => Object.assign(new OrderQuoteEntity(), data)),
     save: jest.fn((entity: unknown) => Promise.resolve(entity as OrderQuoteEntity)),
-    findOne: jest.fn<() => Promise<unknown>>(),
+    findOne: quoteRepo.findOne,
   }
   const txItemRepo = {
     create: jest.fn((data: Partial<OrderQuoteItemEntity>) => Object.assign(new OrderQuoteItemEntity(), data)),
@@ -389,6 +390,33 @@ describe('OrderQuoteService 异常审批与发送冻结', () => {
     h = buildHarness()
   })
 
+  it.each(['MAIL', 'OFFLINE'] as const)('%s 按当前版本毛利率拦截，不复用历史审批', async (channel) => {
+    const draft = buildQuote({ estimatedMarginRate: '0.1499', pdfStorageKey: 'draft.pdf' })
+    h.quoteRepo.findOne.mockResolvedValue(draft)
+    h.approvalRepo.findOne.mockResolvedValue({ status: ORDER_QUOTE_APPROVAL_STATUS.APPROVED })
+    h.mailPortRegistry.hasPort.mockReturnValue(true)
+    await expect(h.service.send(QUOTE_ID, { channel, recipientEmail: 'buyer@example.com' }, USER_ID)).rejects.toMatchObject({
+      code: OrderErrorCode.QUOTE_APPROVAL_REQUIRED.code,
+    })
+    expect(h.outboxService.enqueue).not.toHaveBeenCalled()
+    draft.estimatedMarginRate = '0.1500'
+    await h.service.send(QUOTE_ID, { channel, recipientEmail: 'buyer@example.com' }, USER_ID)
+    expect(h.outboxService.enqueue).toHaveBeenCalledTimes(channel === 'MAIL' ? 1 : 0)
+  })
+
+  it('修改草稿清除附件，送审后须派生，冻结 PDF 不允许覆盖', async () => {
+    const draft = buildQuote({ pdfStorageKey: 'draft.pdf', pdfSha256: 'old' })
+    h.quoteRepo.findOne.mockResolvedValue(draft)
+    await h.service.update(QUOTE_ID, buildSaveDto(), USER_ID)
+    expect(draft.pdfStorageKey).toBeNull()
+    expect(draft.pdfSha256).toBeNull()
+    draft.status = ORDER_QUOTE_STATUS.READY_TO_SEND
+    await expect(h.service.update(QUOTE_ID, buildSaveDto(), USER_ID)).rejects.toThrow()
+    draft.status = ORDER_QUOTE_STATUS.SENT
+    await expect(h.service.generatePdf(QUOTE_ID, {}, USER_ID)).rejects.toThrow()
+    expect(h.storageService.putObject).not.toHaveBeenCalled()
+  })
+
   it('低毛利率草稿未经审批直接发送时抛审批必要错误', async () => {
     const draft = buildQuote({ estimatedMarginRate: '0.0800' })
     h.quoteRepo.findOne.mockResolvedValue(draft)
@@ -401,7 +429,7 @@ describe('OrderQuoteService 异常审批与发送冻结', () => {
   })
 
   it('审批通过的草稿发送成功：状态置已正式发出并冻结（无 PDF 时先补生成）', async () => {
-    const draft = buildQuote({ estimatedMarginRate: '0.0800' })
+    const draft = buildQuote({ status: ORDER_QUOTE_STATUS.READY_TO_SEND, estimatedMarginRate: '0.0800' })
     h.quoteRepo.findOne.mockResolvedValue(draft)
     h.approvalRepo.findOne.mockResolvedValue({ id: 'ap-1', status: ORDER_QUOTE_APPROVAL_STATUS.APPROVED })
 

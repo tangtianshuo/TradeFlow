@@ -224,6 +224,18 @@
       <el-form-item label="来源报价">
         <span>{{ activeQuote?.quoteGroupNo }} v{{ activeQuote?.versionNo }} ({{ activeQuote?.currency }} {{ activeQuote?.totalAmount }})</span>
       </el-form-item>
+      <el-form-item label="本位币" required>
+        <el-input v-model="convertForm.baseCurrency" maxlength="3" placeholder="如 USD" />
+      </el-form-item>
+      <template v-if="convertForm.baseCurrency.trim().toUpperCase() !== activeQuote?.currency">
+        <el-form-item label="锁定汇率" required>
+          <el-input-number v-model="convertForm.fxRate" :precision="6" :min="0.000001" :controls="false" />
+          <span>每 1 {{ activeQuote?.currency }} 折合的 {{ convertForm.baseCurrency.toUpperCase() }} 金额</span>
+        </el-form-item>
+        <el-form-item label="汇率依据">
+          <el-input v-model="convertForm.rateBasisNote" maxlength="200" placeholder="汇率日期及来源" />
+        </el-form-item>
+      </template>
       <el-form-item label="指派跟单">
         <el-select
           v-model="convertForm.merchandiserId"
@@ -353,6 +365,9 @@ const reviewForm = reactive({
 
 const convertVisible = ref(false)
 const convertForm = reactive({
+  baseCurrency: 'USD',
+  fxRate: undefined as number | undefined,
+  rateBasisNote: '',
   merchandiserId: undefined as string | undefined,
   financeId: undefined as string | undefined,
   releaseGateMode: ORDER_RELEASE_GATE_MODE.FULL_PAYMENT as number,
@@ -554,6 +569,9 @@ async function submitConfirmation(): Promise<void> {
 
 function openConvert(quote: OrderQuoteVO): void {
   activeQuote.value = quote
+  convertForm.baseCurrency = 'USD'
+  convertForm.fxRate = undefined
+  convertForm.rateBasisNote = ''
   convertForm.merchandiserId = undefined
   convertForm.financeId = undefined
   convertForm.releaseGateMode = ORDER_RELEASE_GATE_MODE.FULL_PAYMENT
@@ -567,7 +585,16 @@ async function submitConvert(): Promise<void> {
   }
   submitting.value = true
   try {
+    const baseCurrency = convertForm.baseCurrency.trim().toUpperCase()
+    const crossCurrency = baseCurrency !== activeQuote.value.currency
+    if (!/^[A-Z]{3}$/.test(baseCurrency) || (crossCurrency && !(Number(convertForm.fxRate) > 0))) {
+      ElMessage.warning('请输入三位本位币代码，跨币种转单须填写正汇率')
+      return
+    }
     const result = await convertQuoteToOrderApi({
+      baseCurrency,
+      fxRate: crossCurrency ? convertForm.fxRate : undefined,
+      rateBasisNote: crossCurrency ? convertForm.rateBasisNote.trim() || undefined : undefined,
       sourceQuoteId: activeQuote.value.id,
       merchandiserId: convertForm.merchandiserId,
       financeId: convertForm.financeId,

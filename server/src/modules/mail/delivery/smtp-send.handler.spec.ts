@@ -163,6 +163,7 @@ describe('品牌发信处理器', () => {
     expect(succeededResult(outcome).status).toBe('SMTP_ACCEPTED')
     const saved = saveSpy.mock.calls[0]?.[0]
     expect(saved.deliveryStatus).toBe(MAIL_DELIVERY_STATUS.SMTP_ACCEPTED)
+    expect(saved.rfcMessageId).toBe('<smtp-1@brand.com>')
     expect(saved.routingEvidence.smtpMessageId).toBe('<smtp-1@brand.com>')
   })
 

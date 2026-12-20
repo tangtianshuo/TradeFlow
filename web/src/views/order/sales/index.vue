@@ -121,7 +121,7 @@
           {{ row.baseCurrency }} {{ Number(row.totalBaseAmount || 0).toFixed(2) }}
         </template>
         <template #paidAmount="{ row }">
-          {{ row.currency }} {{ Number((row.paidAmount || 0) - (row.refundedAmount || 0)).toFixed(2) }}
+          {{ row.baseCurrency }} {{ Number((row.paidAmount || 0) - (row.refundedAmount || 0)).toFixed(2) }}
         </template>
         <template #grossProfit="{ row }">
           {{ formatNullableMoney(row.grossProfitBaseAmount, row.baseCurrency) }}

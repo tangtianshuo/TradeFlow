@@ -30,6 +30,17 @@
             />
           </el-select>
         </el-form-item>
+        <el-form-item label="资金币种">
+          <el-select
+            v-model="filterForm.reportCurrency"
+            filterable
+            allow-create
+            default-first-option
+            style="width: 110px"
+          >
+            <el-option v-for="code in ['USD', 'CNY', 'EUR', 'GBP', 'JPY', 'HKD']" :key="code" :value="code" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="授权站点">
           <el-select
             v-model="filterForm.siteIds"
@@ -315,7 +326,7 @@
                 右栏：GSC 自然搜索页面聚合表现
               </h4>
               <el-tag size="small" type="warning">
-                独立搜索口径 · 严禁混算
+                按授权站点统计，不区分负责人
               </el-tag>
             </div>
             <N1Table
@@ -337,7 +348,7 @@
       <div class="panel-header">
         <div>
           <h3 class="panel-title">
-            三、履约与资金毛利（本位币：{{ finance?.baseCurrency || '-' }}）
+            三、履约与资金毛利（订单按本位币，应收按计划币种筛选：{{ finance?.baseCurrency || '-' }}）
           </h3>
           <span class="panel-sub">历史订单与核销锁定下单/入账汇率不可变；同步标明标准 SKU 与 OEM 非标占比</span>
         </div>
@@ -684,6 +695,7 @@ const lifecycle = ref<AnalyticsLifecycleVO | null>(null)
 const filterForm = reactive({
   dateRange: [] as string[],
   timezone: 'Asia/Shanghai',
+  reportCurrency: 'USD',
   siteIds: [] as string[],
 })
 
@@ -726,6 +738,7 @@ function buildQueryParams(): AnalyticsQueryParam {
     startDate: filterForm.dateRange[0] || undefined,
     endDate: filterForm.dateRange[1] || undefined,
     timezone: filterForm.timezone,
+    reportCurrency: filterForm.reportCurrency.trim().toUpperCase(),
     siteIds: filterForm.siteIds.length > 0 ? filterForm.siteIds : undefined,
   }
 }
@@ -763,6 +776,7 @@ async function loadAllPanels(): Promise<void> {
 function handleReset(): void {
   initDefaultDates()
   filterForm.timezone = 'Asia/Shanghai'
+  filterForm.reportCurrency = 'USD'
   filterForm.siteIds = []
   loadAllPanels()
 }

@@ -193,7 +193,7 @@ export class MailInboundService {
     })
 
     // 3. Sent 文件夹有限归档（ADR-06）：命中既有业务线程或 CRM 已知联系人才归档正文
-    const replyChainThreadId = await this.findThreadIdByReplyChain(parsed.inReplyTo, parsed.referencesIds)
+    const replyChainThreadId = await this.findThreadIdByReplyChain(mailbox.id, parsed.inReplyTo, parsed.referencesIds)
     if (isSentFolder) {
       const knownContact = await this.findKnownContact([...parsed.toAddresses, ...parsed.ccAddresses])
       if (!replyChainThreadId && !knownContact) {
@@ -300,7 +300,7 @@ export class MailInboundService {
 
       // NDR 退信联动：定位被退的出站消息置 BOUNCED，并将失败地址写入抑制名单
       if (classification.messageKind === MAIL_MESSAGE_KIND.NDR_BOUNCE) {
-        await this.linkBounceToOutbound(manager, parsed)
+        await this.linkBounceToOutbound(manager, mailbox.id, parsed)
       }
 
       return message.id
@@ -416,7 +416,7 @@ export class MailInboundService {
   }
 
   /** NDR 退信联动：按 In-Reply-To/References 定位出站消息置 BOUNCED，并抑制其收件地址 */
-  private async linkBounceToOutbound(manager: EntityManager, parsed: ParsedImapMessage): Promise<void> {
+  private async linkBounceToOutbound(manager: EntityManager, mailboxId: string, parsed: ParsedImapMessage): Promise<void> {
     const txMessageRepo = manager.getRepository(MailMessageEntity)
 
     const candidates = [parsed.inReplyTo, ...parsed.referencesIds]
@@ -425,6 +425,7 @@ export class MailInboundService {
     for (const candidate of candidates) {
       outbound = await txMessageRepo.findOne({
         where: {
+          mailboxId,
           rfcMessageId: candidate,
           direction: MAIL_DIRECTION.CRM_OUTBOUND,
         },
@@ -504,13 +505,14 @@ export class MailInboundService {
   }
 
   private async findThreadIdByReplyChain(
+    mailboxId: string,
     inReplyTo: string | null,
     referencesIds: string[],
   ): Promise<string | null> {
     const candidates = [inReplyTo, ...referencesIds].filter((item): item is string => Boolean(item))
     for (const candidate of candidates) {
       const hit = await this.messageRepo.findOne({
-        where: { rfcMessageId: candidate },
+        where: { mailboxId, rfcMessageId: candidate },
         select: { id: true, threadId: true },
       })
       if (hit)

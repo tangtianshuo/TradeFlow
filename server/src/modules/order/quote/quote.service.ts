@@ -6,7 +6,7 @@
  */
 import { Injectable, Inject, Logger } from '@nestjs/common'
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { In } from 'typeorm'
 import type { DataSource, EntityManager, Repository } from 'typeorm'
 
@@ -244,10 +244,11 @@ export class OrderQuoteService {
   async update(id: string, dto: QuoteSaveDto, userId: string): Promise<OrderQuoteVo> {
     const quote = await this.getExists(id)
     await this.assertRecordAccess(userId, quote)
+    await this.siteScopeService.assertSiteAccess(userId, dto.siteId)
     await this.assertAccountExists(dto.accountId)
 
     const deriveNewVersion = dto.createNewVersion === true
-    if (!deriveNewVersion && isQuoteVersionFrozen(quote.status)) {
+    if (!deriveNewVersion && quote.status !== ORDER_QUOTE_STATUS.DRAFT) {
       throw businessError(OrderErrorCode.QUOTE_FROZEN_IMMUTABLE.message, {
         code: OrderErrorCode.QUOTE_FROZEN_IMMUTABLE,
       })
@@ -259,6 +260,7 @@ export class OrderQuoteService {
       : quote.versionNo
 
     const targetId = await this.dataSource.transaction(async (manager) => {
+      await this.lockVersion(manager, quote)
       const txQuoteRepo = manager.getRepository(OrderQuoteEntity)
       const txItemRepo = manager.getRepository(OrderQuoteItemEntity)
 
@@ -282,7 +284,7 @@ export class OrderQuoteService {
 
       if (!deriveNewVersion) {
         quote.versionNo = nextVersionNo
-        Object.assign(quote, base)
+        Object.assign(quote, base, { pdfStorageKey: null, pdfSha256: null })
         await txQuoteRepo.save(quote)
         await txItemRepo.delete({ quoteId: quote.id })
         const items = await this.buildItemEntities(manager, quote.id, dto.items, totals.lineAmounts)
@@ -292,6 +294,12 @@ export class OrderQuoteService {
       }
 
       // 派生新版本：原版本自动置为已替代，新版回到草稿态并清空发送/冻结痕迹
+      if (quote.status === ORDER_QUOTE_STATUS.PENDING_APPROVAL) {
+        await manager.getRepository(OrderQuoteApprovalEntity).update(
+          { quoteId: quote.id, status: ORDER_QUOTE_APPROVAL_STATUS.PENDING },
+          { status: ORDER_QUOTE_APPROVAL_STATUS.REJECTED, comment: '原报价已派生新版本，审批自动终止', decidedAt: new Date() },
+        )
+      }
       if (quote.status !== ORDER_QUOTE_STATUS.SUPERSEDED) {
         quote.status = ORDER_QUOTE_STATUS.SUPERSEDED
         await txQuoteRepo.save(quote)
@@ -328,6 +336,13 @@ export class OrderQuoteService {
     const quote = await this.getExists(id)
     await this.assertRecordAccess(userId, quote)
 
+    return this.renderVersion(quote, dto)
+  }
+
+  private async renderVersion(quote: OrderQuoteEntity, dto: QuoteGeneratePdfDto): Promise<OrderQuoteGeneratePdfResultVo> {
+    const id = quote.id
+    if (isQuoteVersionFrozen(quote.status) || quote.mailMessageId)
+      throw businessError('已冻结或投递中的报价不可重新生成 PDF', { code: OrderErrorCode.QUOTE_FROZEN_IMMUTABLE })
     const maps = await this.nameResolver.loadMaps({
       accountIds: [quote.accountId],
       userIds: [quote.ownerId],
@@ -362,12 +377,15 @@ export class OrderQuoteService {
       })),
     })
 
-    const storageKey = `${ORDER_QUOTE_PDF_PREFIX}/${quote.siteId}/${quote.id}/${quote.quoteGroupNo}_v${quote.versionNo}.pdf`
+    const storageKey = `${ORDER_QUOTE_PDF_PREFIX}/${quote.siteId}/${quote.id}/${quote.quoteGroupNo}_v${quote.versionNo}_${sha256}.pdf`
     await this.storageService.putObject(storageKey, buffer, { contentType: 'application/pdf' })
 
-    quote.pdfStorageKey = storageKey
-    quote.pdfSha256 = sha256
-    await this.quoteRepo.save(quote)
+    await this.dataSource.transaction(async (manager) => {
+      const current = await this.lockVersion(manager, quote)
+      current.pdfStorageKey = storageKey
+      current.pdfSha256 = sha256
+      await manager.getRepository(OrderQuoteEntity).save(current)
+    })
     this.logger.log(`报价 ${quote.quoteGroupNo} v${quote.versionNo} 生成 PDF：${storageKey}`)
 
     return { quoteId: quote.id, pdfStorageKey: storageKey, pdfSha256: sha256 }
@@ -385,6 +403,7 @@ export class OrderQuoteService {
 
     await this.dataSource.transaction(async (manager) => {
       const txApprovalRepo = manager.getRepository(OrderQuoteApprovalEntity)
+      await this.lockVersion(manager, quote)
       const txQuoteRepo = manager.getRepository(OrderQuoteEntity)
       await txApprovalRepo.save(txApprovalRepo.create({
         quoteId: quote.id,
@@ -419,6 +438,7 @@ export class OrderQuoteService {
 
     await this.dataSource.transaction(async (manager) => {
       const txApprovalRepo = manager.getRepository(OrderQuoteApprovalEntity)
+      await this.lockVersion(manager, quote)
       const txQuoteRepo = manager.getRepository(OrderQuoteEntity)
 
       pending.approverId = userId
@@ -452,6 +472,19 @@ export class OrderQuoteService {
         code: OrderErrorCode.QUOTE_FROZEN_IMMUTABLE,
       })
     }
+    // 异常报价（低毛利率）未经主管审批不得正式发出
+    if (
+      quote.status !== ORDER_QUOTE_STATUS.READY_TO_SEND
+      && requiresQuoteApproval(quote.estimatedMarginRate != null ? toNumber(quote.estimatedMarginRate) : null)
+    ) {
+      throw businessError(
+        `预估毛利率低于阈值 ${ORDER_QUOTE_MIN_MARGIN_RATE * 100}%，须先提交异常审批并通过后方可发出`,
+        { code: OrderErrorCode.QUOTE_APPROVAL_REQUIRED },
+      )
+    }
+
+    if (quote.mailMessageId)
+      throw businessError('邮件正在投递，请核查邮件状态', { code: OrderErrorCode.QUOTE_STATUS_INVALID })
     if (dto.channel === 'MAIL') {
       if (!this.mailPortRegistry.hasPort()) {
         throw businessError(OrderErrorCode.QUOTE_SEND_CHANNEL_UNAVAILABLE.message, {
@@ -462,17 +495,18 @@ export class OrderQuoteService {
         throw businessError('邮件通道发送必须指定买家收件邮箱', { code: OrderErrorCode.QUOTE_SEND_CHANNEL_UNAVAILABLE })
       }
       // 无 PDF 当场补生成，投递任务携带最新版本附件
-      if (!quote.pdfStorageKey)
-        await this.generatePdf(id, {}, userId)
+      const pdfStorageKey = quote.pdfStorageKey ?? (await this.renderVersion(quote, {})).pdfStorageKey
 
       // 分钟桶幂等键：同分钟重复点击去重；跨分钟允许重发（失败/未知任务可人工核查后重放）
       const bucket = new Date().toISOString().slice(0, 16)
+      const fileRef = createHash('sha256').update(pdfStorageKey).digest('hex')
       await this.outboxService.enqueue({
         taskType: ORDER_OUTBOX_TASKS.QUOTE_MAIL_SEND,
-        idempotencyKey: `order:quote:mail:${quote.id}:${bucket}`,
+        idempotencyKey: `order:quote:mail:${quote.id}:${bucket}:${fileRef}`,
         isOutbound: true,
         payload: {
           quoteId: quote.id,
+          pdfStorageKey,
           recipientEmail: dto.recipientEmail,
           senderIdentityId: dto.senderIdentityId ?? null,
           subject: dto.subject?.trim() ?? null,
@@ -485,33 +519,18 @@ export class OrderQuoteService {
       return
     }
 
-    // 异常报价（低毛利率）未经主管审批不得正式发出
-    if (
-      quote.status === ORDER_QUOTE_STATUS.DRAFT
-      && requiresQuoteApproval(quote.estimatedMarginRate != null ? toNumber(quote.estimatedMarginRate) : null)
-      && !(await this.hasApprovedApproval(quote.id))
-    ) {
-      throw businessError(
-        `预估毛利率低于阈值 ${ORDER_QUOTE_MIN_MARGIN_RATE * 100}%，须先提交异常审批并通过后方可发出`,
-        { code: OrderErrorCode.QUOTE_APPROVAL_REQUIRED },
-      )
-    }
-
-    // 正式发出时版本快照与 PDF 一并冻结：无 PDF 则当场补生成
-    if (!quote.pdfStorageKey) {
-      await this.generatePdf(id, {}, userId)
-      const refreshed = await this.getExists(id)
-      refreshed.sentAt = new Date()
-      refreshed.frozenAt = new Date()
-      refreshed.status = ORDER_QUOTE_STATUS.SENT
-      await this.quoteRepo.save(refreshed)
-    }
-    else {
-      quote.sentAt = new Date()
-      quote.frozenAt = new Date()
-      quote.status = ORDER_QUOTE_STATUS.SENT
-      await this.quoteRepo.save(quote)
-    }
+    const pdfStorageKey = quote.pdfStorageKey ?? (await this.renderVersion(quote, {})).pdfStorageKey
+    const snapshot = quote.pdfStorageKey ? quote : await this.getExists(id)
+    await this.dataSource.transaction(async (manager) => {
+      const current = await this.lockVersion(manager, snapshot)
+      if (current.status !== quote.status || current.estimatedMarginRate !== quote.estimatedMarginRate || current.mailMessageId)
+        throw businessError('报价状态已变更', { code: OrderErrorCode.QUOTE_STATUS_INVALID })
+      if (current.pdfStorageKey !== pdfStorageKey)
+        throw businessError('报价附件已变更', { code: OrderErrorCode.QUOTE_STATUS_INVALID })
+      current.sentAt = current.frozenAt = new Date()
+      current.status = ORDER_QUOTE_STATUS.SENT
+      await manager.getRepository(OrderQuoteEntity).save(current)
+    })
 
     if (dto.offlineProofNote?.trim()) {
       this.logger.log(
@@ -690,11 +709,15 @@ export class OrderQuoteService {
     return Number.isFinite(currentMax) && currentMax > 0 ? currentMax + 1 : 1
   }
 
-  private async hasApprovedApproval(quoteId: string): Promise<boolean> {
-    const approved = await this.approvalRepo.findOne({
-      where: { quoteId, status: ORDER_QUOTE_APPROVAL_STATUS.APPROVED },
+  private async lockVersion(manager: EntityManager, quote: OrderQuoteEntity) {
+    const current = await manager.getRepository(OrderQuoteEntity).findOne({
+      where: { id: quote.id }, lock: { mode: 'pessimistic_write' },
     })
-    return approved !== null
+    if (current?.status !== quote.status || current.updateTime?.getTime() !== quote.updateTime?.getTime()
+      || current.mailMessageId !== quote.mailMessageId || (current.mailMessageId && !current.frozenAt)) {
+      throw businessError('报价已变更或邮件投递中，请刷新后重试', { code: OrderErrorCode.QUOTE_STATUS_INVALID })
+    }
+    return current
   }
 
   private buildDefaultTriggerReason(quote: OrderQuoteEntity): string {

@@ -26,6 +26,7 @@ import { OrderErrorCode } from '../error-codes'
 import { OrderNameResolver } from '../order-name.resolver'
 import {
   ORDER_BATCH_STATUS,
+  ORDER_MAIN_STATUS,
   ORDER_DOC_RELEASE_STATUS,
   ORDER_DOCUMENT_STATUS,
   ORDER_OUTBOX_TASKS,
@@ -86,6 +87,7 @@ export class OrderFulfillmentService {
     const status = dto.status ?? ORDER_BATCH_STATUS.PREPARING
 
     const batch = await this.dataSource.transaction(async (manager) => {
+      await this.lockActiveOrder(manager, order.id)
       const saved = await manager.getRepository(OrderFulfillmentBatchEntity).save(
         manager.getRepository(OrderFulfillmentBatchEntity).create({
           orderId,
@@ -145,6 +147,10 @@ export class OrderFulfillmentService {
       && batch.status !== ORDER_BATCH_STATUS.DELIVERED
 
     await this.dataSource.transaction(async (manager) => {
+      await this.lockActiveOrder(manager, order.id)
+      const current = await manager.getRepository(OrderFulfillmentBatchEntity).findOne({ where: { id: batch.id } })
+      if (current?.status !== batch.status || (dto.items && current.status === ORDER_BATCH_STATUS.DELIVERED))
+        throw businessError('批次已变更或已完成交付', { code: OrderErrorCode.ORDER_STATUS_INVALID })
       if (dto.items) {
         await this.assertItemsBelongToOrder(order.id, dto.items.map(item => item.orderItemId))
         // 覆盖式调整批次行：先移除旧分配再落新分配
@@ -494,6 +500,12 @@ export class OrderFulfillmentService {
   }
 
   /** 已出货/已交付状态推导实际出货日期 */
+  private async lockActiveOrder(manager: EntityManager, id: string) {
+    const order = await manager.getRepository(OrderSalesOrderEntity).findOne({ where: { id }, lock: { mode: 'pessimistic_write' } })
+    if (order?.orderStatus !== ORDER_MAIN_STATUS.IN_PROGRESS)
+      throw businessError('仅履约中订单可调整批次', { code: OrderErrorCode.ORDER_STATUS_INVALID })
+  }
+
   private resolveActualShipDate(status: number, current: string | null): string | null {
     if (current) {
       return current

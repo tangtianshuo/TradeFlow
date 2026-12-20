@@ -47,7 +47,7 @@ export function sha256Hex(raw: string): string {
   return createHash('sha256').update(raw).digest('hex')
 }
 
-/** 构建规范主域页面 URL（含语言前缀规则，默认语种不强制前缀或统一按规范路径输出） */
+/** 构建规范主域页面 URL（非默认语言沿用独立站 lang 参数） */
 export function buildCanonicalUrl(
   primaryHost: string,
   slug: string,
@@ -55,11 +55,8 @@ export function buildCanonicalUrl(
   defaultLocale: string,
 ): string {
   const normalizedSlug = normalizePageSlug(slug)
-  const localePrefix = locale === defaultLocale ? '' : `/${encodeURIComponent(locale)}`
-  const pathPart = normalizedSlug === '/'
-    ? (localePrefix || '/')
-    : `${localePrefix}${normalizedSlug}`
-  return `https://${primaryHost}${pathPart}`
+  const query = locale === defaultLocale ? '' : `?lang=${encodeURIComponent(locale)}`
+  return `https://${primaryHost}${normalizedSlug}${query}`
 }
 
 /** 构建站点支持的全部 hreflang 列表（含 x-default） */

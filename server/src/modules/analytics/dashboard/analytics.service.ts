@@ -39,7 +39,6 @@ import {
   CRM_VALIDITY_STATUS,
 } from '../../crm/crm.constants'
 import { CrmAccountEntity } from '../../crm/entities/crm-account.entity'
-import { CrmActivityLogEntity } from '../../crm/entities/crm-activity-log.entity'
 import { CrmAfterSalesIssueEntity } from '../../crm/entities/crm-after-sales-issue.entity'
 import { CrmAfterSalesTaskEntity } from '../../crm/entities/crm-after-sales-task.entity'
 import { CrmInquiryEntity } from '../../crm/entities/crm-inquiry.entity'
@@ -94,7 +93,7 @@ import { ANALYTICS_PERMISSION_CODES } from '../permissions'
 
 /** 询盘可核实主来源渠道派生表达式（UTM 快照优先，回落来源类型，无来源落显式 unknown） */
 const BUYER_CHANNEL_EXPR
-  = `COALESCE(NULLIF(i.sourceSnapshot -> 'firstTouch' ->> 'utmSource', ''), `
+  = `COALESCE(NULLIF(i.sourceSnapshot -> 'firstTouch' ->> 'utm_source', ''), NULLIF(i.sourceSnapshot -> 'firstTouch' ->> 'utmSource', ''), `
     + `CASE i.sourceType WHEN 2 THEN 'mail' WHEN 3 THEN 'manual' WHEN 1 THEN 'site_form' ELSE '${ANALYTICS_CHANNEL_UNKNOWN}' END)`
 
 /** 看板数据范围：null 表示该维度不受限；空数组表示授权为空（全部指标短路为空结果） */
@@ -118,8 +117,6 @@ export class AnalyticsDashboardService {
     private readonly oppRepo: Repository<CrmOpportunityEntity>,
     @InjectRepository(CrmAccountEntity)
     private readonly accountRepo: Repository<CrmAccountEntity>,
-    @InjectRepository(CrmActivityLogEntity)
-    private readonly activityLogRepo: Repository<CrmActivityLogEntity>,
     @InjectRepository(CrmMatchReviewEntity)
     private readonly reviewRepo: Repository<CrmMatchReviewEntity>,
     @InjectRepository(CrmAfterSalesTaskEntity)
@@ -267,10 +264,10 @@ export class AnalyticsDashboardService {
       return this.assembleFunnelVo(window, cutoffAt, null, null, [], [])
     }
 
-    const funnelRow = await this.withSiteScope(
+    const funnelRow = await this.withOwnerScope(this.withSiteScope(
       this.inquiryRepo
         .createQueryBuilder('i')
-        .leftJoin(CrmOpportunityEntity, 'opp', 'opp.id = i.opportunityId AND opp.deletedAt IS NULL')
+        .leftJoin(CrmOpportunityEntity, 'opp', this.scopedOpportunityJoin(scope))
         .select('COUNT(*)', 'total')
         .addSelect('COUNT(*) FILTER (WHERE i.validityStatus = :validStatus)', 'valid')
         .addSelect(
@@ -293,12 +290,12 @@ export class AnalyticsDashboardService {
         }),
       'i.siteId',
       scope,
-    ).getRawOne<Record<string, unknown>>()
+    ), 'i.ownerId', scope).getRawOne<Record<string, unknown>>()
 
-    const firstResponseRow = await this.withSiteScope(
+    const firstResponseRow = await this.withOwnerScope(this.withSiteScope(
       this.inquiryRepo
         .createQueryBuilder('i')
-        .leftJoin(CrmOpportunityEntity, 'opp', 'opp.id = i.opportunityId AND opp.deletedAt IS NULL')
+        .leftJoin(CrmOpportunityEntity, 'opp', this.scopedOpportunityJoin(scope))
         .select('COUNT(opp.firstResponseDurationSec)', 'verified')
         .addSelect('PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY opp.firstResponseDurationSec)', 'medianSec')
         .addSelect('PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY opp.firstResponseDurationSec)', 'p95Sec')
@@ -318,12 +315,12 @@ export class AnalyticsDashboardService {
         }),
       'i.siteId',
       scope,
-    ).getRawOne<Record<string, unknown>>()
+    ), 'i.ownerId', scope).getRawOne<Record<string, unknown>>()
 
-    const buyerSourceRows = await this.withSiteScope(
+    const buyerSourceRows = await this.withOwnerScope(this.withSiteScope(
       this.inquiryRepo
         .createQueryBuilder('i')
-        .leftJoin(CrmOpportunityEntity, 'opp', 'opp.id = i.opportunityId AND opp.deletedAt IS NULL')
+        .leftJoin(CrmOpportunityEntity, 'opp', this.scopedOpportunityJoin(scope))
         .select(BUYER_CHANNEL_EXPR, 'channel')
         .addSelect('COUNT(*)', 'inquiryCount')
         .addSelect('COUNT(*) FILTER (WHERE i.validityStatus = :validStatus)', 'validCount')
@@ -344,7 +341,7 @@ export class AnalyticsDashboardService {
         .orderBy('"inquiryCount"', 'DESC'),
       'i.siteId',
       scope,
-    ).getRawMany<Record<string, unknown>>()
+    ), 'i.ownerId', scope).getRawMany<Record<string, unknown>>()
 
     const gscRows = await this.withSiteScope(
       this.gscRepo
@@ -445,12 +442,13 @@ export class AnalyticsDashboardService {
 
   /** 面板 3：履约与资金毛利（成本毛利字段按权限剥离） */
   async getFinance(dto: AnalyticsQueryDto, userId: string): Promise<AnalyticsFinanceVo> {
+    const reportCurrency = dto.reportCurrency ?? ANALYTICS_BASE_CURRENCY
     const window = this.resolveWindow(dto)
     const scope = await this.resolveScope(userId, dto)
 
     const hasProfitAccess = await this.hasProfitAccess(userId)
     if (this.isScopeEmpty(scope)) {
-      return this.buildEmptyFinance(hasProfitAccess)
+      return this.buildEmptyFinance(hasProfitAccess, reportCurrency)
     }
 
     // 订单域事实源聚合：金额只认订单 / 资金 / 成本记录，不以商机估算额冒算本位币金额。
@@ -459,6 +457,7 @@ export class AnalyticsDashboardService {
     // 退款=窗口订单的退款流水；成本=窗口订单的成本行按阶段汇总
     const todayStr = new Date().toISOString().slice(0, 10)
     const baseParams = {
+      reportCurrency,
       cancelledStatus: ORDER_MAIN_STATUS.CANCELLED,
       windowStart: window.startAt,
       windowEnd: window.endAt,
@@ -478,6 +477,7 @@ export class AnalyticsDashboardService {
             .where('o.deletedAt IS NULL')
             .andWhere('o.orderStatus <> :cancelledStatus')
             .andWhere('o.createTime >= :windowStart AND o.createTime < :windowEnd')
+            .andWhere('o.baseCurrency = :reportCurrency')
             .setParameters(baseParams),
           'o.siteId',
           scope,
@@ -496,6 +496,7 @@ export class AnalyticsDashboardService {
               'o.id = oi.orderId AND o.deletedAt IS NULL AND o.orderStatus <> :cancelledStatus '
               + 'AND o.createTime >= :windowStart AND o.createTime < :windowEnd',
             )
+            .andWhere('o.baseCurrency = :reportCurrency')
             .setParameters(baseParams),
           'o.siteId',
           scope,
@@ -516,6 +517,7 @@ export class AnalyticsDashboardService {
             )
             .innerJoin(OrderSalesOrderEntity, 'o', 'o.id = p.orderId AND o.deletedAt IS NULL AND o.orderStatus <> :cancelledStatus')
             .where('p.deletedAt IS NULL')
+            .andWhere('p.currency = :reportCurrency')
             .setParameters({ ...baseParams, todayStr }),
           'o.siteId',
           scope,
@@ -535,6 +537,7 @@ export class AnalyticsDashboardService {
             )
             .where('r.deletedAt IS NULL')
             .andWhere('r.receiptType = :refundType')
+            .andWhere('o.baseCurrency = :reportCurrency')
             .setParameters({ ...baseParams, refundType: ORDER_RECEIPT_TYPE.REFUND }),
           'o.siteId',
           scope,
@@ -556,6 +559,7 @@ export class AnalyticsDashboardService {
                   + 'AND o.createTime >= :windowStart AND o.createTime < :windowEnd',
                 )
                 .where('c.deletedAt IS NULL')
+                .andWhere('o.baseCurrency = :reportCurrency')
                 .setParameters(baseParams),
               'o.siteId',
               scope,
@@ -574,7 +578,7 @@ export class AnalyticsDashboardService {
     const costCompleteOrderCount = toNumber(costRow?.costOrders)
 
     const finance: AnalyticsFinanceVo = {
-      baseCurrency: ANALYTICS_BASE_CURRENCY,
+      baseCurrency: reportCurrency,
       orderCount,
       totalOrderBaseAmount,
       standardSkuBaseAmount: toNumber(splitRow?.standard),
@@ -610,9 +614,9 @@ export class AnalyticsDashboardService {
   }
 
   /** 范围为空时的财务面板空结果（结构完整、金额为零，成本字段按权限剥离） */
-  private buildEmptyFinance(hasProfitAccess: boolean): AnalyticsFinanceVo {
+  private buildEmptyFinance(hasProfitAccess: boolean, reportCurrency: string): AnalyticsFinanceVo {
     const finance: AnalyticsFinanceVo = {
-      baseCurrency: ANALYTICS_BASE_CURRENCY,
+      baseCurrency: reportCurrency,
       orderCount: 0,
       totalOrderBaseAmount: 0,
       standardSkuBaseAmount: 0,
@@ -842,16 +846,16 @@ export class AnalyticsDashboardService {
       case 'FUNNEL_UNREPLIED':
         return this.drillInquiries(scope, window, skip, dto.pageSize, { validity: CRM_VALIDITY_STATUS.VALID, requireUnreplied: true, channel: channelFilter })
       case 'FUNNEL_QUOTED_OPP':
-        return this.drillOpportunities(scope, window, skip, dto.pageSize, { quotedOnly: true, wonOnly: false, viaWonLog: false, userId })
+        return this.drillOpportunities(scope, window, skip, dto.pageSize, { quotedOnly: true, wonOnly: false, userId })
       case 'FUNNEL_WON_ORDER':
-        return this.drillOpportunities(scope, window, skip, dto.pageSize, { quotedOnly: false, wonOnly: true, viaWonLog: false, userId })
+        return this.drillOpportunities(scope, window, skip, dto.pageSize, { quotedOnly: false, wonOnly: true, userId })
       // ===== 履约与资金下钻 =====
       case 'FINANCE_ORDER':
-        return this.drillOpportunities(scope, window, skip, dto.pageSize, { quotedOnly: false, wonOnly: false, viaWonLog: true, userId })
+        return this.drillOrders(scope, window, skip, dto, userId)
       case 'FINANCE_RECEIVABLE_OVERDUE':
-        return this.drillOverdueReceivables(scope, skip, dto.pageSize)
+        return this.drillOverdueReceivables(scope, skip, dto.pageSize, dto.reportCurrency)
       case 'FINANCE_REFUND':
-        return this.drillRefunds(scope, window, skip, dto.pageSize)
+        return this.drillRefunds(scope, window, skip, dto.pageSize, dto.reportCurrency)
       // ===== 售后与复购下钻 =====
       case 'LIFECYCLE_AFTER_SALES_OPEN':
         return this.drillOpenAfterSalesIssues(scope, skip, dto.pageSize)
@@ -869,10 +873,32 @@ export class AnalyticsDashboardService {
   }
 
   /** 逾期应收节点下钻：scope 内进行中订单的未结清计划，按到期日升序 */
+  private async drillOrders(scope: AnalyticsScope, window: AnalyticsWindow, skip: number, dto: AnalyticsDrilldownDto, userId: string) {
+    const showAmount = await this.hasProfitAccess(userId)
+    const qb = this.orderRepo.createQueryBuilder('o')
+      .select('o.id', 'recordId').addSelect('o.orderNo', 'recordNo')
+      .addSelect('o.siteId', 'siteId').addSelect('o.baseCurrency', 'currency')
+      .addSelect('o.totalBaseAmount', 'baseAmount').addSelect('o.createTime', 'occurredAt')
+      .addSelect('COUNT(*) OVER()', 'totalCount')
+      .where('o.deletedAt IS NULL')
+      .andWhere('o.orderStatus <> :cancelledStatus AND o.baseCurrency = :reportCurrency')
+      .andWhere('o.createTime >= :windowStart AND o.createTime < :windowEnd')
+      .setParameters({ cancelledStatus: ORDER_MAIN_STATUS.CANCELLED, reportCurrency: dto.reportCurrency ?? ANALYTICS_BASE_CURRENCY, windowStart: window.startAt, windowEnd: window.endAt })
+      .orderBy('o.createTime', 'DESC').addOrderBy('o.id', 'ASC').offset(skip).limit(dto.pageSize)
+    const rows = await this.withOwnerScope(this.withSiteScope(qb, 'o.siteId', scope), 'COALESCE(o.ownerId, o.creator)', scope).getRawMany<Record<string, unknown>>()
+    return this.wrapDrilldownPage(rows, row => ({
+      recordId: toText(row.recordId), recordNo: toText(row.recordNo), recordType: 'sales_order',
+      siteId: toText(row.siteId) || null, currency: toText(row.currency), baseAmount: showAmount ? toNumber(row.baseAmount) : null,
+      occurredAt: row.occurredAt ? toTimestampMs(row.occurredAt) : null, statusLabel: '成交',
+      routeName: ANALYTICS_DRILLDOWN_ROUTE_NAMES.FINANCE_ORDER, routeQuery: null,
+    }))
+  }
+
   private async drillOverdueReceivables(
     scope: AnalyticsScope,
     skip: number,
     pageSize: number,
+    reportCurrency: string = ANALYTICS_BASE_CURRENCY,
   ): Promise<PageResult<AnalyticsDrilldownRowVo>> {
     const todayStr = new Date().toISOString().slice(0, 10)
     const qb = this.planRepo
@@ -881,7 +907,7 @@ export class AnalyticsDashboardService {
       .select('p.id', 'recordId')
       .addSelect('CONCAT(o.orderNo, \' · \', p.phaseName)', 'recordNo')
       .addSelect('o.siteId', 'siteId')
-      .addSelect('o.currency', 'currency')
+      .addSelect('p.currency', 'currency')
       .addSelect('(p.expectedAmount - p.allocatedAmount)', 'baseAmount')
       .addSelect('p.dueDate', 'occurredAt')
       .addSelect('o.ownerId', 'ownerId')
@@ -889,6 +915,7 @@ export class AnalyticsDashboardService {
       .addSelect('COUNT(*) OVER()', 'totalCount')
       .where('p.deletedAt IS NULL')
       .andWhere(`p.status <> ${ORDER_RECEIVABLE_STATUS.SETTLED}`)
+      .andWhere('p.currency = :reportCurrency', { reportCurrency })
       .andWhere('p.dueDate < :todayStr')
       .setParameters({ cancelledStatus: ORDER_MAIN_STATUS.CANCELLED, todayStr })
       .orderBy('p.dueDate', 'ASC')
@@ -921,6 +948,7 @@ export class AnalyticsDashboardService {
     window: AnalyticsWindow,
     skip: number,
     pageSize: number,
+    reportCurrency: string = ANALYTICS_BASE_CURRENCY,
   ): Promise<PageResult<AnalyticsDrilldownRowVo>> {
     const qb = this.receiptRepo
       .createQueryBuilder('r')
@@ -928,11 +956,12 @@ export class AnalyticsDashboardService {
       .select('r.id', 'recordId')
       .addSelect('o.orderNo', 'recordNo')
       .addSelect('o.siteId', 'siteId')
-      .addSelect('r.currency', 'currency')
+      .addSelect('o.baseCurrency', 'currency')
       .addSelect('r.baseAmount', 'baseAmount')
       .addSelect('r.receivedAt', 'occurredAt')
       .addSelect('COUNT(*) OVER()', 'totalCount')
       .where('r.deletedAt IS NULL')
+      .andWhere('o.baseCurrency = :reportCurrency', { reportCurrency })
       .andWhere(`r.receiptType = ${ORDER_RECEIPT_TYPE.REFUND}`)
       .andWhere('o.createTime >= :windowStart AND o.createTime < :windowEnd')
       .setParameters({
@@ -1073,7 +1102,7 @@ export class AnalyticsDashboardService {
   ): Promise<PageResult<AnalyticsDrilldownRowVo>> {
     const qb = this.inquiryRepo
       .createQueryBuilder('i')
-      .leftJoin(CrmOpportunityEntity, 'opp', 'opp.id = i.opportunityId AND opp.deletedAt IS NULL')
+      .leftJoin(CrmOpportunityEntity, 'opp', this.scopedOpportunityJoin(scope))
       .leftJoin(CmsSiteEntity, 'site', 'site.id = i.siteId AND site.deletedAt IS NULL')
       .leftJoin(CrmAccountEntity, 'acc', 'acc.id = i.accountId AND acc.deletedAt IS NULL')
       .leftJoin(UserEntity, 'owner', 'owner.id = i.ownerId')
@@ -1138,52 +1167,18 @@ export class AnalyticsDashboardService {
     options: {
       quotedOnly: boolean
       wonOnly: boolean
-      viaWonLog: boolean
       userId: string
     },
   ): Promise<PageResult<AnalyticsDrilldownRowVo>> {
     const includeAmount = await this.hasProfitAccess(options.userId)
 
-    if (options.viaWonLog) {
-      // 财务口径：以商机阶段变更活动日志（推进至成交）为成交时刻事实源
-      const qb = this.activityLogRepo
-        .createQueryBuilder('log')
-        .innerJoin(CrmOpportunityEntity, 'opp', 'opp.id = log.opportunityId AND opp.deletedAt IS NULL')
-        .leftJoin(CmsSiteEntity, 'site', 'site.id = opp.originSiteId AND site.deletedAt IS NULL')
-        .leftJoin(CrmAccountEntity, 'acc', 'acc.id = opp.accountId AND acc.deletedAt IS NULL')
-        .leftJoin(UserEntity, 'owner', 'owner.id = opp.ownerId')
-        .select('opp.id', 'recordId')
-        .addSelect('opp.oppNo', 'recordNo')
-        .addSelect('opp.originSiteId', 'siteId')
-        .addSelect('site.name', 'siteName')
-        .addSelect('acc.companyName', 'accountName')
-        .addSelect('owner.username', 'ownerName')
-        .addSelect('opp.title', 'extraSummary')
-        .addSelect('opp.stage', 'stage')
-        .addSelect('opp.currency', 'currency')
-        .addSelect('opp.estimatedAmount', 'baseAmount')
-        .addSelect('log.occurredAt', 'occurredAt')
-        .addSelect('COUNT(*) OVER()', 'totalCount')
-        .where('log.deletedAt IS NULL')
-        .andWhere('log.activityType = :stageChangedType')
-        .andWhere('log.metadata ->> \'nextStage\' = :wonStageKey')
-        .andWhere('log.occurredAt >= :windowStart AND log.occurredAt < :windowEnd')
-        .setParameters({
-          stageChangedType: 'OPPORTUNITY_STAGE_CHANGED',
-          wonStageKey: String(CRM_OPPORTUNITY_STAGE.WON),
-          windowStart: window.startAt,
-          windowEnd: window.endAt,
-        })
-        .orderBy('log.occurredAt', 'DESC')
-        .addOrderBy('opp.id', 'DESC')
-        .offset(skip)
-        .limit(pageSize)
-
-      const scopedQb = this.withSiteScope(qb, 'opp.originSiteId', scope)
-      this.withOwnerScope(scopedQb, 'opp.ownerId', scope)
-      const rows = await scopedQb.getRawMany<Record<string, unknown>>()
-      return this.wrapOpportunityPage(rows, includeAmount)
-    }
+    // 漏斗以窗口内有效询盘为起点，同一商机只出现一次。
+    const cohort = this.inquiryRepo.createQueryBuilder('i')
+      .select('i.opportunityId')
+      .where('i.deletedAt IS NULL AND i.validityStatus = :validStatus')
+      .andWhere('i.receivedAt >= :windowStart AND i.receivedAt < :windowEnd')
+      .setParameters({ validStatus: CRM_VALIDITY_STATUS.VALID, windowStart: window.startAt, windowEnd: window.endAt })
+    this.withOwnerScope(this.withSiteScope(cohort, 'i.siteId', scope), 'i.ownerId', scope)
 
     const qb = this.oppRepo
       .createQueryBuilder('opp')
@@ -1203,11 +1198,8 @@ export class AnalyticsDashboardService {
       .addSelect('opp.createTime', 'occurredAt')
       .addSelect('COUNT(*) OVER()', 'totalCount')
       .where('opp.deletedAt IS NULL')
-      .andWhere('opp.createTime >= :windowStart AND opp.createTime < :windowEnd')
-      .setParameters({
-        windowStart: window.startAt,
-        windowEnd: window.endAt,
-      })
+      .andWhere(`opp.id IN (${cohort.getQuery()})`)
+      .setParameters(cohort.getParameters())
 
     if (options.wonOnly) {
       qb.andWhere('opp.stage = :wonStage').setParameters({ wonStage: CRM_OPPORTUNITY_STAGE.WON })
@@ -1361,6 +1353,12 @@ export class AnalyticsDashboardService {
   }
 
   /** 站点范围过滤（返回 qb 便于链式续写）：非 null 范围强制注入 IN 条件（空数组短路为空集） */
+  private scopedOpportunityJoin(scope: AnalyticsScope) {
+    return 'opp.id = i.opportunityId AND opp.deletedAt IS NULL'
+      + (scope.ownerIds ? ' AND opp.ownerId IN (:...scopeOwnerIds)' : '')
+      + (scope.siteIds ? ' AND opp.originSiteId IN (:...scopeSiteIds)' : '')
+  }
+
   private withSiteScope<T extends ObjectLiteral>(
     qb: SelectQueryBuilder<T>,
     columnExpr: string,

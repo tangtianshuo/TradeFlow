@@ -123,9 +123,9 @@ export function getUnassignedStatusMeta(status: number | undefined): MailThreadS
   }
 }
 
-/** 仅排队中的出站邮件允许撤销 */
+/** 排队和失败重试中的出站邮件允许撤销 */
 export function canCancelMailMessage(status: number): boolean {
-  return status === MAIL_DELIVERY_STATUS.QUEUED
+  return status === MAIL_DELIVERY_STATUS.QUEUED || status === MAIL_DELIVERY_STATUS.FAILED
 }
 
 /** 仅 UNKNOWN 状态的邮件允许人工核查确认或重放 */

@@ -9,6 +9,7 @@ import { http } from '@/api/http'
 
 /** 看板统一查询参数（服务端必按 SiteScopeService 求授权交集） */
 export interface AnalyticsQueryParam {
+  reportCurrency?: string
   startDate?: string
   endDate?: string
   timezone?: string

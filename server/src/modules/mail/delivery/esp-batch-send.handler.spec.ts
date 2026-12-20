@@ -17,6 +17,7 @@ function createRepoMock<T extends object>() {
     find: jest.fn<() => Promise<T[]>>().mockResolvedValue([]),
     save: jest.fn((entity: T) => Promise.resolve(entity)),
     create: jest.fn((entity: Partial<T>): T => ({ ...entity, createTime: new Date(), updateTime: new Date() } as T)),
+    update: jest.fn(),
     increment: jest.fn<() => Promise<unknown>>().mockResolvedValue(undefined),
     count: jest.fn<() => Promise<number>>().mockResolvedValue(0),
     manager: { getRepository: jest.fn(() => createRepoMock()) },
@@ -52,6 +53,13 @@ function buildHandler(overrides?: {
   ;(campaignRepo.findOne as ReturnType<typeof jest.fn>).mockResolvedValue(campaign)
 
   const recipientRepo = createRepoMock<MailCampaignRecipientEntity>()
+  Object.assign(campaignRepo.manager, { transaction: (run: (manager: unknown) => unknown) => run({
+    getRepository: (entity: unknown) => entity === MailCampaignSendEntity
+      ? campaignRepo
+      : {
+          ...recipientRepo, findOne: () => Promise.resolve({ ...recipient, espMessageId: null }),
+        },
+  }) })
   const recipient = {
     id: 'r-1',
     sendId: 'send-1',

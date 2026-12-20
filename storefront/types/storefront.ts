@@ -84,8 +84,10 @@ export interface StorefrontResolveResponse {
 }
 
 export interface HreflangLink {
-  hreflang: string
-  href: string
+  locale?: string
+  url?: string
+  hreflang?: string
+  href?: string
 }
 
 export interface StorefrontSeoMeta {

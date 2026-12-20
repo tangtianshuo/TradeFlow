@@ -8,6 +8,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import type { Repository } from 'typeorm'
 
+import { isQuoteMail, saveDelivery } from './quote-delivery'
 import { STORAGE_SERVICE } from '../../../common/storage/storage.interface'
 import type { StorageService } from '../../../common/storage/storage.interface'
 import type { OutboxTaskEntity } from '../../../worker/entities/outbox-task.entity'
@@ -67,6 +68,10 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
 
     // 发送前复核 1：QUEUED 正常发送；FAILED 允许按退避重试（临时性失败）；
     // 其余状态（已接受 / 已取消 / 结果未知冻结）不再发信，防止重复投递
+    if (typeof task.payload.replayNo === 'number' && typeof message.routingEvidence?.replayNo === 'number'
+      && task.payload.replayNo !== message.routingEvidence.replayNo)
+      return { outcome: 'succeeded', result: { skipped: true, reason: '已被新投递任务替代' } }
+    const previous = message.deliveryStatus
     const retryable = message.deliveryStatus === MAIL_DELIVERY_STATUS.QUEUED
       || message.deliveryStatus === MAIL_DELIVERY_STATUS.FAILED
     if (!retryable) {
@@ -85,7 +90,7 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
         ...message.routingEvidence,
         suppressedAtSend: { emails: suppression.suppressedEmails },
       }
-      await this.messageRepo.save(message)
+      await saveDelivery(this.messageRepo, message, previous)
       return {
         outcome: 'succeeded',
         result: { suppressed: true, emails: suppression.suppressedEmails },
@@ -106,6 +111,14 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
     const smtpConfig = this.mailboxService.buildSmtpConfig(mailbox)
     try {
       const attachments = await this.loadOutboundAttachments(message.id)
+      // 报价邮件在网络调用前先认领，进程中断时等待人工核查，避免重发。
+      if (isQuoteMail(message)) {
+        if (!attachments?.length)
+          throw new Error('报价邮件缺少附件，已停止投递')
+        const claimed = await this.messageRepo.update({ id: message.id, deliveryStatus: previous }, { deliveryStatus: MAIL_DELIVERY_STATUS.UNKNOWN })
+        if (!claimed.affected)
+          return { outcome: 'succeeded', result: { skipped: true } }
+      }
       const result = await this.smtpClient.send({
         ...smtpConfig,
         fromEmail: message.fromAddress,
@@ -121,6 +134,7 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
         attachments,
       })
 
+      message.rfcMessageId = result.messageId?.trim() || null
       message.deliveryStatus = MAIL_DELIVERY_STATUS.SMTP_ACCEPTED
       const acceptedAt = new Date()
       message.routingEvidence = {
@@ -128,7 +142,7 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
         acceptedAt: acceptedAt.toISOString(),
         smtpMessageId: result.messageId || null,
       }
-      await this.messageRepo.save(message)
+      await saveDelivery(this.messageRepo, message, MAIL_DELIVERY_STATUS.UNKNOWN, acceptedAt)
 
       // 回调 CRM 首复：出站成功即视为负责人已完成一次触达；失败只留证据不阻断发信主流程
       await this.notifyCrmFirstReply(message, acceptedAt)
@@ -143,7 +157,7 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
       }
     }
     catch (err: unknown) {
-      if (err instanceof SmtpUnknownDeliveryError || classifySmtpFailure(err) === 'unknown') {
+      if (message.deliveryStatus === MAIL_DELIVERY_STATUS.SMTP_ACCEPTED || err instanceof SmtpUnknownDeliveryError || classifySmtpFailure(err) === 'unknown') {
         // UNKNOWN 冻结：外部投递结果未知，禁止自动重发，等待人工核查
         const reason = err instanceof Error ? err.message : String(err)
         message.deliveryStatus = MAIL_DELIVERY_STATUS.UNKNOWN

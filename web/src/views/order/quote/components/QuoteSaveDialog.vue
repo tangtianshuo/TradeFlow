@@ -136,7 +136,7 @@
           <el-form-item label="预估毛利率(%)">
             <el-input-number
               v-model="form.estimatedMarginRate"
-              :min="-100"
+              :min="0"
               :max="100"
               :precision="2"
               placeholder="可选"
@@ -377,7 +377,7 @@ import {
   computeQuoteTotals,
   createQuoteApi,
   getQuoteDetailApi,
-  isQuoteFrozen,
+  ORDER_QUOTE_STATUS,
   resolveTierUnitPrice,
   updateQuoteApi,
 } from '@/api/order/quote'
@@ -503,12 +503,13 @@ function openCreate(defaultOppId?: string): void {
 async function openEdit(quote: OrderQuoteVO): Promise<void> {
   editingQuoteId.value = quote.id
   sourceVersionNo.value = quote.versionNo
-  deriveNewVersion.value = isQuoteFrozen(quote.status)
+  deriveNewVersion.value = quote.status !== ORDER_QUOTE_STATUS.DRAFT
   resetForm()
   visible.value = true
   searchSkus()
 
   const detail = quote.items ? quote : await getQuoteDetailApi(quote.id)
+  deriveNewVersion.value = detail.status !== ORDER_QUOTE_STATUS.DRAFT
   form.opportunityId = detail.opportunityId
   form.siteId = detail.siteId
   form.accountId = detail.accountId
@@ -520,7 +521,7 @@ async function openEdit(quote: OrderQuoteVO): Promise<void> {
   form.currency = detail.currency
   form.freightAmount = Number(detail.freightAmount || 0)
   form.sampleFee = Number(detail.sampleFee || 0)
-  form.estimatedMarginRate = detail.estimatedMarginRate ?? undefined
+  form.estimatedMarginRate = detail.estimatedMarginRate == null ? undefined : Number((detail.estimatedMarginRate * 100).toFixed(2))
   form.items = (detail.items || []).map(item => ({
     lineNo: item.lineNo,
     isCustom: item.isCustom,
@@ -666,7 +667,7 @@ async function handleSubmit(): Promise<void> {
       currency: form.currency,
       freightAmount: Number(form.freightAmount || 0),
       sampleFee: Number(form.sampleFee || 0),
-      estimatedMarginRate: form.estimatedMarginRate ?? null,
+      estimatedMarginRate: form.estimatedMarginRate == null ? null : Number((form.estimatedMarginRate / 100).toFixed(4)),
       createNewVersion: deriveNewVersion.value || undefined,
       items: form.items.map((item, idx) => ({
         lineNo: idx + 1,

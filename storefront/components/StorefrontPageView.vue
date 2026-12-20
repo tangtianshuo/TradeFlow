@@ -110,8 +110,10 @@ useHead({
       links.push({ rel: 'canonical', href: canonicalUrl.value })
     }
     for (const item of hreflangLinks.value) {
-      if (item.href && item.hreflang) {
-        links.push({ rel: 'alternate', hreflang: item.hreflang, href: item.href })
+      const href = item.url ?? item.href
+      const hreflang = item.locale ?? item.hreflang
+      if (href && hreflang) {
+        links.push({ rel: 'alternate', hreflang, href })
       }
     }
     return links

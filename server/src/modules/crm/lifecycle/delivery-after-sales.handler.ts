@@ -32,9 +32,13 @@ export class CrmDeliveryAfterSalesHandler implements OutboxTaskHandler {
       ? (payload.skuSummary as AfterSalesSkuSummaryItem[])
       : []
 
-    if (!sourceOrderId || !accountId || !siteId || !ownerId)
+    if (!sourceOrderId || !siteId || !ownerId)
       throw new Error('交付确认售后任务载荷缺少必要字段')
 
+    if (!accountId) {
+      const todoId = await this.lifecycleService.requestDeliveryAccount(sourceOrderId, fulfillmentBatchId, siteId, ownerId)
+      return { outcome: 'succeeded', result: { todoId, missingAccount: true } }
+    }
     const result = await this.lifecycleService.createAfterSalesFromDelivery({
       sourceOrderId,
       fulfillmentBatchId,

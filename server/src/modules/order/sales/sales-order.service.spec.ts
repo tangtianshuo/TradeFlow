@@ -210,11 +210,12 @@ function buildHarness(order: OrderSalesOrderEntity = buildOrder()) {
   }
   const oppRepo = {
     findOne: jest.fn<(...args: unknown[]) => Promise<CrmOpportunityEntity | null>>()
-      .mockResolvedValue(Object.assign(new CrmOpportunityEntity(), { id: OPP_ID, stage: CRM_OPPORTUNITY_STAGE.NEGOTIATING })),
+      .mockResolvedValue(Object.assign(new CrmOpportunityEntity(), { id: OPP_ID, originSiteId: SITE_ID, stage: CRM_OPPORTUNITY_STAGE.NEGOTIATING })),
     save: jest.fn((entity: CrmOpportunityEntity) => Promise.resolve(entity)),
   }
 
   const txOrderRepo = {
+    update: orderRepo.update,
     createQueryBuilder: jest.fn().mockReturnValue({
       insert: jest.fn().mockReturnThis(),
       into: jest.fn().mockReturnThis(),
@@ -224,10 +225,11 @@ function buildHarness(order: OrderSalesOrderEntity = buildOrder()) {
         .mockResolvedValue({ identifiers: [{ id: ORDER_ID }] }),
     }),
     findOne: jest.fn<(...args: unknown[]) => Promise<OrderSalesOrderEntity | null>>()
-      .mockImplementation(() => Promise.resolve(insertedOrder)),
+      .mockImplementation((opts?: { lock?: unknown }) => Promise.resolve(opts?.lock ? currentOrder : insertedOrder)),
     save: jest.fn((entity: OrderSalesOrderEntity) => Promise.resolve(entity)),
   }
   const txItemRepo = {
+    find: itemRepo.find,
     save: jest.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue([]),
     create: jest.fn((data: Partial<OrderSalesOrderItemEntity>) => Object.assign(new OrderSalesOrderItemEntity(), data)),
   }
@@ -241,6 +243,8 @@ function buildHarness(order: OrderSalesOrderEntity = buildOrder()) {
 
   const repoMap = new Map<unknown, unknown>([
     [OrderSalesOrderEntity, txOrderRepo],
+    [OrderChangeRecordEntity, changeRepo],
+    [OrderDocumentEntity, documentRepo],
     [OrderQuoteEntity, quoteRepo],
     [OrderQuoteItemEntity, quoteItemRepo],
     [OrderBuyerConfirmationEntity, confirmationRepo],
@@ -561,7 +565,7 @@ describe('OrderSalesOrderService 关单检查与执行', () => {
     expect(check.canClose).toBe(false)
   })
 
-  it('已核准的数量差异改单可作为履约未完成的替代条件', async () => {
+  it('未指明交付差额的改单不能豁免履约', async () => {
     h.itemRepo.find.mockResolvedValue([
       Object.assign(buildOrderItems()[0], { deliveredQty: '600.0000' }),
       buildOrderItems()[1],
@@ -574,7 +578,34 @@ describe('OrderSalesOrderService 关单检查与执行', () => {
     ])
 
     const check = await h.service.getCloseCheck(ORDER_ID, USER_ID)
-    expect(check.checks.find(item => item.key === 'fulfillment')?.passed).toBe(true)
+    expect(check.checks.find(item => item.key === 'fulfillment')?.passed).toBe(false)
+  })
+
+  it('交付差额核准绑定具体订单行、订购数量与当前缺口', async () => {
+    const item = Object.assign(buildOrderItems()[0], { deliveredQty: '600.0000' })
+    h.itemRepo.find.mockResolvedValue([item])
+    const snapshot = { orderItemId: item.id, orderedQty: Number(item.orderedQty), missingQty: Number(item.orderedQty) - 600 }
+    h.changeRepo.find.mockResolvedValue([Object.assign(new OrderChangeRecordEntity(), {
+      approvedBy: USER_ID, diffSnapshot: { deliveryShortfalls: [snapshot] },
+    })])
+    expect((await h.service.getCloseCheck(ORDER_ID, USER_ID)).canClose).toBe(true)
+    snapshot.missingQty -= 1
+    expect((await h.service.getCloseCheck(ORDER_ID, USER_ID)).canClose).toBe(false)
+  })
+
+  it('定金计划结清仍欠 900，已批减免只按指定币种和上限抵扣一次', async () => {
+    h.currentOrder.totalBaseAmount = '1000.00'
+    h.currentOrder.paidAmount = '100.00'
+    h.planRepo.find.mockResolvedValue([Object.assign(new OrderReceivablePlanEntity(), { status: ORDER_RECEIVABLE_STATUS.SETTLED })])
+    const payment = async () => (await h.service.getCloseCheck(ORDER_ID, USER_ID)).checks.find(item => item.key === 'payment')
+    expect((await payment())?.blockingReason).toContain('900.00')
+    const waiver = Object.assign(new OrderChangeRecordEntity(), {
+      approvedBy: USER_ID, diffSnapshot: { baseCurrency: 'USD', totalBaseAmount: 1000, waivedBaseAmount: 500 },
+    })
+    h.changeRepo.find.mockResolvedValue([waiver, waiver])
+    expect((await payment())?.blockingReason).toContain('400.00')
+    h.currentOrder.paidAmount = '500.00'
+    expect((await payment())?.passed).toBe(true)
   })
 
   it('历史计划已结清但退款导致净实收不足，补收前拒绝关单', async () => {
@@ -642,7 +673,7 @@ describe('OrderSalesOrderService 关单检查与执行', () => {
   })
 
   it('已结案订单不允许重复关单', async () => {
-    h.orderRepo.findOne.mockResolvedValue(buildOrder({ orderStatus: ORDER_MAIN_STATUS.CLOSED }))
+    h.currentOrder.orderStatus = ORDER_MAIN_STATUS.CLOSED
 
     await expect(h.service.close(ORDER_ID, {}, USER_ID)).rejects.toMatchObject({
       code: OrderErrorCode.ORDER_STATUS_INVALID.code,

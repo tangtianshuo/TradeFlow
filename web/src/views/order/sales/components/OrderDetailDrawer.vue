@@ -71,7 +71,7 @@
             <strong>{{ detail.baseCurrency }} {{ Number(detail.totalBaseAmount).toFixed(2) }}</strong>
           </el-descriptions-item>
           <el-descriptions-item label="实收 / 退款">
-            实收 {{ detail.currency }} {{ Number(detail.paidAmount || 0).toFixed(2) }} /
+            实收 {{ detail.baseCurrency }} {{ Number(detail.paidAmount || 0).toFixed(2) }} /
             退款 {{ Number(detail.refundedAmount || 0).toFixed(2) }}
           </el-descriptions-item>
           <el-descriptions-item label="放单门槛">
@@ -746,6 +746,18 @@
             />
           </el-select>
         </el-form-item>
+        <el-form-item v-if="changeForm.changeType === ORDER_CHANGE_TYPE.AMOUNT_QTY" label="累计减免上限">
+          <el-input-number v-model="changeForm.waivedBaseAmount" :min="0" :max="Number(detail?.totalBaseAmount)" :precision="2" />
+          <span>{{ detail?.baseCurrency }}，多次核准取最高值</span>
+        </el-form-item>
+        <el-form-item v-if="changeForm.changeType === ORDER_CHANGE_TYPE.AMOUNT_QTY && deliveryShortfalls.length" label="交付差额">
+          <el-checkbox v-model="changeForm.acceptShortfalls">
+            申请按以下未交付数量结案
+          </el-checkbox>
+          <div v-for="item in deliveryShortfalls" :key="item.orderItemId" style="width: 100%">
+            {{ item.itemName }} · 未交付 {{ item.missingQty }} / {{ item.orderedQty }}
+          </div>
+        </el-form-item>
         <el-form-item label="变更说明/值">
           <el-input
             v-model="changeForm.summaryValue"
@@ -976,7 +988,14 @@ const costForm = reactive({
 })
 
 const changeDialogVisible = ref(false)
+const deliveryShortfalls = computed(() => (detail.value?.items ?? []).map(item => ({
+  orderItemId: item.id, itemName: item.itemName, orderedQty: Number(item.orderedQty),
+  missingQty: Number((Number(item.orderedQty) - Number(item.deliveredQty)).toFixed(4)),
+})).filter(item => item.missingQty > 0))
+
 const changeForm = reactive({
+  acceptShortfalls: false,
+  waivedBaseAmount: 0,
   changeType: ORDER_CHANGE_TYPE.DELIVERY_DATE as OrderChangeType,
   summaryValue: '',
   reason: '',
@@ -1324,6 +1343,8 @@ async function submitCost(): Promise<void> {
 
 function openChangeDialog(): void {
   changeForm.changeType = ORDER_CHANGE_TYPE.DELIVERY_DATE
+  changeForm.acceptShortfalls = false
+  changeForm.waivedBaseAmount = 0
   changeForm.summaryValue = ''
   changeForm.reason = ''
   changeDialogVisible.value = true
@@ -1338,7 +1359,14 @@ async function submitChange(): Promise<void> {
   try {
     await createOrderChangeApi(detail.value.id, {
       changeType: changeForm.changeType,
-      diffSnapshot: { summary: changeForm.summaryValue.trim() },
+      diffSnapshot: {
+        summary: changeForm.summaryValue.trim(),
+        ...(changeForm.changeType === ORDER_CHANGE_TYPE.AMOUNT_QTY && changeForm.acceptShortfalls
+          ? { deliveryShortfalls: deliveryShortfalls.value } : {}),
+        ...(changeForm.changeType === ORDER_CHANGE_TYPE.AMOUNT_QTY && changeForm.waivedBaseAmount > 0
+          ? { waivedBaseAmount: changeForm.waivedBaseAmount, baseCurrency: detail.value.baseCurrency, totalBaseAmount: Number(detail.value.totalBaseAmount) }
+          : {}),
+      },
       reason: changeForm.reason.trim(),
     })
     ElMessage.success('改单变更申请已提交审批')
