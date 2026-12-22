@@ -300,6 +300,7 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
+import { useRoute } from 'vue-router'
 
 import {
   prospects,
@@ -329,6 +330,7 @@ import ServiceSettings from './ServiceSettings.vue'
 
 defineOptions({ name: 'GrowthProspect' })
 const auth = useAuthStore()
+const route = useRoute()
 const canFollow = ['growth:prospect:follow','crm:account:query','mail:message:query'].every(p => auth.hasPermission(p))
 const descriptions = {
   ted: '按采购分类与国家查找欧洲招标和授标公告。',
@@ -532,6 +534,8 @@ async function inspect(id: string) {
   }
 }
 onMounted(async () => {
+  const prefill = route.query.keyword
+  if (typeof prefill === 'string' && prefill) keyword.value = prefill
   try {
     options.value = await prospects.options()
   } catch {

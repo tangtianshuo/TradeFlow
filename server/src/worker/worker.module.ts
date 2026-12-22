@@ -32,6 +32,8 @@ import { CrmRecommendationScanDueHandler } from '../modules/crm/lifecycle/recomm
 import { CrmAttachmentScanHandler } from '../modules/crm/routing/attachment-scan.handler'
 import { CrmSlaCheckHandler } from '../modules/crm/routing/sla-check.handler'
 import { GrowthAiGenerateHandler } from '../modules/growth/ai/ai-generate.handler'
+import { GrowthBoardSyncHandler } from '../modules/growth/board/board-sync.handler'
+import { BoardSyncPeriodicSource } from '../modules/growth/board/board-sync.periodic-source'
 import { GrowthModule } from '../modules/growth/growth.module'
 import { GrowthGscSyncHandler } from '../modules/growth/gsc/gsc-sync.handler'
 import { FollowWriter } from '../modules/growth/prospect/follow-writer'
@@ -62,8 +64,12 @@ import { SystemModule } from '../modules/system/system.module'
     OutboxSchedulerService,
     {
       provide: OUTBOX_PERIODIC_SOURCES,
-      useFactory: (fixed: FixedWindowPeriodicSource, mailbox: MailboxSyncPeriodicSource) => [fixed, mailbox],
-      inject: [FixedWindowPeriodicSource, MailboxSyncPeriodicSource],
+      useFactory: (
+        fixed: FixedWindowPeriodicSource,
+        mailbox: MailboxSyncPeriodicSource,
+        boardSync: BoardSyncPeriodicSource,
+      ) => [fixed, mailbox, boardSync],
+      inject: [FixedWindowPeriodicSource, MailboxSyncPeriodicSource, BoardSyncPeriodicSource],
     },
   ],
   exports: [WorkerHandlerRegistry, WorkerRunner],
@@ -79,6 +85,8 @@ export class WorkerModule implements OnModuleInit {
     private readonly prospectHandler: ProspectHandler,
     private readonly growthAiGenerateHandler: GrowthAiGenerateHandler,
     private readonly growthGscSyncHandler: GrowthGscSyncHandler,
+    private readonly growthBoardSyncHandler: GrowthBoardSyncHandler,
+    private readonly boardSyncPeriodicSource: BoardSyncPeriodicSource,
     private readonly crmAttachmentScanHandler: CrmAttachmentScanHandler,
     private readonly crmSlaCheckHandler: CrmSlaCheckHandler,
     private readonly crmDeliveryAfterSalesHandler: CrmDeliveryAfterSalesHandler,
@@ -103,6 +111,7 @@ export class WorkerModule implements OnModuleInit {
     this.registry.register(this.prospectHandler)
     this.registry.register(this.growthAiGenerateHandler)
     this.registry.register(this.growthGscSyncHandler)
+    this.registry.register(this.growthBoardSyncHandler)
     this.registry.register(this.crmAttachmentScanHandler)
     this.registry.register(this.crmSlaCheckHandler)
     this.registry.register(this.crmDeliveryAfterSalesHandler)

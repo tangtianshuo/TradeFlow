@@ -2,7 +2,7 @@
  * 作者: Void
  * 创建: 2026-12-11
  *
- * 描述: 增长运营（growth）权限点代码注册表（共 23 项，接入方式见 docs/指南/新模块接入指南.md）
+ * 描述: 增长运营（growth）权限点代码注册表（共 25 项，接入方式见 docs/指南/新模块接入指南.md）
  */
 import type { PermissionPoint } from '../system/permissions'
 
@@ -33,12 +33,14 @@ export const GROWTH_PERMISSION_CODES = {
   GSC_MANAGE: 'growth:gsc:manage',
   GSC_SYNC: 'growth:gsc:sync',
   GSC_TODO_UPDATE: 'growth:gsc:todo-update',
+  BOARD_QUERY: 'growth:board:query',
+  BOARD_SYNC: 'growth:board:sync',
 } as const
 
 /** growth 模块注册名（权限串首段须与之相等，注册表启动期校验） */
 export const GROWTH_MODULE_NAME = 'growth'
 
-/** growth 模块全量权限点清单（23 项） */
+/** growth 模块全量权限点清单（25 项） */
 export const GROWTH_PERMISSIONS: readonly PermissionPoint[] = [
   { code: GROWTH_PERMISSION_CODES.PROSPECT_SETTINGS, label: '管理全站获客密钥及 AI 回复分析' },
   { code: GROWTH_PERMISSION_CODES.PROSPECT_FOLLOW, label: '智能跟单与回复研判' },
@@ -63,4 +65,6 @@ export const GROWTH_PERMISSIONS: readonly PermissionPoint[] = [
   { code: GROWTH_PERMISSION_CODES.GSC_MANAGE, label: 'GSC 站点授权管理' },
   { code: GROWTH_PERMISSION_CODES.GSC_SYNC, label: 'GSC 手动触发同步' },
   { code: GROWTH_PERMISSION_CODES.GSC_TODO_UPDATE, label: 'SEO 优化待办处理' },
+  { code: GROWTH_PERMISSION_CODES.BOARD_QUERY, label: '获客看板（公共采购趋势）查询' },
+  { code: GROWTH_PERMISSION_CODES.BOARD_SYNC, label: '获客看板数据手动同步' },
 ]

@@ -36,6 +36,7 @@ describe('OutboxService', () => {
   let updateQb: {
     update: jest.Mock
     set: jest.Mock
+    andWhere: jest.Mock
     where: jest.Mock
     execute: jest.Mock<() => Promise<{ affected: number }>>
   }
@@ -60,6 +61,7 @@ describe('OutboxService', () => {
     updateQb = {
       update: jest.fn().mockReturnThis(),
       set: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       execute: jest.fn<() => Promise<{ affected: number }>>().mockResolvedValue({ affected: 1 }),
     }
@@ -240,6 +242,16 @@ describe('OutboxService', () => {
       status: OutboxTaskStatus.UNKNOWN,
       lastError: 'SMTP socket timeout',
     }))
+  })
+
+  it('失败重试仅允许同类型、同幂等键的非外发死信任务', async () => {
+    repo.createQueryBuilder.mockReturnValue(updateQb)
+    const input = { taskType: 'growth.board.sync', idempotencyKey: 'day-key', payload: { triggerKind: 'manual' } }
+    expect(await service.retryDead('task-1', input)).toBe(true)
+    expect(updateQb.where).toHaveBeenCalledWith({
+      id: 'task-1', taskType: input.taskType, idempotencyKey: input.idempotencyKey, isOutbound: false, status: OutboxTaskStatus.DEAD,
+    })
+    expect(updateQb.set).toHaveBeenCalledWith(expect.objectContaining({ attempts: 0, status: OutboxTaskStatus.PENDING, payload: input.payload }))
   })
 
   it('应支持人工取消与重放异常任务', async () => {

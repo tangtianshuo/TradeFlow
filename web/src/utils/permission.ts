@@ -42,6 +42,7 @@ const DOMAIN_LABELS: Record<string, string> = {
   campaign: '推广归因',
   ai: 'AI 文案草稿',
   gsc: 'GSC 监测',
+  board: '获客看板',
   account: '客户主档',
   inquiry: '询盘受理',
   opportunity: '采购商机',

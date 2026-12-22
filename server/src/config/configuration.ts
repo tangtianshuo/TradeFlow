@@ -100,4 +100,14 @@ export default () => ({
     // ESP 授权群发通用 REST 网关基础地址（如 https://esp-gw.example.com），未配置时群发投递拒绝执行
     espApiBaseUrl: process.env.MAIL_ESP_API_BASE_URL ?? '',
   },
+  datahub: {
+    // NovaDataHub 数据开放平台（独立部署）：基础地址 / 内部租户凭据与容错参数；
+    // appId+secret 未配置时客户端 isConfigured() 为 false，调用方据此隐藏入口（见 docs/数据开放平台/TradeFlow对接实现设计.md）
+    baseUrl: process.env.DATAHUB_BASE_URL ?? 'http://localhost:3101',
+    appId: process.env.DATAHUB_APP_ID ?? '',
+    appSecret: process.env.DATAHUB_APP_SECRET ?? '',
+    timeoutMs: parseInt(process.env.DATAHUB_TIMEOUT_MS ?? '10000', 10),
+    breakerThreshold: parseInt(process.env.DATAHUB_BREAKER_THRESHOLD ?? '5', 10),
+    breakerCooldownMs: parseInt(process.env.DATAHUB_BREAKER_COOLDOWN_MS ?? '60000', 10),
+  },
 })

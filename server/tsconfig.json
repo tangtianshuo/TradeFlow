@@ -1,9 +1,10 @@
 {
   // 显式声明包含范围：src 源码 + test e2e，让 spec 文件的项目归属无歧义
   // （tsconfig.build.json 排除 test 与 spec 仅供构建，两者互补而非冲突）
-  "include": ["src/**/*", "test/**/*"],
+  "include": ["src/**/*", "test/**/*", "scripts/**/*"],
   "compilerOptions": {
     "module": "commonjs",
+    "resolveJsonModule": true,
     "declaration": true,
     "removeComments": false,
     "emitDecoratorMetadata": true,

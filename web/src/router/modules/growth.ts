@@ -37,6 +37,12 @@ export const growthRoutes: RouteRecordRaw[] = [
         component: () => import('@/views/growth/gsc/index.vue'),
         meta: { title: 'GSC 搜索监测', icon: 'online', permission: 'growth:gsc:query', keepAlive: true },
       },
+      {
+        path: 'board',
+        name: 'GrowthBoard',
+        component: () => import('@/views/growth/board/index.vue'),
+        meta: { title: '获客看板', icon: 'chart', permission: 'growth:board:query' },
+      },
     ],
   },
 ]

@@ -12,6 +12,7 @@ import { CrmRecommendationScanDueHandler } from '../modules/crm/lifecycle/recomm
 import { CrmAttachmentScanHandler } from '../modules/crm/routing/attachment-scan.handler'
 import { CrmSlaCheckHandler } from '../modules/crm/routing/sla-check.handler'
 import { GrowthAiGenerateHandler } from '../modules/growth/ai/ai-generate.handler'
+import { GrowthBoardSyncHandler } from '../modules/growth/board/board-sync.handler'
 import { GrowthModule } from '../modules/growth/growth.module'
 import { GrowthGscSyncHandler } from '../modules/growth/gsc/gsc-sync.handler'
 import { FollowWriter } from '../modules/growth/prospect/follow-writer'
@@ -41,6 +42,7 @@ describe('WorkerModule 装配契约', () => {
     [ProspectHandler, GrowthModule],
     [GrowthAiGenerateHandler, GrowthModule],
     [GrowthGscSyncHandler, GrowthModule],
+    [GrowthBoardSyncHandler, GrowthModule],
     [CrmAttachmentScanHandler, CrmModule],
     [CrmSlaCheckHandler, CrmModule],
     [CrmDeliveryAfterSalesHandler, CrmModule],

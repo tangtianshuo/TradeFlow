@@ -32,6 +32,7 @@ import { AiModule } from './modules/ai/ai.module'
 import { AnalyticsModule } from './modules/analytics/analytics.module'
 import { CmsModule } from './modules/cms/cms.module'
 import { CrmModule } from './modules/crm/crm.module'
+import { DatahubClientModule } from './modules/datahub-client/datahub-client.module'
 import { GrowthModule } from './modules/growth/growth.module'
 import { MailModule } from './modules/mail/mail.module'
 import { NotificationModule } from './modules/notification/notification.module'
@@ -109,6 +110,8 @@ import { OutboxModule } from './worker/outbox.module'
     AnalyticsModule,
     // AI 员工：员工卡 / 任务 / 审批 / 凭据 + 自研 agent loop（阶段二升级 dsh sidecar）
     AiModule,
+    // 数据开放平台客户端：NovaDataHub 开放网关薄消费层（token 换发缓存 / 熔断降级，无库依赖）
+    DatahubClientModule,
   ],
   controllers: [AppController],
   providers: [

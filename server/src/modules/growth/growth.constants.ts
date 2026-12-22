@@ -158,6 +158,7 @@ export const GROWTH_OUTBOX_TASKS = {
   AI_GENERATE: 'growth.ai.generate',
   PROSPECT_RUN: 'growth.prospect.run',
   GSC_SYNC: 'growth.gsc.sync',
+  BOARD_SYNC: 'growth.board.sync',
 } as const
 
 /** GSC 异常检测阈值常量 */

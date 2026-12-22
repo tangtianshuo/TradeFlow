@@ -1,7 +1,9 @@
-import { AxiosError, type InternalAxiosRequestConfig } from 'axios'
+import { AxiosError, CanceledError, type InternalAxiosRequestConfig } from 'axios'
+import { ElMessage } from 'element-plus'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { http } from './http'
+
+import { http, isRequestCancel } from './http'
 
 // element-plus 的 ElMessage 依赖 DOM 渲染，node 环境下 mock 掉（本组用例只走成功路径，不触发提示）
 vi.mock('element-plus', () => ({ ElMessage: { error: vi.fn() } }))
@@ -163,5 +165,31 @@ describe('http 鉴权注入与 401 处理', () => {
     })
 
     await expect(http.get('/demo')).rejects.toMatchObject({ name: 'ApiError', code: 100000000 })
+  })
+})
+
+describe('http 请求作废处理', () => {
+  afterEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('AbortController 作废请求静默 reject：不弹「网络异常」、不包装成 ApiError、isRequestCancel 可识别', async () => {
+    const controller = new AbortController()
+    // 模拟请求飞行中被 abort（cancel 无 response；adapter 拒绝 CanceledError 等价于 xhr 适配层行为）
+    http.defaults.adapter = (config) => {
+      return new Promise((_, reject) => {
+        controller.signal.addEventListener('abort', () =>
+          reject(new CanceledError('canceled', config)),
+        )
+      })
+    }
+
+    const request = http.get('/demo', { signal: controller.signal })
+    controller.abort()
+    // 原样透传 CanceledError（非 ApiError），供调用方 isRequestCancel 静默丢弃
+    await expect(request).rejects.toMatchObject({ name: 'CanceledError' })
+    expect(ElMessage.error).not.toHaveBeenCalled()
+    expect(isRequestCancel(new CanceledError('canceled'))).toBe(true)
+    expect(isRequestCancel(new Error('普通错误'))).toBe(false)
   })
 })

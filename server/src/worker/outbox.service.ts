@@ -294,6 +294,28 @@ export class OutboxService {
     return (res.affected ?? 0) > 0
   }
 
+  /** 同一业务手动重试已耗尽重试次数的内部任务。条件更新保证并发点击只恢复一次。 */
+  async retryDead(id: string, input: EnqueueOutboxTaskInput): Promise<boolean> {
+    const res = await this.taskRepo.createQueryBuilder()
+      .update(OutboxTaskEntity)
+      .set({
+        status: OutboxTaskStatus.PENDING,
+        payload: input.payload as never,
+        attempts: 0,
+        nextRunAt: new Date(),
+        leaseOwner: null,
+        leaseUntil: null,
+        resolvedAt: null,
+        lastError: null,
+      })
+      .where({
+        id, taskType: input.taskType, idempotencyKey: input.idempotencyKey, isOutbound: false, status: OutboxTaskStatus.DEAD,
+      })
+      .andWhere('deleted_at IS NULL')
+      .execute()
+    return res.affected === 1
+  }
+
   /** 人工核查后重放 DEAD / UNKNOWN 任务（重置重试次数并立即入队） */
   async replayTask(id: string): Promise<boolean> {
     const res = await this.taskRepo

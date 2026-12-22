@@ -2,14 +2,14 @@
  * 作者: Void
  * 创建: 2026-12-11
  *
- * 描述: 增长运营（growth）错误码常量表（模块段 005，500100000 ~ 500300002）
+ * 描述: 增长运营（growth）错误码常量表（模块段 005，500100000 ~ 500400003）
  */
 import { ErrorCode } from '../../common/errors/error-code'
 
 /**
  * growth 模块（模块段 005）分域错误码。
  *
- * 子域划分：001 活动与链接 / 002 AI 草稿 / 003 GSC 与待办。
+ * 子域划分：001 活动与链接 / 002 AI 草稿 / 003 GSC 与待办 / 004 获客看板。
  */
 export const GrowthErrorCode = {
   // ===== 子域 001：活动与链接 =====
@@ -37,4 +37,14 @@ export const GrowthErrorCode = {
   GSC_SYNC_FAILED: new ErrorCode(500300001, 'GSC 数据拉取失败'),
   /** SEO 优化待办不存在 */
   SEO_TODO_NOT_EXISTS: new ErrorCode(500300002, 'SEO 优化待办不存在'),
+
+  // ===== 子域 004：获客看板 =====
+  /** 数据开放平台凭据未配置，获客看板不可用 */
+  BOARD_DATAHUB_NOT_CONFIGURED: new ErrorCode(500400000, '数据开放平台凭据未配置，获客看板不可用'),
+  /** 看板数据来源不在准入清单或已停用 */
+  BOARD_SOURCE_UNKNOWN: new ErrorCode(500400001, '看板数据来源不在准入清单或已停用'),
+  /** 看板同步窗口参数非法（开始日期晚于结束日期） */
+  BOARD_WINDOW_INVALID: new ErrorCode(500400002, '看板同步窗口参数非法（开始日期晚于结束日期）'),
+  /** 明细实时检索暂不可用（平台限流或故障） */
+  BOARD_DRILL_UNAVAILABLE: new ErrorCode(500400003, '明细实时检索暂不可用（平台限流或故障），请稍后重试'),
 } as const

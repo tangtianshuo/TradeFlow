@@ -122,6 +122,11 @@ http.interceptors.response.use(
     return body as unknown as AxiosResponse
   },
   (error) => {
+    // 请求被调用方作废（AbortController 竞态淘汰旧请求）：静默原样 reject——新请求已接管，
+    // 且 cancel 时无 response，落入下方分支必误弹「网络异常」并可能误触 401 语义
+    if (axios.isCancel(error)) {
+      return Promise.reject(error)
+    }
     // HTTP 401：token 缺失 / 无效 / 过期 / 用户已失效（后端全局异常过滤器保证响应体为 { code, message }）
     if (error?.response?.status === 401) {
       redirectToLoginOnUnauthorized()
@@ -136,3 +141,8 @@ http.interceptors.response.use(
     return Promise.reject(new ApiError(message, code))
   },
 )
+
+/** 请求是否被调用方作废（AbortController / cancel）：调用方据此静默丢弃旧请求，不提示、不降级 */
+export function isRequestCancel(error: unknown): boolean {
+  return axios.isCancel(error)
+}

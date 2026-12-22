@@ -78,3 +78,51 @@ html.dark {
 
   --n1-shadow-popup: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
+
+/* ============ 获客看板专属（恒定深色大屏，:root 与 html.dark 同值双定义） ============ */
+:root,
+html.dark {
+  /* 画布与面板（深空蓝黑系，比 --n1-canvas 暗色 #101318 更深一档以托起面板） */
+  --n1-board-bg: #0b1118; /* 页面画布 */
+  --n1-board-mask: rgba(11, 17, 24, 0.6); /* EP loading 遮罩（bg 的 60% alpha） */
+  --n1-board-panel: #121a24; /* 图表面板 / 卡片底 */
+  --n1-board-fill: #1a2634; /* 嵌套块 / hover / tooltip 底 */
+  --n1-board-border: #223041; /* 面板描边 */
+  --n1-board-divider: #1a2530; /* 面板内分割 */
+  /* 文字梯度（面板底 WCAG：15.2:1 / 8.3:1 / 4.7:1） */
+  --n1-board-text-1: #e9f0f6;
+  --n1-board-text-2: #a3b5c5;
+  --n1-board-text-3: #71879b;
+  /* 品牌青碧（延续「青碧卡片浮起」：亮 accent 用于徽标/描边/合计线/同步按钮，9.4:1） */
+  --n1-board-accent: #2dd4bf;
+  --n1-board-accent-bg: rgba(45, 212, 191, 0.12);
+  /* 图表系列色 chart-1..8（青碧锚定，固定顺序即 CVD 安全机制） */
+  --n1-board-chart-1: #10a394; /* 青（品牌 slot；取 #14b8a6 压暗一档过暗带验证，视觉同族） */
+  --n1-board-chart-2: #e0761f; /* 橙 */
+  --n1-board-chart-3: #4d94f0; /* 蓝 */
+  --n1-board-chart-4: #c2930b; /* 黄 */
+  --n1-board-chart-5: #e0559e; /* 品红 */
+  --n1-board-chart-6: #3fae5c; /* 绿 */
+  --n1-board-chart-7: #8f7bf2; /* 紫 */
+  --n1-board-chart-8: #e35d5d; /* 红（与状态红并存时靠图标+文字区分，不靠色相） */
+  /* 热力图 teal 顺序色阶（值大=亮，暗底锚点翻转） */
+  --n1-board-seq-1: #2a565e;
+  --n1-board-seq-2: #1e6f6e;
+  --n1-board-seq-3: #17877f;
+  --n1-board-seq-4: #129e91;
+  --n1-board-seq-5: #10bcaa;
+  --n1-board-seq-6: #33d2bc;
+  --n1-board-seq-7: #6fe8d2;
+  /* 增量徽标（恒带 ↑↓ 图标不作色彩单通道） */
+  --n1-board-up: #4ade80;
+  --n1-board-up-bg: rgba(74, 222, 128, 0.12);
+  --n1-board-down: #f87171;
+  --n1-board-down-bg: rgba(248, 113, 113, 0.12);
+  /* 健康状态（恒配图标+文字；与系列色刻意错位，防状态冒充系列） */
+  --n1-board-status-good: #34d399;
+  --n1-board-status-warn: #fbbf24;
+  --n1-board-status-bad: #f87171;
+  /* 图表 chrome */
+  --n1-board-grid: #1d2937; /* 网格 hairline 1px 实线（禁虚线） */
+  --n1-board-axis: #2b3a4a; /* 轴线 */
+}

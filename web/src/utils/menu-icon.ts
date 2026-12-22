@@ -18,6 +18,7 @@ import {
   Setting,
   Suitcase,
   Tools,
+  TrendCharts,
   User,
   UserFilled,
 } from '@element-plus/icons-vue'
@@ -41,6 +42,7 @@ const ICON_MAP: Record<string, Component> = {
   demo: Collection,
   product: Goods,
   ai: Cpu,
+  chart: TrendCharts,
 }
 
 export function resolveMenuIcon(icon: string | null | undefined): Component {
