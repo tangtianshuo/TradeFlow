@@ -14,12 +14,13 @@ export const CRM_PERMISSION_CODES = {
   ACCOUNT_UPDATE: 'crm:account:update',
   ACCOUNT_MERGE: 'crm:account:merge',
 
-  // ===== 询盘（5） =====
+  // ===== 询盘（6） =====
   INQUIRY_QUERY: 'crm:inquiry:query',
   INQUIRY_CREATE: 'crm:inquiry:create',
   INQUIRY_UPDATE: 'crm:inquiry:update',
   INQUIRY_CLAIM: 'crm:inquiry:claim',
   INQUIRY_ASSIGN: 'crm:inquiry:assign',
+  INQUIRY_IMPORT: 'crm:inquiry:import',
 
   // ===== 商机（4） =====
   OPPORTUNITY_QUERY: 'crm:opportunity:query',
@@ -53,6 +54,7 @@ export const CRM_PERMISSIONS: readonly PermissionPoint[] = [
   { code: CRM_PERMISSION_CODES.INQUIRY_UPDATE, label: '询盘有效性判定与编辑' },
   { code: CRM_PERMISSION_CODES.INQUIRY_CLAIM, label: '询盘认领' },
   { code: CRM_PERMISSION_CODES.INQUIRY_ASSIGN, label: '分单改派与争议裁决' },
+  { code: CRM_PERMISSION_CODES.INQUIRY_IMPORT, label: '历史询盘幂等导入' },
 
   { code: CRM_PERMISSION_CODES.OPPORTUNITY_QUERY, label: '商机查询' },
   { code: CRM_PERMISSION_CODES.OPPORTUNITY_CREATE, label: '商机新增' },

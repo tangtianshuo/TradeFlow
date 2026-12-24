@@ -37,13 +37,19 @@ import type {
   TeamQueueVo,
   WorkbenchVo,
 } from './dto/inquiry.dto'
+import { ImportLegacyInquiryDto } from './dto/legacy-inquiry-import.dto'
+import type { ImportLegacyInquiryResultVo } from './dto/legacy-inquiry-import.dto'
 import { CrmInquiryService } from './inquiry.service'
+import { CrmLegacyInquiryImportService } from './legacy-inquiry-import.service'
 
 @ApiTags('CRM-询盘与工作台')
 @ApiBearerAuth()
 @Controller('crm')
 export class CrmInquiryController {
-  constructor(private readonly inquiryService: CrmInquiryService) {}
+  constructor(
+    private readonly inquiryService: CrmInquiryService,
+    private readonly legacyImportService: CrmLegacyInquiryImportService,
+  ) {}
 
   @ApiOperation({ summary: '我的工作台：待接单、待首复、逾期跟进与个人待办' })
   @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_QUERY)
@@ -95,6 +101,17 @@ export class CrmInquiryController {
     @CurrentUser() user: AuthUser,
   ): Promise<{ inquiryId: string, inquiryNo: string, assignmentStatus: number }> {
     return this.inquiryService.createManualInquiry(dto, user.id)
+  }
+
+  @ApiOperation({ summary: '历史询盘幂等导入（保留原编号与下架 SKU 快照，不触发发信与 SLA）' })
+  @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_IMPORT)
+  @OperateLog('询盘管理', '历史询盘幂等导入')
+  @Post('inquiries/import-legacy')
+  async importLegacyInquiry(
+    @Body() dto: ImportLegacyInquiryDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<ImportLegacyInquiryResultVo> {
+    return this.legacyImportService.importOne(dto, user.id)
   }
 
   @ApiOperation({ summary: '原子条件认领公海/待接单询盘' })

@@ -58,6 +58,7 @@ import { CrmTodoEntity } from './entities/crm-todo.entity'
 import { CrmWorkCalendarEntity } from './entities/crm-work-calendar.entity'
 import { CrmInquiryController } from './inquiry/inquiry.controller'
 import { CrmInquiryService } from './inquiry/inquiry.service'
+import { CrmLegacyInquiryImportService } from './inquiry/legacy-inquiry-import.service'
 import { CrmFirstResponseService } from './intake/first-response.service'
 import { CrmIntakePublicController } from './intake/intake-public.controller'
 import { CrmIntakeService } from './intake/intake.service'
@@ -127,6 +128,7 @@ const CRM_ENTITIES = [
     CrmIntakeService,
     CrmFirstResponseService,
     CrmInquiryService,
+    CrmLegacyInquiryImportService,
     CrmAccountService,
     CrmOpportunityService,
     CrmHandoverService,
