@@ -30,6 +30,7 @@ import { CmsPageService } from './page/page.service'
 import { CMS_MODULE_NAME, CMS_PERMISSIONS } from './permissions'
 import { CmsProvisionController } from './provision/provision.controller'
 import { CmsProvisionService } from './provision/provision.service'
+import { CmsCatalogSnapshotBuilder } from './publish/catalog-snapshot.builder'
 import { CmsPublishController } from './publish/publish.controller'
 import { CmsPublishService } from './publish/publish.service'
 import { SitePublishCheckerRegistry } from './publish/site-publish-checker.registry'
@@ -84,6 +85,7 @@ const CMS_ENTITIES = [
     CmsProvisionService,
     CmsPageService,
     SitePublishCheckerRegistry,
+    CmsCatalogSnapshotBuilder,
     CmsPublishService,
     CmsSitePublishHandler,
     StorefrontPublicService,

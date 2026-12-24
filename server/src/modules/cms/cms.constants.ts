@@ -276,6 +276,8 @@ export interface PublishSnapshotPayload {
     name: string
     locales: string[]
     defaultLocale: string
+    urlLocaleMode?: CmsUrlLocaleMode
+    siteConfig?: SiteExtendedConfig
     themeConfig: Record<string, unknown>
     contactConfig: Record<string, unknown>
     navigationI18n: Record<string, unknown>

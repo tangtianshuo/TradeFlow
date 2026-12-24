@@ -4,7 +4,7 @@
  *
  * 描述: 站点预览与发布服务：草稿预览令牌签发/撤销/校验、发布前联检、不可变快照冻结与一键回滚
  */
-import { Injectable } from '@nestjs/common'
+import { Injectable, Optional } from '@nestjs/common'
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
 import { randomBytes } from 'node:crypto'
 import { In } from 'typeorm'
@@ -25,6 +25,7 @@ import {
   CMS_RELEASE_STATUS,
   CMS_SITE_STATUS,
   CMS_TLS_STATUS,
+  CMS_URL_LOCALE_MODE,
 } from '../cms.constants'
 import type { PublishSnapshotPayload } from '../cms.constants'
 import { normalizePageSlug, sha256Hex } from '../cms.utils'
@@ -32,10 +33,12 @@ import { CmsCollectionEntity } from '../entities/cms-collection.entity'
 import { CmsPageBlockEntity } from '../entities/cms-page-block.entity'
 import { CmsPageEntity } from '../entities/cms-page.entity'
 import { CmsPreviewTokenEntity } from '../entities/cms-preview-token.entity'
+import { CmsPublishCatalogSnapshotEntity } from '../entities/cms-publish-catalog-snapshot.entity'
 import { CmsPublishReleaseEntity } from '../entities/cms-publish-release.entity'
 import { CmsSiteDomainEntity } from '../entities/cms-site-domain.entity'
 import { CmsSiteEntity } from '../entities/cms-site.entity'
 import { CmsErrorCode } from '../error-codes'
+import { CmsCatalogSnapshotBuilder } from './catalog-snapshot.builder'
 import type {
   CreatePreviewTokenDto,
   PreviewTokenVo,
@@ -77,6 +80,8 @@ export class CmsPublishService {
     private readonly siteScopeService: SiteScopeService,
     private readonly outboxService: OutboxService,
     private readonly checkerRegistry: SitePublishCheckerRegistry,
+    @Optional()
+    private readonly catalogSnapshotBuilder?: CmsCatalogSnapshotBuilder,
   ) {}
 
   /** 生成高熵草稿预览令牌（SHA-256 哈希存库，默认 30 分钟过期） */
@@ -316,6 +321,12 @@ export class CmsPublishService {
       }
     }
 
+    // 4.5 目录合规联检（单品语种、商品外链白名单）
+    if (this.catalogSnapshotBuilder) {
+      const catalogItems = await this.catalogSnapshotBuilder.validateCatalogForPublish(site)
+      items.push(...catalogItems)
+    }
+
     // 5. 可插拔扩展检查（crm/mail 注册器；未注册时执行 Stage 1 默认基础检查）
     const extItems = await this.checkerRegistry.runAll({
       site,
@@ -410,6 +421,9 @@ export class CmsPublishService {
     ])
 
     const snapshotPayload = this.buildSnapshotPayload(site, domains, pages, blocks)
+    const builtCatalog = this.catalogSnapshotBuilder
+      ? await this.catalogSnapshotBuilder.buildCatalogSnapshot(site)
+      : null
 
     return this.dataSource.transaction(async (manager) => {
       const releaseRepo = manager.getRepository(CmsPublishReleaseEntity)
@@ -431,6 +445,22 @@ export class CmsPublishService {
           publishedAt: null,
         }),
       )
+
+      if (builtCatalog) {
+        const catalogRepo = manager.getRepository(CmsPublishCatalogSnapshotEntity)
+        await catalogRepo.save(
+          catalogRepo.create({
+            releaseId: release.id,
+            siteId,
+            versionNo: nextVersionNo,
+            sourceCatalogReleaseId: null,
+            catalogPayload: builtCatalog.payload,
+            productCount: builtCatalog.productCount,
+            skuCount: builtCatalog.skuCount,
+            contentHash: builtCatalog.contentHash,
+          }),
+        )
+      }
 
       const idempotencyKey = `cms:publish:${siteId}:v${nextVersionNo}`
       const enqueued = await this.outboxService.enqueue(
@@ -531,6 +561,28 @@ export class CmsPublishService {
         }),
       )
 
+      // 同步回滚目录公开投影（零拷贝引用历史目录快照，确保页面与商品/SKU 同步回滚）
+      if (this.catalogSnapshotBuilder) {
+        const catalogRepo = manager.getRepository(CmsPublishCatalogSnapshotEntity)
+        const targetCatalog = await catalogRepo.findOne({
+          where: { releaseId: targetRelease.id, siteId },
+        })
+        if (targetCatalog) {
+          await catalogRepo.save(
+            catalogRepo.create({
+              releaseId: newRelease.id,
+              siteId,
+              versionNo: nextVersionNo,
+              sourceCatalogReleaseId: targetCatalog.sourceCatalogReleaseId ?? targetCatalog.releaseId,
+              catalogPayload: null,
+              productCount: targetCatalog.productCount,
+              skuCount: targetCatalog.skuCount,
+              contentHash: targetCatalog.contentHash,
+            }),
+          )
+        }
+      }
+
       await siteRepo.update(siteId, {
         publishedReleaseId: newRelease.id,
         publishedAt: now,
@@ -614,6 +666,8 @@ export class CmsPublishService {
         name: site.name,
         locales: site.locales ?? ['en'],
         defaultLocale: site.defaultLocale,
+        urlLocaleMode: site.urlLocaleMode ?? CMS_URL_LOCALE_MODE.QUERY,
+        siteConfig: site.siteConfig ?? {},
         themeConfig: site.themeConfig ?? {},
         contactConfig: site.contactConfig ?? {},
         navigationI18n: site.navigationI18n ?? {},
