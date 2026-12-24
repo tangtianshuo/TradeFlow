@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest'
 
 import {
   appendPreviewTokenToPath,
+  buildLocalePrefixedPath,
   buildPrimaryRedirectUrl,
+  buildSwitchLocalePath,
   extractHostFromHeaders,
+  extractLocaleFromPath,
   extractPreviewToken,
+  isLocalePathSegment,
   negotiateSiteLocale,
   normalizePageSlug,
   normalizeSiteHost,
@@ -86,5 +90,66 @@ describe('site-host', () => {
 
     expect(appendPreviewTokenToPath('/products/lathe#specs', 'tok 1')).toBe('/products/lathe?preview_token=tok%201#specs')
     expect(appendPreviewTokenToPath('https://wa.me/123', 'tok-1')).toBe('https://wa.me/123')
+  })
+
+  it('应准确识别路径首段多语言前缀并剥离出干净子路径', () => {
+    expect(isLocalePathSegment('en')).toBe(true)
+    expect(isLocalePathSegment('zh-CN')).toBe(true)
+    expect(isLocalePathSegment('zh')).toBe(true)
+    expect(isLocalePathSegment('products')).toBe(false)
+    expect(isLocalePathSegment('about')).toBe(false)
+    expect(isLocalePathSegment('oem-odm')).toBe(false)
+    expect(isLocalePathSegment('zh-CN', ['en'])).toBe(false)
+
+    expect(extractLocaleFromPath('/en/products/safety-bag')).toEqual({
+      locale: 'en',
+      strippedPath: '/products/safety-bag',
+    })
+    expect(extractLocaleFromPath('/zh-CN')).toEqual({
+      locale: 'zh-CN',
+      strippedPath: '/',
+    })
+    expect(extractLocaleFromPath('/zh/categories/backpack?page=2')).toEqual({
+      locale: 'zh-CN',
+      strippedPath: '/categories/backpack',
+    })
+    expect(extractLocaleFromPath('/products/safety-bag')).toEqual({
+      locale: null,
+      strippedPath: '/products/safety-bag',
+    })
+  })
+
+  it('路径前缀语种应高于 ?lang= 与 Cookie 优先级', () => {
+    expect(negotiateSiteLocale({
+      pathLocale: 'zh-CN',
+      queryLocale: 'en',
+      cookieLocale: 'en',
+      siteDefaultLocale: 'en',
+      supportedLocales: ['en', 'zh-CN'],
+    })).toBe('zh-CN')
+
+    expect(negotiateSiteLocale({
+      pathLocale: null,
+      queryLocale: 'zh-CN',
+      cookieLocale: 'en',
+      siteDefaultLocale: 'en',
+      supportedLocales: ['en', 'zh-CN'],
+    })).toBe('zh-CN')
+  })
+
+  it('路径前缀模式下的链接生成与语言切换应保留子路径、查询参数与锚点且避免重复前缀', () => {
+    expect(buildLocalePrefixedPath('/', 'en', true)).toBe('/en')
+    expect(buildLocalePrefixedPath('/products/bag?tab=specs#faq', 'zh-CN', true))
+      .toBe('/zh-CN/products/bag?tab=specs#faq')
+    expect(buildLocalePrefixedPath('/en/products/bag', 'zh-CN', true)).toBe('/zh-CN/products/bag')
+    expect(buildLocalePrefixedPath('/products/bag', 'zh-CN', false)).toBe('/products/bag')
+    expect(buildLocalePrefixedPath('https://wa.me/123', 'en', true)).toBe('https://wa.me/123')
+    expect(buildLocalePrefixedPath('#inquiry-form', 'en', true)).toBe('#inquiry-form')
+
+    expect(buildSwitchLocalePath('/en/products/bag?keyword=led&lang=en#specs', 'zh-CN', true))
+      .toBe('/zh-CN/products/bag?keyword=led#specs')
+    expect(buildSwitchLocalePath('/zh-CN', 'en', true)).toBe('/en')
+    expect(buildSwitchLocalePath('/products/bag?keyword=led', 'zh-CN', false))
+      .toBe('/products/bag?keyword=led&lang=zh-CN')
   })
 })

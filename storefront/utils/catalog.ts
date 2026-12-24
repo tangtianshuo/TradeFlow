@@ -17,7 +17,9 @@ export function productTitleFor(product: StorefrontProductSummary, locale: Store
 }
 
 export function galleryFor(product: StorefrontProductSummary): string[] {
-  const images = product.skus?.flatMap(sku => sku.images ?? []) ?? []
+  const galleryUrls = product.gallery?.map(item => item.url) ?? []
+  const skuImages = product.skus?.flatMap(sku => sku.images ?? []) ?? []
+  const images = [...galleryUrls, ...skuImages]
   if (product.coverImageUrl)
     images.unshift(product.coverImageUrl)
   return [...new Set(images.filter(Boolean))]

@@ -7,6 +7,8 @@
 
 export type StorefrontLocale = 'en' | 'zh-CN'
 
+export type StorefrontUrlLocaleMode = 'prefix' | 'query'
+
 export type I18nMap<T = string> = Record<string, T>
 
 export interface ApiEnvelope<T = unknown> {
@@ -57,6 +59,25 @@ export interface StorefrontSeoDefaults {
   analyticsId?: string
 }
 
+export interface StorefrontSiteExtendedConfig {
+  publicBrandNameI18n?: I18nMap
+  organizationNameI18n?: I18nMap
+  whatsapp?: string
+  whatsappRegion?: string
+  trustedDomains?: string[]
+  autoReceipt?: boolean
+  shopConfig?: {
+    enabled?: boolean
+    label?: string
+    url?: string
+  }
+  oemConfig?: {
+    label?: string
+    details?: string
+  }
+  [key: string]: unknown
+}
+
 export interface StorefrontSiteInfo {
   id: string
   code: string
@@ -64,8 +85,10 @@ export interface StorefrontSiteInfo {
   primaryHost?: string
   locales: string[]
   defaultLocale: string
+  urlLocaleMode?: StorefrontUrlLocaleMode
   themeConfig?: StorefrontThemeConfig
   contactConfig?: StorefrontContactConfig
+  extendedConfig?: StorefrontSiteExtendedConfig
   navigationI18n?: Record<string, StorefrontNavigation>
   seoDefaultsI18n?: Record<string, StorefrontSeoDefaults>
 }
@@ -163,6 +186,35 @@ export interface StorefrontSku {
   specs?: Record<string, unknown> | StorefrontSkuSpec[]
 }
 
+export interface StorefrontProductGalleryItem {
+  url: string
+  altI18n?: I18nMap
+  legacyPublicPath?: string | null
+}
+
+export interface StorefrontProductFaqItem {
+  question: I18nMap
+  answer: I18nMap
+}
+
+export interface StorefrontProductParameter {
+  name: I18nMap
+  value: I18nMap
+}
+
+export interface StorefrontCategory {
+  id: string
+  parentId?: string | null
+  slug: string
+  nameI18n: I18nMap
+  descriptionI18n?: I18nMap
+  imageUrl?: string | null
+  seoI18n?: Record<string, StorefrontSeoMeta>
+  buyingGuideI18n?: I18nMap
+  comparisonParametersI18n?: I18nMap
+  sort?: number
+}
+
 export interface StorefrontProductSummary {
   /** 站点商品 ID，仅用于站内展示。 */
   id: string
@@ -173,8 +225,15 @@ export interface StorefrontProductSummary {
   summaryI18n?: I18nMap
   descriptionI18n?: I18nMap
   brandName?: string | null
+  model?: string | null
+  material?: string | null
   coverImageKey?: string | null
   coverImageUrl?: string | null
+  categoryIds?: string[]
+  gallery?: StorefrontProductGalleryItem[]
+  faqI18n?: StorefrontProductFaqItem[]
+  parameters?: StorefrontProductParameter[]
+  featuresI18n?: I18nMap[]
   skus: StorefrontSku[]
 }
 

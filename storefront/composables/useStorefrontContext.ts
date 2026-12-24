@@ -32,8 +32,11 @@ import type {
 import { storefrontFailure, unwrapApiResponse } from '~/utils/api'
 import {
   appendPreviewTokenToPath,
+  buildLocalePrefixedPath,
   buildPrimaryRedirectUrl,
+  buildSwitchLocalePath,
   extractHostFromHeaders,
+  extractLocaleFromPath,
   extractPreviewToken,
   negotiateSiteLocale,
   normalizeSiteHost,
@@ -74,6 +77,11 @@ export function useStorefrontContext() {
   const supportedLocales = computed<StorefrontLocale[]>(
     () => contextState.value?.supportedLocales ?? ['en', 'zh-CN'],
   )
+  const primaryHost = computed(() => site.value?.primaryHost || contextState.value?.host || '')
+  const isLocalePrefixMode = computed(() => (
+    Boolean(extractLocaleFromPath(route.path, supportedLocales.value).locale)
+    || site.value?.urlLocaleMode === 'prefix'
+  ))
 
   const navigation = computed<StorefrontNavigation>(() => {
     const ctx = contextState.value
@@ -116,12 +124,18 @@ export function useStorefrontContext() {
       return
     localeState.value = nextLocale
     localeCookie.value = nextLocale
+    if (isLocalePrefixMode.value) {
+      const target = buildSwitchLocalePath(route.fullPath, nextLocale, true)
+      void router.push(target)
+      return
+    }
     const nextQuery = { ...route.query, lang: nextLocale }
     void router.replace({ query: nextQuery })
   }
 
   function resolveLink(path: string): string {
-    return appendPreviewTokenToPath(path, previewToken.value)
+    const localized = buildLocalePrefixedPath(path, localeState.value, isLocalePrefixMode.value)
+    return appendPreviewTokenToPath(localized, previewToken.value)
   }
 
   function applyPreviewHead() {
@@ -147,6 +161,8 @@ export function useStorefrontContext() {
     locale: localeState,
     isPreview,
     previewToken,
+    primaryHost,
+    isLocalePrefixMode,
     supportedLocales,
     navigation,
     headerNavItems,
@@ -266,6 +282,7 @@ export async function resolveStorefrontForRoute(to: RouteLocationNormalized) {
     }
   }
 
+  const { locale: pathLocale } = extractLocaleFromPath(to.path, ctx.supportedLocales)
   const queryLang = typeof to.query.lang === 'string'
     ? to.query.lang
     : typeof to.query.locale === 'string'
@@ -273,6 +290,7 @@ export async function resolveStorefrontForRoute(to: RouteLocationNormalized) {
       : null
 
   localeState.value = negotiateSiteLocale({
+    pathLocale,
     queryLocale: queryLang,
     cookieLocale: localeCookie.value,
     siteDefaultLocale: ctx.site.defaultLocale,
