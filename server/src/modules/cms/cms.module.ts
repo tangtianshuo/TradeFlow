@@ -25,6 +25,7 @@ import { CmsSiteDomainEntity } from './entities/cms-site-domain.entity'
 import { CmsSiteProductCategoryEntity } from './entities/cms-site-product-category.entity'
 import { CmsSiteEntity } from './entities/cms-site.entity'
 import { CmsTemplateEntity } from './entities/cms-template.entity'
+import { CmsLegacyMigrationImportService } from './migration/legacy-migration-import.service'
 import { CmsPageController } from './page/page.controller'
 import { CmsPageService } from './page/page.service'
 import { CMS_MODULE_NAME, CMS_PERMISSIONS } from './permissions'
@@ -89,6 +90,7 @@ const CMS_ENTITIES = [
     CmsPublishService,
     CmsSitePublishHandler,
     StorefrontPublicService,
+    CmsLegacyMigrationImportService,
   ],
   exports: [
     TypeOrmModule,
@@ -98,6 +100,7 @@ const CMS_ENTITIES = [
     CmsPageService,
     CmsSitePublishHandler,
     CmsDomainVerifyHandler,
+    CmsLegacyMigrationImportService,
   ],
 })
 export class CmsModule implements OnModuleInit {

@@ -136,6 +136,35 @@ export interface LegacyInquiryRecord {
   createdAt: string
 }
 
+export interface LegacySiteContentRecord {
+  legacyId: string
+  siteLegacyId: string
+  headlineI18n: Record<string, string>
+  introI18n: Record<string, string>
+  homeSeoTitleI18n: Record<string, string>
+  homeSeoDescriptionI18n: Record<string, string>
+  shopEnabled: boolean
+  shopLabel: string | null
+  shopUrl: string | null
+  oemLabel: string | null
+  oemDetails: string | null
+  aboutI18n: Record<string, string>
+  contactI18n: Record<string, string>
+  privacyI18n: Record<string, string>
+  termsI18n: Record<string, string>
+}
+
+export interface LegacyEditorialPageRecord {
+  legacyId: string
+  siteLegacyId: string
+  slug: string
+  pageType: number
+  titleI18n: Record<string, string>
+  seoI18n: Record<string, unknown>
+  bodyI18n: Record<string, string>
+  sortOrder: number
+}
+
 export interface LegacyMigrationBundle {
   schemaVersion: '2.0'
   exportedAt: string
@@ -145,6 +174,8 @@ export interface LegacyMigrationBundle {
   products: LegacyProductRecord[]
   skus: LegacySkuRecord[]
   siteProducts: LegacySiteProductRecord[]
+  siteContents?: LegacySiteContentRecord[]
+  editorialPages?: LegacyEditorialPageRecord[]
   media: LegacyMediaRecord[]
   externalLinks: LegacyExternalLinkRecord[]
   inquiries: LegacyInquiryRecord[]
@@ -273,6 +304,8 @@ export function precheckMigrationBundle(bundle: LegacyMigrationBundle): BundlePr
       products: bundle.products.length,
       skus: bundle.skus.length,
       siteProducts: bundle.siteProducts.length,
+      siteContents: bundle.siteContents?.length ?? 0,
+      editorialPages: bundle.editorialPages?.length ?? 0,
       media: bundle.media.length,
       externalLinks: bundle.externalLinks.length,
       inquiries: bundle.inquiries.length,
