@@ -20,7 +20,7 @@ import {
 } from 'class-validator'
 
 import { PageParamDto } from '../../../../common/dto/page.dto'
-import type { I18nText, SiteSeoI18n } from '../../pim.constants'
+import type { I18nText, SiteProductFaqItem, SiteSeoI18n } from '../../pim.constants'
 
 /** 站点上架商品出参 */
 export interface SiteProductVo {
@@ -37,6 +37,13 @@ export interface SiteProductVo {
   overrideSeoI18n: SiteSeoI18n | null
   resolvedTitleI18n: I18nText
   siteSlug: string | null
+  publicLocales: string[]
+  faqI18n: SiteProductFaqItem[]
+  homePromoted: boolean
+  whatsappOverride: string | null
+  whatsappOverrideRegion: string | null
+  extraConfig: Record<string, unknown>
+  enabledSkuIds: string[]
   sort: number
   createTime: Date
   updateTime: Date
@@ -125,4 +132,44 @@ export class SiteProductUpdateDto {
   @IsInt({ message: '排序权重必须为整数' })
   @Min(0, { message: '排序权重不能小于 0' })
   sort?: number
+
+  @ApiPropertyOptional({ description: '本站白名单 SKU ID 列表（按数组顺序展示）', type: [String] })
+  @IsOptional()
+  @IsArray({ message: '白名单 SKU 列表必须为数组' })
+  @IsUUID('all', { each: true, message: 'SKU ID 格式不正确' })
+  enabledSkuIds?: string[]
+
+  @ApiPropertyOptional({ description: '站内允许公开的语种列表', type: [String] })
+  @IsOptional()
+  @IsArray({ message: '公开语种列表必须为数组' })
+  @IsString({ each: true, message: '语种代码必须为字符串' })
+  publicLocales?: string[]
+
+  @ApiPropertyOptional({ description: '单品双语 FAQ 列表' })
+  @IsOptional()
+  @IsArray({ message: 'FAQ 列表必须为数组' })
+  faqI18n?: SiteProductFaqItem[]
+
+  @ApiPropertyOptional({ description: '是否首页主推产品' })
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean({ message: '主推标记必须为布尔值' })
+  homePromoted?: boolean
+
+  @ApiPropertyOptional({ description: '单品 WhatsApp 号码覆写' })
+  @IsOptional()
+  @IsString({ message: 'WhatsApp 号码必须为字符串' })
+  @MaxLength(32)
+  whatsappOverride?: string | null
+
+  @ApiPropertyOptional({ description: '单品 WhatsApp 地区覆写' })
+  @IsOptional()
+  @IsString({ message: 'WhatsApp 地区必须为字符串' })
+  @MaxLength(16)
+  whatsappOverrideRegion?: string | null
+
+  @ApiPropertyOptional({ description: '站点级扩展配置' })
+  @IsOptional()
+  @IsObject({ message: '扩展配置格式不正确' })
+  extraConfig?: Record<string, unknown>
 }

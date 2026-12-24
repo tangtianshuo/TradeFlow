@@ -7,7 +7,7 @@
 import { Column, Entity, Index } from 'typeorm'
 
 import { BaseEntity } from '../../../common/orm/base.entity'
-import type { I18nText, SiteSeoI18n } from '../pim.constants'
+import type { I18nText, SiteProductFaqItem, SiteSeoI18n } from '../pim.constants'
 
 @Entity('pim_site_product')
 @Index('uk_pim_site_product', ['siteId', 'productId'], {
@@ -54,6 +54,30 @@ export class PimSiteProductEntity extends BaseEntity {
   /** 站内产品详情页 URL slug */
   @Column({ type: 'varchar', length: 120, nullable: true })
   siteSlug: string | null
+
+  /** 站内允许公开的语种列表 */
+  @Column({ type: 'jsonb', default: () => '\'["en"]\'::jsonb' })
+  publicLocales: string[]
+
+  /** 单品双语 FAQ 列表 */
+  @Column({ type: 'jsonb', default: () => '\'[]\'::jsonb' })
+  faqI18n: SiteProductFaqItem[]
+
+  /** 是否首页主推产品 */
+  @Column({ type: 'boolean', default: false })
+  homePromoted: boolean
+
+  /** 单品 WhatsApp 号码覆写 */
+  @Column({ type: 'varchar', length: 32, nullable: true })
+  whatsappOverride: string | null
+
+  /** 单品 WhatsApp 地区覆写 */
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  whatsappOverrideRegion: string | null
+
+  /** 站点级扩展配置 */
+  @Column({ type: 'jsonb', default: () => '\'{}\'::jsonb' })
+  extraConfig: Record<string, unknown>
 
   /** 站内排序权重 */
   @Column({ type: 'integer', default: 0 })

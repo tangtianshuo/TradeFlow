@@ -8,6 +8,45 @@
 /** 多语言文本映射（P0 要求并验证 en 与 zh-CN） */
 export type I18nText = Record<string, string>
 
+/** 产品级有序技术参数项 */
+export interface ProductParameterItem {
+  name: I18nText
+  value: I18nText
+}
+
+/** 站点商品单品双语 FAQ 项 */
+export interface SiteProductFaqItem {
+  question: I18nText
+  answer: I18nText
+}
+
+/** 素材实体关联类型 */
+export const PIM_MEDIA_ENTITY_TYPE = {
+  PRODUCT: 'product',
+  SKU: 'sku',
+  SITE_PRODUCT: 'site_product',
+  SITE_CATEGORY: 'site_category',
+} as const
+
+export type PimMediaEntityType = (typeof PIM_MEDIA_ENTITY_TYPE)[keyof typeof PIM_MEDIA_ENTITY_TYPE]
+
+/** 素材业务角色 */
+export const PIM_MEDIA_ROLE = {
+  COVER: 'cover',
+  GALLERY: 'gallery',
+  DOCUMENT: 'document',
+} as const
+
+export type PimMediaRole = (typeof PIM_MEDIA_ROLE)[keyof typeof PIM_MEDIA_ROLE]
+
+/** 站点商品外链类型 */
+export const PIM_EXTERNAL_LINK_KIND = {
+  PRODUCT: 'product',
+  STORE: 'store',
+} as const
+
+export type PimExternalLinkKind = (typeof PIM_EXTERNAL_LINK_KIND)[keyof typeof PIM_EXTERNAL_LINK_KIND]
+
 /** 站点 SEO 覆写结构 */
 export interface SiteSeoI18n {
   title?: I18nText

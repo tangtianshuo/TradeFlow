@@ -24,12 +24,14 @@ export const CMS_PERMISSION_CODES = {
   DOMAIN_MANAGE: 'cms:domain:manage',
   PAGE_QUERY: 'cms:page:query',
   PAGE_UPDATE: 'cms:page:update',
+  CATEGORY_QUERY: 'cms:category:query',
+  CATEGORY_MANAGE: 'cms:category:manage',
 } as const
 
 /** cms 模块注册名（权限串首段须与之相等，注册表启动期校验） */
 export const CMS_MODULE_NAME = 'cms'
 
-/** cms 模块全量权限点清单（14 项） */
+/** cms 模块全量权限点清单（16 项） */
 export const CMS_PERMISSIONS: readonly PermissionPoint[] = [
   { code: CMS_PERMISSION_CODES.TEMPLATE_QUERY, label: '模板查询' },
   { code: CMS_PERMISSION_CODES.TEMPLATE_CREATE, label: '模板新增' },
@@ -45,4 +47,6 @@ export const CMS_PERMISSIONS: readonly PermissionPoint[] = [
   { code: CMS_PERMISSION_CODES.DOMAIN_MANAGE, label: '域名与证书探测管理' },
   { code: CMS_PERMISSION_CODES.PAGE_QUERY, label: '页面与区块查询' },
   { code: CMS_PERMISSION_CODES.PAGE_UPDATE, label: '页面与区块编辑' },
+  { code: CMS_PERMISSION_CODES.CATEGORY_QUERY, label: '站点分类树查询' },
+  { code: CMS_PERMISSION_CODES.CATEGORY_MANAGE, label: '站点分类树与商品分类维护' },
 ]

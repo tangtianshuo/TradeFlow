@@ -25,14 +25,16 @@ export const PIM_PERMISSION_CODES = {
   IMPORT_EXECUTE: 'pim:import:execute',
   MEDIA_QUERY: 'pim:media:query',
   MEDIA_RETRY: 'pim:media:retry',
+  MEDIA_MANAGE: 'pim:media:manage',
   SITE_PRODUCT_QUERY: 'pim:site-product:query',
   SITE_PRODUCT_UPDATE: 'pim:site-product:update',
+  EXTERNAL_LINK_MANAGE: 'pim:external-link:manage',
 } as const
 
 /** pim 模块注册名（权限串首段须与之相等，注册表启动期校验） */
 export const PIM_MODULE_NAME = 'pim'
 
-/** pim 模块全量权限点清单（17 项） */
+/** pim 模块全量权限点清单（19 项） */
 export const PIM_PERMISSIONS: readonly PermissionPoint[] = [
   { code: PIM_PERMISSION_CODES.CATEGORY_QUERY, label: '类目查询' },
   { code: PIM_PERMISSION_CODES.CATEGORY_CREATE, label: '类目新增' },
@@ -49,6 +51,8 @@ export const PIM_PERMISSIONS: readonly PermissionPoint[] = [
   { code: PIM_PERMISSION_CODES.IMPORT_EXECUTE, label: '表格导入执行' },
   { code: PIM_PERMISSION_CODES.MEDIA_QUERY, label: '图片任务查询' },
   { code: PIM_PERMISSION_CODES.MEDIA_RETRY, label: '图片任务重试' },
+  { code: PIM_PERMISSION_CODES.MEDIA_MANAGE, label: '素材资产与公开授权维护' },
   { code: PIM_PERMISSION_CODES.SITE_PRODUCT_QUERY, label: '站点商品查询' },
   { code: PIM_PERMISSION_CODES.SITE_PRODUCT_UPDATE, label: '站点商品上下架与覆写' },
+  { code: PIM_PERMISSION_CODES.EXTERNAL_LINK_MANAGE, label: '站点商品外链维护' },
 ]
