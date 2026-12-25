@@ -172,6 +172,7 @@ const hreflangLinks = computed(() => {
 })
 
 const shouldNoIndex = computed(() => Boolean(isPreview.value || pageData.value?.isPreview))
+const hasHeroBlock = computed(() => resolvedBlocks.value.some(block => block.blockType === 'HERO'))
 
 useHead({
   title: () => pageTitle.value,
@@ -223,6 +224,11 @@ useHead({
 
 <template>
   <main>
+    <header v-if="!hasHeroBlock && pageTitle" class="n1-container n1-page-header">
+      <h1 class="n1-page-h1">
+        {{ pageTitle }}
+      </h1>
+    </header>
     <BlockRenderer
       :blocks="resolvedBlocks"
       :inline-products="pageData?.products"
@@ -234,6 +240,17 @@ useHead({
 </template>
 
 <style scoped>
+.n1-page-header {
+  padding-top: 32px;
+  padding-bottom: 8px;
+}
+
+.n1-page-h1 {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.3;
+  font-weight: 700;
+}
 .n1-page-inquiry {
   padding-top: 16px;
   padding-bottom: 48px;

@@ -29,7 +29,7 @@ import type { SnapshotCatalogCategory } from '../cms.constants'
 @ApiTags('Storefront 公开解析与 SEO')
 @Public()
 @SkipSignature()
-@RateLimit({ keyPrefix: 'storefront:public', limit: 120, windowMs: 60_000 })
+@RateLimit({ keyPrefix: 'storefront:public', limit: 1200, windowMs: 60_000 })
 @Controller('public/storefront')
 export class StorefrontPublicController {
   constructor(private readonly storefrontService: StorefrontPublicService) {}

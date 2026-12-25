@@ -60,14 +60,20 @@ export function useStorefrontApiBase(): string {
   return String(raw || '/api').replace(/\/+$/, '')
 }
 
-/** SSR 跨容器/跨机回源时透传当前站点真实 Host，供后端 assertHostMatchesSite 校验多站隔离 */
+/** SSR 跨容器/跨机回源时透传当前站点真实 Host 与访客真实 IP，供后端多站隔离与按真实访客限流 */
 export function useStorefrontFetchHeaders(): Record<string, string> {
   if (!import.meta.server)
     return {}
   const contextState = useState<StorefrontRuntimeContext | null>('storefront-context', () => null)
-  const reqHeaders = useRequestHeaders(['x-forwarded-host', 'host'])
+  const reqHeaders = useRequestHeaders(['x-forwarded-host', 'host', 'x-forwarded-for', 'x-real-ip'])
   const host = contextState.value?.host || extractHostFromHeaders(reqHeaders)
-  return host ? { 'x-forwarded-host': host } : {}
+  const out: Record<string, string> = {}
+  if (host)
+    out['x-forwarded-host'] = host
+  const clientIp = reqHeaders['x-forwarded-for']?.split(',')[0]?.trim() || reqHeaders['x-real-ip']?.trim()
+  if (clientIp)
+    out['x-forwarded-for'] = clientIp
+  return out
 }
 
 export function useStorefrontContext() {
@@ -200,7 +206,7 @@ export async function resolveStorefrontForRoute(to: RouteLocationNormalized) {
   })
 
   const headers = import.meta.server
-    ? useRequestHeaders(['x-forwarded-host', 'host', 'accept-language'])
+    ? useRequestHeaders(['x-forwarded-host', 'host', 'accept-language', 'x-forwarded-for', 'x-real-ip'])
     : {}
 
   const host = import.meta.server
@@ -237,6 +243,7 @@ export async function resolveStorefrontForRoute(to: RouteLocationNormalized) {
             ? {
               'x-forwarded-host': host,
               host,
+              ...(headers['x-forwarded-for'] ? { 'x-forwarded-for': headers['x-forwarded-for'] } : {}),
             }
             : undefined,
         },
