@@ -7,6 +7,8 @@
 import { Body, Controller, Get, Param, Post } from '@nestjs/common'
 import { ApiOperation, ApiTags } from '@nestjs/swagger'
 
+import { CurrentUser } from '../../../common/decorators/current-user.decorator'
+import type { AuthUser } from '../../../common/decorators/current-user.decorator'
 import { OperateLog } from '../../../common/decorators/operate-log.decorator'
 import { RequirePermissions } from '../../system/permissions'
 import { CMS_PERMISSION_CODES } from '../permissions'
@@ -23,15 +25,21 @@ export class CmsProvisionController {
   @OperateLog('站群管理', '批量创建独立站')
   @RequirePermissions(CMS_PERMISSION_CODES.SITE_CREATE)
   @Post()
-  async createBatch(@Body() dto: CreateProvisionBatchDto): Promise<ProvisionBatchVo> {
-    return this.provisionService.createBatch(dto)
+  async createBatch(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateProvisionBatchDto,
+  ): Promise<ProvisionBatchVo> {
+    return this.provisionService.createBatch(dto, user.id)
   }
 
   @ApiOperation({ summary: '查询批量建站批次及各站明细' })
   @RequirePermissions(CMS_PERMISSION_CODES.SITE_QUERY)
   @Get(':id')
-  async getById(@Param('id') id: string): Promise<ProvisionBatchVo> {
-    return this.provisionService.getById(id)
+  async getById(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+  ): Promise<ProvisionBatchVo> {
+    return this.provisionService.getById(id, user.id)
   }
 
   @ApiOperation({ summary: '仅重试批量建站中的失败站点' })
@@ -39,9 +47,10 @@ export class CmsProvisionController {
   @RequirePermissions(CMS_PERMISSION_CODES.SITE_CREATE)
   @Post(':id/retry-failed')
   async retryFailed(
+    @CurrentUser() user: AuthUser,
     @Param('id') id: string,
     @Body() dto: RetryProvisionFailedDto,
   ): Promise<ProvisionBatchVo> {
-    return this.provisionService.retryFailed(id, dto)
+    return this.provisionService.retryFailed(id, dto, user.id)
   }
 }

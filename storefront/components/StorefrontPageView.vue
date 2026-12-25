@@ -14,7 +14,7 @@ import {
   useStorefrontFetchHeaders,
 } from '~/composables/useStorefrontContext'
 import type { ApiEnvelope, StorefrontPageBlock, StorefrontPageResponse } from '~/types/storefront'
-import { storefrontFailure, unwrapApiResponse } from '~/utils/api'
+import { serializeJsonLd, storefrontFailure, unwrapApiResponse } from '~/utils/api'
 import { getUiText, pickI18nText } from '~/utils/i18n'
 import { buildFaqJsonLd, buildLocalizedCanonicalUrl, buildLocalizedHreflangLinks } from '~/utils/seo'
 import {
@@ -215,7 +215,7 @@ useHead({
       ? [{
         key: 'page-faq-jsonld',
         type: 'application/ld+json',
-        innerHTML: JSON.stringify(faqJsonLd.value),
+        innerHTML: serializeJsonLd(faqJsonLd.value),
       }]
       : []
   ),

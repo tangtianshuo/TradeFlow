@@ -364,9 +364,15 @@ const metadata = computed(() => {
     || currentCategory.value?.imageUrl
     || null
   const imageAlt = isHome.value && !drinkware.value ? equipmentPhotoAlt(activeLocale.value) : baseTitle
-  const ogImageUrl = primaryImage
-    ? new URL(primaryImage, origin.value).href
-    : (isHome.value && !drinkware.value ? `${origin.value}${homepageSharePhoto}` : '')
+  let ogImageUrl = isHome.value && !drinkware.value ? `${origin.value}${homepageSharePhoto}` : ''
+  if (primaryImage) {
+    try {
+      ogImageUrl = new URL(primaryImage, origin.value).href
+    }
+    catch {
+      // ignore malformed primaryImage URL so SSR never throws 500
+    }
+  }
 
   const pageSuffix = canonicalPage
     ? (activeLocale.value === 'zh-CN' ? ` · 第 ${requestedPage} 页` : ` · Page ${requestedPage}`)

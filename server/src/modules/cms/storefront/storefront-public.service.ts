@@ -42,6 +42,7 @@ import { CmsSiteCategoryEntity } from '../entities/cms-site-category.entity'
 import { CmsSiteDomainEntity } from '../entities/cms-site-domain.entity'
 import { CmsSiteEntity } from '../entities/cms-site.entity'
 import { CmsErrorCode } from '../error-codes'
+import { CmsCatalogSnapshotBuilder } from '../publish/catalog-snapshot.builder'
 import { CmsPublishService } from '../publish/publish.service'
 import { CmsCollectionService } from '../template/collection.service'
 import type {
@@ -52,6 +53,21 @@ import type {
   StorefrontPublicProductVo,
   StorefrontResolveVo,
 } from './dto/storefront.dto'
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export type ResolvedPublicMediaResult
+  = | { notModified: true, mimeType: string, etag: string }
+    | { notModified?: false, buffer: Buffer, mimeType: string, etag: string }
+
+function matchesIfNoneMatch(ifNoneMatch: string | undefined, etag: string): boolean {
+  if (!ifNoneMatch?.trim() || !etag)
+    return false
+  return ifNoneMatch
+    .split(',')
+    .map(part => part.trim().replace(/^W\//i, '').replace(/^"|"$/g, ''))
+    .some(token => token === '*' || token === etag)
+}
 
 /** SafetyBackpack 历史 sentra-* -> safetybackpack-* 产品 slug 兼容映射 */
 function resolveLegacySafetySlug(slug: string): string | null {
@@ -92,6 +108,8 @@ export class StorefrontPublicService {
     @Optional()
     @InjectRepository(PimMediaAssetEntity)
     private readonly mediaAssetRepository?: Repository<PimMediaAssetEntity>,
+    @Optional()
+    private readonly catalogSnapshotBuilder?: CmsCatalogSnapshotBuilder,
   ) {}
 
   /** 校验受控 Host 与传入 siteId 是否归属同一站点（防止跨站篡改 siteId） */
@@ -119,10 +137,19 @@ export class StorefrontPublicService {
     siteId: string,
     previewToken?: string,
   ): Promise<SnapshotCatalogCategory[]> {
+    if (!UUID_REGEX.test(siteId?.trim() ?? ''))
+      throw businessError('站点 ID 格式不正确', { status: 400 })
+
     const site = await this.assertPublicSiteAccessible(siteId, previewToken)
     const isPreview = Boolean(previewToken?.trim())
 
-    if (!isPreview) {
+    if (isPreview) {
+      if (this.catalogSnapshotBuilder) {
+        const built = await this.catalogSnapshotBuilder.buildCatalogSnapshot(site)
+        return built.payload.categories
+      }
+    }
+    else {
       const catalog = await this.loadActiveCatalogSnapshot(site)
       if (catalog)
         return catalog.categories
@@ -153,7 +180,8 @@ export class StorefrontPublicService {
   async resolveLegacyPublicMedia(
     rawHost: string,
     filename: string,
-  ): Promise<{ buffer: Buffer, mimeType: string, etag: string } | null> {
+    ifNoneMatch?: string,
+  ): Promise<ResolvedPublicMediaResult | null> {
     if (!this.mediaAssetRepository || !rawHost?.trim() || !filename?.trim())
       return null
 
@@ -180,41 +208,17 @@ export class StorefrontPublicService {
     const asset = await this.mediaAssetRepository.findOne({
       where: { legacyPublicPath: legacyPath },
     })
-    if (!asset?.isPublic)
+    if (!asset?.isPublic || !asset.storageKey?.startsWith('public/'))
       return null
     if (asset.siteId !== null && asset.siteId !== site.id)
       return null
 
-    const buffer = await this.storage.getObject(asset.storageKey)
-    return {
-      buffer,
-      mimeType: asset.mimeType,
-      etag: asset.sha256,
-    }
-  }
-
-  /** 按素材资产 UUID 流式直出已授权公开图片/PDF（校验 isPublic 与站点域跨站隔离） */
-  async resolvePublicMediaAssetById(
-    rawHost: string | undefined,
-    assetId: string,
-  ): Promise<{ buffer: Buffer, mimeType: string, etag: string } | null> {
-    if (!this.mediaAssetRepository || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(assetId))
-      return null
-
-    const asset = await this.mediaAssetRepository.findOne({ where: { id: assetId } })
-    if (!asset?.isPublic)
-      return null
-
-    // 若请求来自已绑定的独立站域名，禁止跨站读取另一站点的专属素材（中央共享素材 siteId=null 除外）
-    if (asset.siteId !== null && rawHost?.trim()) {
-      try {
-        const normalizedHost = normalizeHost(rawHost)
-        const domain = await this.domainRepository.findOne({ where: { host: normalizedHost } })
-        if (domain && domain.siteId !== asset.siteId)
-          return null
-      }
-      catch {
-        // 管理后台 IP:端口等非独立站域名允许预览缩略图
+    const mimeType = asset.mimeType || 'application/octet-stream'
+    if (matchesIfNoneMatch(ifNoneMatch, asset.sha256)) {
+      return {
+        notModified: true,
+        mimeType,
+        etag: asset.sha256,
       }
     }
 
@@ -222,7 +226,61 @@ export class StorefrontPublicService {
       const buffer = await this.storage.getObject(asset.storageKey)
       return {
         buffer,
-        mimeType: asset.mimeType || 'application/octet-stream',
+        mimeType,
+        etag: asset.sha256,
+      }
+    }
+    catch {
+      return null
+    }
+  }
+
+  /** 按素材资产 UUID 流式直出已授权公开图片/PDF（校验 isPublic、public/ 前缀、所属站点启用态与跨站隔离） */
+  async resolvePublicMediaAssetById(
+    rawHost: string | undefined,
+    assetId: string,
+    ifNoneMatch?: string,
+  ): Promise<ResolvedPublicMediaResult | null> {
+    if (!this.mediaAssetRepository || !UUID_REGEX.test(assetId))
+      return null
+
+    const asset = await this.mediaAssetRepository.findOne({ where: { id: assetId } })
+    if (!asset?.isPublic || !asset.storageKey?.startsWith('public/'))
+      return null
+
+    if (asset.siteId !== null) {
+      const ownerSite = await this.siteRepository.findOne({ where: { id: asset.siteId } })
+      if (!ownerSite || ownerSite.status === CMS_SITE_STATUS.DISABLED)
+        return null
+
+      // 若请求来自已绑定的独立站域名，禁止跨站读取另一站点的专属素材（中央共享素材 siteId=null 除外）
+      if (rawHost?.trim()) {
+        try {
+          const normalizedHost = normalizeHost(rawHost)
+          const domain = await this.domainRepository.findOne({ where: { host: normalizedHost } })
+          if (domain && domain.siteId !== asset.siteId)
+            return null
+        }
+        catch {
+          // 管理后台 IP:端口等非独立站域名允许预览缩略图
+        }
+      }
+    }
+
+    const mimeType = asset.mimeType || 'application/octet-stream'
+    if (matchesIfNoneMatch(ifNoneMatch, asset.sha256)) {
+      return {
+        notModified: true,
+        mimeType,
+        etag: asset.sha256,
+      }
+    }
+
+    try {
+      const buffer = await this.storage.getObject(asset.storageKey)
+      return {
+        buffer,
+        mimeType,
         etag: asset.sha256,
       }
     }
@@ -508,28 +566,28 @@ export class StorefrontPublicService {
 
     const keyword = dto.keyword?.trim().toLowerCase()
 
-    // 非预览态：100% 读取生效版本冻结的目录公开投影，彻底隔离草稿与活表改动
-    if (!isPreview) {
-      const catalog = await this.loadActiveCatalogSnapshot(site)
-      if (catalog) {
-        const visibleItems: StorefrontPublicProductVo[] = []
-        for (const item of catalog.products) {
-          if (selected && !selected.has(item.productId))
+    // 非预览态读取生效版本冻结目录快照；预览态实时复用同一快照构建器以保证 100% 投影同构
+    const catalog = isPreview
+      ? (this.catalogSnapshotBuilder ? (await this.catalogSnapshotBuilder.buildCatalogSnapshot(site)).payload : null)
+      : await this.loadActiveCatalogSnapshot(site)
+    if (catalog) {
+      const visibleItems: StorefrontPublicProductVo[] = []
+      for (const item of catalog.products) {
+        if (selected && !selected.has(item.productId))
+          continue
+        if (keyword) {
+          const hitSpu = item.spuCode.toLowerCase().includes(keyword)
+          const hitSlug = item.siteSlug.toLowerCase().includes(keyword)
+          const hitTitle = Object.values(item.titleI18n).some(v => v.toLowerCase().includes(keyword))
+          if (!hitSpu && !hitSlug && !hitTitle)
             continue
-          if (keyword) {
-            const hitSpu = item.spuCode.toLowerCase().includes(keyword)
-            const hitSlug = item.siteSlug.toLowerCase().includes(keyword)
-            const hitTitle = Object.values(item.titleI18n).some(v => v.toLowerCase().includes(keyword))
-            if (!hitSpu && !hitSlug && !hitTitle)
-              continue
-          }
-          visibleItems.push(this.snapshotProductToVo(item))
         }
-        const start = (dto.pageNo - 1) * dto.pageSize
-        return {
-          list: visibleItems.slice(start, start + dto.pageSize),
-          total: visibleItems.length,
-        }
+        visibleItems.push(this.snapshotProductToVo(item))
+      }
+      const start = (dto.pageNo - 1) * dto.pageSize
+      return {
+        list: visibleItems.slice(start, start + dto.pageSize),
+        total: visibleItems.length,
       }
     }
 
@@ -601,35 +659,51 @@ export class StorefrontPublicService {
     const trimmedSlug = slug.trim()
     const mappedSafetySlug = site.code === 'safetybackpack' ? resolveLegacySafetySlug(trimmedSlug) : null
 
-    if (!isPreview) {
-      const catalog = await this.loadActiveCatalogSnapshot(site)
-      if (catalog) {
-        const matched = catalog.products.find(
-          p =>
-            p.siteSlug === trimmedSlug
-            || p.spuCode === trimmedSlug
-            || (mappedSafetySlug !== null && p.siteSlug === mappedSafetySlug),
-        )
-        if (!matched)
-          throw businessError('站点商品不存在', { status: 404 })
+    const catalog = isPreview
+      ? (this.catalogSnapshotBuilder ? (await this.catalogSnapshotBuilder.buildCatalogSnapshot(site)).payload : null)
+      : await this.loadActiveCatalogSnapshot(site)
+    if (catalog) {
+      const matched = catalog.products.find(
+        p =>
+          p.siteSlug === trimmedSlug
+          || p.spuCode === trimmedSlug
+          || (mappedSafetySlug !== null && p.siteSlug === mappedSafetySlug),
+      )
+      if (!matched)
+        throw businessError('站点商品不存在', { status: 404 })
 
+      let primaryHost: string
+      let siteLocales: string[]
+      let defaultLocale: string
+      let urlMode: CmsUrlLocaleMode
+
+      if (isPreview) {
+        const primaryDomain = await this.domainRepository.findOne({
+          where: { siteId: site.id, isPrimary: true },
+        })
+        primaryHost = primaryDomain?.host ?? `${site.code}.local`
+        siteLocales = site.locales ?? [site.defaultLocale]
+        defaultLocale = site.defaultLocale
+        urlMode = this.resolveUrlLocaleMode(site.urlLocaleMode)
+      }
+      else {
         const release = await this.getActiveRelease(site)
-        const primaryHost = release.snapshotPayload.primaryHost
-        const locales = matched.publicLocales.length > 0
-          ? matched.publicLocales
-          : (release.snapshotPayload.site.locales ?? [site.defaultLocale])
-        const defaultLocale = release.snapshotPayload.site.defaultLocale
-        const locale = dto.locale && locales.includes(dto.locale) ? dto.locale : defaultLocale
-        const urlMode = this.resolveUrlLocaleMode(
+        primaryHost = release.snapshotPayload.primaryHost
+        siteLocales = release.snapshotPayload.site.locales ?? [site.defaultLocale]
+        defaultLocale = release.snapshotPayload.site.defaultLocale
+        urlMode = this.resolveUrlLocaleMode(
           release.snapshotPayload.site.urlLocaleMode ?? site.urlLocaleMode,
         )
-        const productPath = `/products/${encodeURIComponent(matched.siteSlug)}`
+      }
 
-        return {
-          ...this.snapshotProductToVo(matched),
-          canonical: buildCanonicalUrl(primaryHost, productPath, locale, defaultLocale, urlMode),
-          hreflang: buildHreflangLinks(primaryHost, productPath, locales, defaultLocale, urlMode),
-        }
+      const locales = matched.publicLocales.length > 0 ? matched.publicLocales : siteLocales
+      const locale = dto.locale && locales.includes(dto.locale) ? dto.locale : defaultLocale
+      const productPath = `/products/${encodeURIComponent(matched.siteSlug)}`
+
+      return {
+        ...this.snapshotProductToVo(matched),
+        canonical: buildCanonicalUrl(primaryHost, productPath, locale, defaultLocale, urlMode),
+        hreflang: buildHreflangLinks(primaryHost, productPath, locales, defaultLocale, urlMode),
       }
     }
 

@@ -5,6 +5,8 @@
  * 描述: 旧站核心公开页兜底内容与 8 个双语 FAQ（确保 /about、/contact、/enquiry、/privacy、/terms、/solutions、/resources 及 /resources/:slug 在 CMS 未配置时仍返回 200）
  */
 
+import { escapeHtml, safeDecodeURIComponent } from './api'
+
 import type { StorefrontLocale, StorefrontPageBlock } from '~/types/storefront'
 
 export interface BilingualFaqEntry {
@@ -141,6 +143,7 @@ export function resolveFallbackPage(
     return null
 
   const brand = siteName || 'TradeFlow'
+  const safeBrandHtml = escapeHtml(brand)
 
   if (slug === '/about') {
     return {
@@ -293,11 +296,11 @@ export function resolveFallbackPage(
           contentI18n: {
             en: {
               title: 'Privacy Policy',
-              html: `<p>${brand} respects your privacy and processes business contact information solely to respond to product inquiries, prepare quotations, and fulfill commercial communications.</p><h3>Information We Collect</h3><p>When you submit an inquiry form, we collect your name, business email, company name, phone/WhatsApp number, country, and selected product requirements.</p><h3>Data Protection & Retention</h3><p>We do not sell personal data to third parties. Access to inquiry records is restricted to authorized sales and customer support personnel.</p>`,
+              html: `<p>${safeBrandHtml} respects your privacy and processes business contact information solely to respond to product inquiries, prepare quotations, and fulfill commercial communications.</p><h3>Information We Collect</h3><p>When you submit an inquiry form, we collect your name, business email, company name, phone/WhatsApp number, country, and selected product requirements.</p><h3>Data Protection & Retention</h3><p>We do not sell personal data to third parties. Access to inquiry records is restricted to authorized sales and customer support personnel.</p>`,
             },
             'zh-CN': {
               title: '隐私政策',
-              html: `<p>${brand} 高度重视您的隐私安全，仅在回复产品询盘、提供报价及履行商务沟通之必要范围内处理您的联系信息。</p><h3>我们收集的信息</h3><p>当您提交询盘表单时，我们会收集您的姓名、企业邮箱、公司名称、联系电话/WhatsApp、国家/地区以及意向产品与采购需求。</p><h3>数据保护与留存</h3><p>我们绝不向第三方出售您的个人或企业数据，仅限授权的销售与客户支持人员访问相关询盘记录。</p>`,
+              html: `<p>${safeBrandHtml} 高度重视您的隐私安全，仅在回复产品询盘、提供报价及履行商务沟通之必要范围内处理您的联系信息。</p><h3>我们收集的信息</h3><p>当您提交询盘表单时，我们会收集您的姓名、企业邮箱、公司名称、联系电话/WhatsApp、国家/地区以及意向产品与采购需求。</p><h3>数据保护与留存</h3><p>我们绝不向第三方出售您的个人或企业数据，仅限授权的销售与客户支持人员访问相关询盘记录。</p>`,
             },
           },
         },
@@ -319,11 +322,11 @@ export function resolveFallbackPage(
           contentI18n: {
             en: {
               title: 'Terms & Conditions',
-              html: `<p>Product specifications, reference prices, and minimum order quantities displayed on ${brand} are provided for B2B reference and are subject to final confirmation in a formal Proforma Invoice (PI) or sales contract.</p><h3>Intellectual Property</h3><p>All product photography, technical descriptions, and brand assets on this website remain the property of ${brand} or their respective licensors.</p>`,
+              html: `<p>Product specifications, reference prices, and minimum order quantities displayed on ${safeBrandHtml} are provided for B2B reference and are subject to final confirmation in a formal Proforma Invoice (PI) or sales contract.</p><h3>Intellectual Property</h3><p>All product photography, technical descriptions, and brand assets on this website remain the property of ${safeBrandHtml} or their respective licensors.</p>`,
             },
             'zh-CN': {
               title: '服务条款',
-              html: `<p>${brand} 网站展示的产品规格参数、参考价格与起订量仅供 B2B 采购参考，具体交易条件以双方正式确认的形式发票（PI）或销售合同为准。</p><h3>知识产权声明</h3><p>本网站内的产品图片、技术文档与品牌素材均归 ${brand} 或其合法授权方所有，未经许可不得擅自转载或用于商业用途。</p>`,
+              html: `<p>${safeBrandHtml} 网站展示的产品规格参数、参考价格与起订量仅供 B2B 采购参考，具体交易条件以双方正式确认的形式发票（PI）或销售合同为准。</p><h3>知识产权声明</h3><p>本网站内的产品图片、技术文档与品牌素材均归 ${safeBrandHtml} 或其合法授权方所有，未经许可不得擅自转载或用于商业用途。</p>`,
             },
           },
         },
@@ -333,12 +336,13 @@ export function resolveFallbackPage(
 
   // /resources 或 /resources/:slug
   const isDetail = slug.startsWith('/resources/')
-  const articleSlug = isDetail ? decodeURIComponent(slug.slice('/resources/'.length)) : ''
+  const articleSlug = isDetail ? safeDecodeURIComponent(slug.slice('/resources/'.length)) : ''
   const formattedTopic = articleSlug
     .split('-')
     .filter(Boolean)
     .map(word => word.charAt(0).toUpperCase() + word.slice(1))
     .join(' ')
+  const safeTopicHtml = escapeHtml(formattedTopic)
 
   return {
     title: {
@@ -380,11 +384,11 @@ export function resolveFallbackPage(
           contentI18n: {
             en: {
               title: 'Key Sourcing Considerations',
-              html: `<p>When evaluating suppliers for <strong>${formattedTopic}</strong>, confirm material durability, compliance documentation, sample lead time, and carton packing efficiency before placing bulk orders.</p><p>Need product datasheets or customized recommendations? Add your target SKUs to the Inquiry List or contact our specialists directly.</p>`,
+              html: `<p>When evaluating suppliers for <strong>${safeTopicHtml}</strong>, confirm material durability, compliance documentation, sample lead time, and carton packing efficiency before placing bulk orders.</p><p>Need product datasheets or customized recommendations? Add your target SKUs to the Inquiry List or contact our specialists directly.</p>`,
             },
             'zh-CN': {
               title: '核心采购评估要点',
-              html: `<p>在评估 <strong>${formattedTopic}</strong> 相关产品与供应商时，建议重点核验面料与五金耐久度、目的国合规认证文件、打样周期及装箱率参数。</p><p>如需完整规格书或定制选型建议，欢迎将意向 SKU 加入询盘清单或直接联系我们的外贸团队。</p>`,
+              html: `<p>在评估 <strong>${safeTopicHtml}</strong> 相关产品与供应商时，建议重点核验面料与五金耐久度、目的国合规认证文件、打样周期及装箱率参数。</p><p>如需完整规格书或定制选型建议，欢迎将意向 SKU 加入询盘清单或直接联系我们的外贸团队。</p>`,
             },
           },
         }]

@@ -1,6 +1,8 @@
 import { describe, expect, it, jest } from '@jest/globals'
+import type { Request, Response } from 'express'
 import type { Repository } from 'typeorm'
 
+import { StorefrontPublicController } from './storefront-public.controller'
 import { StorefrontPublicService } from './storefront-public.service'
 import type { StorageService } from '../../../common/storage/storage.interface'
 import type { PimMediaAssetEntity } from '../../pim/entities/pim-media-asset.entity'
@@ -16,6 +18,7 @@ import type { CmsSiteCategoryEntity } from '../entities/cms-site-category.entity
 import type { CmsSiteDomainEntity } from '../entities/cms-site-domain.entity'
 import type { CmsSiteEntity } from '../entities/cms-site.entity'
 import { CmsErrorCode } from '../error-codes'
+import type { CmsCatalogSnapshotBuilder } from '../publish/catalog-snapshot.builder'
 import type { CmsPublishService } from '../publish/publish.service'
 import type { CmsCollectionService } from '../template/collection.service'
 
@@ -275,5 +278,130 @@ describe('StorefrontPublicService P1-B 快照投影、Host 隔离与旧媒体兼
     expect(await service.resolveLegacyPublicMedia('poenyhome.com', 'cost.pdf')).toBeNull()
     expect(await service.resolveLegacyPublicMedia('poenyhome.com', 'fire.jpg')).toBeNull()
     expect(await service.resolveLegacyPublicMedia('poenyhome.com', '../secret')).toBeNull()
+  })
+
+  it('预览态复用 CmsCatalogSnapshotBuilder 输出同构分类与商品投影，且公开素材支持 If-None-Match 零 S3 读取 304 与安全沙箱头', async () => {
+    const siteUuid = '11111111-1111-4111-8111-111111111111'
+    const assetUuid = '33333333-3333-4333-8333-333333333333'
+    const getObjectMock = jest.fn(() => Promise.resolve(Buffer.from('<svg></svg>')))
+    const buildCatalogMock = jest.fn(() =>
+      Promise.resolve({
+        payload: catalogSnapshots.get('rel-v1')!.catalogPayload!,
+        productCount: 1,
+        skuCount: 1,
+        contentHash: 'h1',
+      }),
+    )
+
+    const previewSite = {
+      ...siteA,
+      id: siteUuid,
+      status: CMS_SITE_STATUS.DRAFT,
+    } as unknown as CmsSiteEntity
+
+    const svc = new StorefrontPublicService(
+      {
+        findOne: jest.fn(({ where }: { where: { id?: string } }) =>
+          Promise.resolve(where.id === siteUuid ? previewSite : null),
+        ),
+      } as unknown as Repository<CmsSiteEntity>,
+      {
+        findOne: jest.fn(() =>
+          Promise.resolve({ siteId: siteUuid, host: 'poenyhome.com', isPrimary: true }),
+        ),
+      } as unknown as Repository<CmsSiteDomainEntity>,
+      {} as Repository<CmsPageEntity>,
+      {} as Repository<CmsPageBlockEntity>,
+      {} as Repository<CmsPublishReleaseEntity>,
+      {} as Repository<PimSiteProductEntity>,
+      {} as Repository<PimProductEntity>,
+      {} as Repository<PimSkuEntity>,
+      { validatePreviewToken: jest.fn(() => Promise.resolve(true)) } as unknown as CmsPublishService,
+      {} as CmsCollectionService,
+      {
+        getPublicUrl: (k: string) => `https://cdn.example/${k}`,
+        getObject: getObjectMock,
+      } as unknown as StorageService,
+      undefined,
+      undefined,
+      {
+        findOne: jest.fn(({ where }: { where: { id?: string } }) => {
+          if (where.id === assetUuid) {
+            return Promise.resolve({
+              id: assetUuid,
+              siteId: siteUuid,
+              storageKey: 'public/site-a/legacy.svg',
+              mimeType: 'image/svg+xml',
+              sha256: 'sha256-svg-1',
+              isPublic: true,
+            })
+          }
+          return Promise.resolve(null)
+        }),
+      } as unknown as Repository<PimMediaAssetEntity>,
+      { buildCatalogSnapshot: buildCatalogMock } as unknown as CmsCatalogSnapshotBuilder,
+    )
+
+    await expect(svc.getCategories('not-a-uuid')).rejects.toThrow()
+
+    const previewCats = await svc.getCategories(siteUuid, 'tok-preview')
+    expect(previewCats).toHaveLength(1)
+    expect(previewCats[0].slug).toBe('tumblers')
+
+    const previewProds = await svc.getProducts({
+      siteId: siteUuid,
+      pageNo: 1,
+      pageSize: 10,
+      keyword: 'tumbler',
+      previewToken: 'tok-preview',
+    })
+    expect(previewProds.total).toBe(1)
+    expect(previewProds.list[0].categoryIds).toEqual(['cat-1'])
+
+    // If-None-Match 命中时零 S3 getObject 读取
+    const notMod = await svc.resolvePublicMediaAssetById(
+      'poenyhome.com',
+      assetUuid,
+      '"sha256-svg-1"',
+    )
+    expect(notMod).toEqual({
+      notModified: true,
+      mimeType: 'image/svg+xml',
+      etag: 'sha256-svg-1',
+    })
+    expect(getObjectMock).not.toHaveBeenCalled()
+
+    // 控制器安全头与历史遗留 SVG 强制下载头验证
+    const controller = new StorefrontPublicController(svc)
+    const headers = new Map<string, string>([
+      ['Pragma', 'no-cache'],
+      ['Expires', '0'],
+    ])
+    let statusCode = 200
+    const mockRes = {
+      status: (code: number) => {
+        statusCode = code
+        return mockRes
+      },
+      setHeader: (k: string, v: string) => {
+        headers.set(k, v)
+      },
+      removeHeader: (k: string) => {
+        headers.delete(k)
+      },
+    } as unknown as Response
+
+    await controller.getPublicAsset(
+      assetUuid,
+      { headers: { host: 'poenyhome.com' } } as unknown as Request,
+      mockRes,
+    )
+    expect(statusCode).toBe(200)
+    expect(headers.has('Pragma')).toBe(false)
+    expect(headers.has('Expires')).toBe(false)
+    expect(headers.get('X-Content-Type-Options')).toBe('nosniff')
+    expect(headers.get('Content-Security-Policy')).toContain('sandbox;')
+    expect(headers.get('Vary')).toBe('Host')
+    expect(headers.get('Content-Disposition')).toBe('attachment')
   })
 })

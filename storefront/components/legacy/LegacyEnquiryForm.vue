@@ -11,6 +11,7 @@ import { useAttribution } from '~/composables/useAttribution'
 import { useStorefrontApiBase } from '~/composables/useStorefrontContext'
 import type { ApiEnvelope, PublicInquiryPayload, PublicInquiryResult, StorefrontLocale } from '~/types/storefront'
 import { extractApiErrorMessage, unwrapApiResponse } from '~/utils/api'
+import { COMMON_TRADING_COUNTRIES } from '~/utils/countries'
 import { maxEstimatedQuantity } from '~/utils/legacy/brand-and-catalog'
 import type { LegacyProjectedProduct } from '~/utils/legacy/brand-and-catalog'
 import { readLegacyCart, writeLegacyCart } from '~/utils/legacy/cart'
@@ -145,8 +146,16 @@ function validateForm(): boolean {
 
   if (!form.name.trim())
     fieldErrors.name = zh ? '请填写姓名' : 'Please enter your name.'
-  if (!form.email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim()))
+
+  const trimmedEmail = form.email.trim()
+  const trimmedPhone = form.phone.trim()
+  if (!trimmedEmail && !trimmedPhone) {
+    fieldErrors.email = zh ? '请至少填写电子邮箱或联系电话之一' : 'Please provide an email address or phone number.'
+  }
+  else if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
     fieldErrors.email = zh ? '请填写有效的电子邮箱' : 'Please enter a valid email address.'
+  }
+
   if (form.message.trim().length < 5)
     fieldErrors.message = zh ? '请至少填写 5 个字符的需求说明' : 'Please enter at least 5 characters.'
   if (!form.consent)
@@ -198,7 +207,7 @@ async function handleSubmit() {
     submissionKey: requestKey.value.key,
     locale: normalizedLocale,
     fullName: form.name.trim(),
-    email: form.email.trim(),
+    email: form.email.trim() || undefined,
     companyName: form.company.trim() || undefined,
     countryCode: form.country.trim() || undefined,
     phone: form.phone.trim() || undefined,
@@ -391,7 +400,7 @@ async function handleSubmit() {
             type="text"
             autocomplete="name"
             required
-            maxlength="200"
+            maxlength="120"
             :aria-invalid="Boolean(errors.name)"
             :aria-describedby="errors.name ? 'error-name' : undefined"
           >
@@ -406,8 +415,7 @@ async function handleSubmit() {
             name="email"
             type="email"
             autocomplete="email"
-            required
-            maxlength="254"
+            maxlength="160"
             :aria-invalid="Boolean(errors.email)"
             :aria-describedby="errors.email ? 'error-email' : undefined"
           >
@@ -424,7 +432,7 @@ async function handleSubmit() {
             name="company"
             type="text"
             autocomplete="organization"
-            maxlength="200"
+            maxlength="180"
           >
         </div>
 
@@ -435,9 +443,17 @@ async function handleSubmit() {
             v-model="form.country"
             name="country"
             type="text"
+            list="legacy-inquiry-country-list"
             autocomplete="country-name"
-            maxlength="200"
+            maxlength="80"
           >
+          <datalist id="legacy-inquiry-country-list">
+            <option
+              v-for="country in COMMON_TRADING_COUNTRIES"
+              :key="country"
+              :value="country"
+            />
+          </datalist>
         </div>
       </div>
 
@@ -449,7 +465,7 @@ async function handleSubmit() {
           name="phone"
           type="tel"
           autocomplete="tel"
-          maxlength="200"
+          maxlength="40"
         >
       </div>
 
@@ -499,13 +515,13 @@ async function handleSubmit() {
           v-model="form.message"
           required
           minlength="5"
-          maxlength="3000"
+          maxlength="10000"
           rows="6"
           :aria-invalid="Boolean(errors.message)"
           :aria-describedby="errors.message ? 'error-message' : undefined"
         />
         <span v-if="errors.message" id="error-message" class="field-error">{{ errors.message }}</span>
-        <small>{{ form.message.length }} / 3000</small>
+        <small>{{ form.message.length }} / 10000</small>
       </div>
 
       <label class="consent" for="inquiry-consent">

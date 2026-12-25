@@ -19,7 +19,13 @@ import type {
   StorefrontProductDetailResponse,
   StorefrontSkuSpec,
 } from '~/types/storefront'
-import { sanitizeRichTextHtml, storefrontFailure, unwrapApiResponse } from '~/utils/api'
+import {
+  safeDecodeURIComponent,
+  sanitizeRichTextHtml,
+  serializeJsonLd,
+  storefrontFailure,
+  unwrapApiResponse,
+} from '~/utils/api'
 import { galleryFor, inquiryItem, productTitleFor } from '~/utils/catalog'
 import { getUiText, pickI18nText } from '~/utils/i18n'
 import { buildFaqJsonLd, buildLocalizedCanonicalUrl, buildLocalizedHreflangLinks, buildProductJsonLd } from '~/utils/seo'
@@ -39,7 +45,7 @@ const {
 } = useStorefrontContext()
 const { addMany, addItem, hasSku, openDrawer } = useInquiryCart()
 
-const productSlug = computed(() => String(route.params.slug || ''))
+const productSlug = computed(() => safeDecodeURIComponent(String(route.params.slug || '')).trim())
 
 const { data: detailData, error } = await useAsyncData(
   () => `storefront-product-${site.value?.id}-${productSlug.value}-${locale.value}-${previewToken.value || 'pub'}`,
@@ -233,14 +239,14 @@ useHead({
       {
         key: 'product-jsonld',
         type: 'application/ld+json',
-        innerHTML: JSON.stringify(productJsonLd.value),
+        innerHTML: serializeJsonLd(productJsonLd.value),
       },
     ]
     if (faqJsonLd.value) {
       scripts.push({
         key: 'product-faq-jsonld',
         type: 'application/ld+json',
-        innerHTML: JSON.stringify(faqJsonLd.value),
+        innerHTML: serializeJsonLd(faqJsonLd.value),
       })
     }
     return scripts

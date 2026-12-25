@@ -2,7 +2,7 @@
  * 作者: Void
  * 创建: 2026-12-11
  *
- * 描述: 域名与证书探测处理器（cms.domain.verify）：通过 dns.promises 与 tls.connect 探测并回写域名状态
+ * 描述: 域名与证书探测处理器（cms.domain.verify）：通过 dns.promises 与 tls.connect 探测并回写域名状态（含内网/元数据 SSRF 防护）
  */
 import { Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
@@ -10,6 +10,7 @@ import * as dns from 'node:dns/promises'
 import * as tls from 'node:tls'
 import type { Repository } from 'typeorm'
 
+import { isForbiddenIpAddress } from '../../../common/utils/ip-safety'
 import type { OutboxTaskEntity } from '../../../worker/entities/outbox-task.entity'
 import type { OutboxTaskHandler, OutboxTaskOutcome } from '../../../worker/worker-handler.registry'
 import {
@@ -96,10 +97,11 @@ export class CmsDomainVerifyHandler implements OutboxTaskHandler {
     }
   }
 
-  /** 使用 dns.promises 探测域名 A / AAAA / CNAME 解析 */
+  /** 使用 dns.promises 探测域名 A / AAAA / CNAME 解析，并拦截解析至内网/环回/元数据的地址 */
   async probeDns(host: string): Promise<DnsProbeResult> {
     const errors: string[] = []
     const records: string[] = []
+    const ipAddresses: string[] = []
 
     try {
       const cnameRecords = await dns.resolveCname(host)
@@ -112,6 +114,7 @@ export class CmsDomainVerifyHandler implements OutboxTaskHandler {
     try {
       const aRecords = await dns.resolve4(host)
       records.push(...aRecords)
+      ipAddresses.push(...aRecords)
     }
     catch (err) {
       errors.push(err instanceof Error ? err.message : String(err))
@@ -120,9 +123,20 @@ export class CmsDomainVerifyHandler implements OutboxTaskHandler {
     try {
       const aaaaRecords = await dns.resolve6(host)
       records.push(...aaaaRecords)
+      ipAddresses.push(...aaaaRecords)
     }
     catch (err) {
       errors.push(err instanceof Error ? err.message : String(err))
+    }
+
+    for (const ip of ipAddresses) {
+      if (isForbiddenIpAddress(ip)) {
+        return {
+          resolved: false,
+          records: [],
+          error: `域名解析命中禁止探测的内网或保留地址：${ip}`,
+        }
+      }
     }
 
     if (records.length > 0)
@@ -135,12 +149,41 @@ export class CmsDomainVerifyHandler implements OutboxTaskHandler {
     }
   }
 
-  /** 使用 tls.connect 探测目标 Host 443 端口证书状态与到期时间 */
+  /** 校验目标域名最终解析 IP 非内网/保留网段后，使用 tls.connect 探测 443 端口证书状态与到期时间 */
   async probeTls(host: string): Promise<TlsProbeResult> {
+    let targetIp: string
+    try {
+      const lookedUp = await dns.lookup(host, { all: true })
+      if (!lookedUp || lookedUp.length === 0) {
+        return {
+          status: CMS_TLS_STATUS.ERROR,
+          expiresAt: null,
+          error: `域名未能解析出可连接的公网地址：${host}`,
+        }
+      }
+      for (const item of lookedUp) {
+        if (isForbiddenIpAddress(item.address)) {
+          return {
+            status: CMS_TLS_STATUS.ERROR,
+            expiresAt: null,
+            error: `域名解析命中禁止探测的内网或保留地址：${item.address}`,
+          }
+        }
+      }
+      targetIp = lookedUp[0].address
+    }
+    catch (err) {
+      return {
+        status: CMS_TLS_STATUS.ERROR,
+        expiresAt: null,
+        error: `TLS 握手前域名解析失败：${err instanceof Error ? err.message : String(err)}`,
+      }
+    }
+
     return new Promise((resolve) => {
       let settled = false
       const socket = tls.connect({
-        host,
+        host: targetIp,
         port: 443,
         servername: host,
         rejectUnauthorized: false,

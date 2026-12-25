@@ -35,7 +35,7 @@ describe('五步向导式建品与上架辅助函数', () => {
     expect(preview).toBe('[眉标材质: 316 Stainless Steel]  容量 450 mL · 净重 265 g')
   })
 
-  it('草稿预览链接应按站点多语言路由模式拼装直达单品详情页的 URL', () => {
+  it('草稿预览链接应按站点多语言路由模式拼装，并在本地/带端口主机使用 http://', () => {
     expect(
       buildProductDraftPreviewUrl({
         host: 'www.poenyhome.com',
@@ -45,5 +45,33 @@ describe('五步向导式建品与上架辅助函数', () => {
         urlLocaleMode: 'prefix',
       }),
     ).toBe('https://www.poenyhome.com/en/products/450ml-vacuum-tumbler?preview_token=tok_123')
+
+    expect(
+      buildProductDraftPreviewUrl({
+        host: 'poenyhome.local',
+        locale: 'zh-CN',
+        siteSlug: '450ml-vacuum-tumbler',
+        previewToken: 'tok_123',
+        urlLocaleMode: 'query',
+      }),
+    ).toBe('http://poenyhome.local/products/450ml-vacuum-tumbler?lang=zh-CN&preview_token=tok_123')
+
+    expect(
+      buildProductDraftPreviewUrl({
+        host: 'localhost:3100',
+        locale: 'en',
+        siteSlug: 'fire-pack',
+        previewToken: 'tok_456',
+      }),
+    ).toBe('http://localhost:3100/en/products/fire-pack?preview_token=tok_456')
+
+    expect(
+      buildProductDraftPreviewUrl({
+        host: '127.0.0.1',
+        locale: 'en',
+        siteSlug: 'fire-pack',
+        previewToken: 'tok_456',
+      }),
+    ).toBe('http://127.0.0.1/en/products/fire-pack?preview_token=tok_456')
   })
 })

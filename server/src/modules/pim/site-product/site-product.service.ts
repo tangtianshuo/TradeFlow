@@ -209,6 +209,12 @@ export class PimSiteProductService {
 
     const product = await this.productRepository.findOne({ where: { id: record.productId } })
     if (!product) {
+      if (dto.isPublished === false) {
+        record.isPublished = false
+        const saved = await this.siteProductRepository.save(record)
+        const map = await this.loadEnabledSkuIdsMap([record.id])
+        return this.toVo(saved, null, map.get(record.id) ?? [])
+      }
       throw businessError(PimErrorCode.PRODUCT_NOT_EXISTS.message, {
         code: PimErrorCode.PRODUCT_NOT_EXISTS,
       })
@@ -380,6 +386,22 @@ export class PimSiteProductService {
     return result
   }
 
+  private mergeI18nOverride(
+    base: Record<string, string> | null | undefined,
+    override: Record<string, string> | null | undefined,
+  ): Record<string, string> {
+    const out: Record<string, string> = {}
+    for (const [loc, val] of Object.entries(base ?? {})) {
+      if (typeof val === 'string' && val.trim())
+        out[loc] = val.trim()
+    }
+    for (const [loc, val] of Object.entries(override ?? {})) {
+      if (typeof val === 'string' && val.trim())
+        out[loc] = val.trim()
+    }
+    return out
+  }
+
   private toVo(
     record: PimSiteProductEntity,
     product: PimProductEntity | null,
@@ -397,7 +419,7 @@ export class PimSiteProductService {
       overrideSummaryI18n: record.overrideSummaryI18n,
       overrideDescriptionI18n: record.overrideDescriptionI18n,
       overrideSeoI18n: record.overrideSeoI18n,
-      resolvedTitleI18n: record.overrideTitleI18n ?? product?.nameI18n ?? {},
+      resolvedTitleI18n: this.mergeI18nOverride(product?.nameI18n, record.overrideTitleI18n),
       siteSlug: record.siteSlug,
       publicLocales: record.publicLocales ?? ['en'],
       faqI18n: record.faqI18n ?? [],

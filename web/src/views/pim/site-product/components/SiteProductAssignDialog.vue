@@ -175,12 +175,13 @@ async function handleSubmit(): Promise<void> {
   }
   submitting.value = true
   try {
-    await batchAssignSiteProductsApi({
+    const res = await batchAssignSiteProductsApi({
       siteId: targetSiteId.value,
       productIds: selectedIds.value,
       isPublished: publishImmediately.value,
     })
-    ElMessage.success(`成功分配 ${selectedIds.value.length} 个产品到目标站点`)
+    const skipSuffix = res.skippedCount > 0 ? `（跳过已存在 ${res.skippedCount} 个）` : ''
+    ElMessage.success(`成功新增分配 ${res.assignedCount} 个产品${skipSuffix}`)
     visible.value = false
     emit('assigned')
   }

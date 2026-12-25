@@ -18,7 +18,7 @@
             <el-upload
               multiple
               :show-file-list="false"
-              accept=".jpg,.jpeg,.png,.webp,.gif,.svg"
+              accept=".jpg,.jpeg,.png,.webp,.gif"
               :http-request="handleInlineImageUpload"
             >
               <el-button type="primary" :loading="uploading">

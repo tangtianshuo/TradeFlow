@@ -9,6 +9,7 @@ import { computed, useRoute } from '#imports'
 import LegacyRouteDispatcher from '~/components/legacy/LegacyRouteDispatcher.vue'
 import StorefrontPageView from '~/components/StorefrontPageView.vue'
 import { useStorefrontContext } from '~/composables/useStorefrontContext'
+import { safeDecodeURIComponent } from '~/utils/api'
 import { isLegacyBrandSite } from '~/utils/legacy/brand-and-catalog'
 import { isLocalePathSegment, normalizePageSlug } from '~/utils/site-host'
 
@@ -17,13 +18,13 @@ defineOptions({ name: 'StorefrontLocalizedDynamicPage' })
 const route = useRoute()
 const { site, supportedLocales } = useStorefrontContext()
 
-const localeParam = computed(() => String(route.params.locale || ''))
+const localeParam = computed(() => safeDecodeURIComponent(String(route.params.locale || '')).trim())
 const useLegacy = computed(() => isLegacyBrandSite(site.value))
 
 const segments = computed<string[]>(() => {
   const rest = route.params.slug as string | string[] | undefined
   const parts = Array.isArray(rest) ? rest : rest ? [rest] : []
-  return parts.map(part => decodeURIComponent(String(part)).trim()).filter(Boolean)
+  return parts.map(part => safeDecodeURIComponent(String(part)).trim()).filter(Boolean)
 })
 
 const slug = computed(() => {

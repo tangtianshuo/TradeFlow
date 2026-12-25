@@ -5,6 +5,7 @@
  * 描述: 站群管理（cms）通用工具函数：域名归一化、页面路径归一化、SHA-256 哈希与 SEO URL/XML 构建
  */
 import { createHash } from 'node:crypto'
+import { isIP } from 'node:net'
 
 import { CMS_URL_LOCALE_MODE } from './cms.constants'
 import type { CmsUrlLocaleMode } from './cms.constants'
@@ -12,7 +13,7 @@ import { businessError } from '../../common/exceptions/business-error'
 
 /**
  * 归一化域名 Host：去除首尾空白、协议头、路径、端口与末尾点并转为小写。
- * 非法主机名抛出业务异常。
+ * 拒绝纯 IPv4/IPv6 字面量与非法主机名并抛出业务异常。
  */
 export function normalizeHost(rawHost: string): string {
   let host = rawHost.trim().toLowerCase()
@@ -20,12 +21,29 @@ export function normalizeHost(rawHost: string): string {
   const slashIdx = host.indexOf('/')
   if (slashIdx >= 0)
     host = host.slice(0, slashIdx)
+
+  // 拦截方括号 IPv6 或无括号多冒号 IPv6 字面量
+  if (host.includes('[') || host.includes(']') || (host.match(/:/g)?.length ?? 0) > 1) {
+    throw businessError(`域名格式不正确：${rawHost}`)
+  }
+
   const colonIdx = host.indexOf(':')
   if (colonIdx >= 0)
     host = host.slice(0, colonIdx)
   host = host.replace(/\.+$/, '')
 
-  if (!host || host.length > 255 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(host)) {
+  if (
+    !host
+    || host.length > 255
+    || /^\d+\.\d+\.\d+\.\d+$/.test(host)
+    || isIP(host) !== 0
+    || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(host)
+  ) {
+    throw businessError(`域名格式不正确：${rawHost}`)
+  }
+
+  const tld = host.split('.').pop() ?? ''
+  if (!/[a-z]/.test(tld)) {
     throw businessError(`域名格式不正确：${rawHost}`)
   }
 

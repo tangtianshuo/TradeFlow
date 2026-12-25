@@ -9,14 +9,15 @@ import { computed, useRoute } from '#imports'
 import LegacyRouteDispatcher from '~/components/legacy/LegacyRouteDispatcher.vue'
 import StorefrontProductDetailView from '~/components/StorefrontProductDetailView.vue'
 import { useStorefrontContext } from '~/composables/useStorefrontContext'
+import { safeDecodeURIComponent } from '~/utils/api'
 import { isLegacyBrandSite } from '~/utils/legacy/brand-and-catalog'
 
 defineOptions({ name: 'StorefrontLocalizedProductDetailPage' })
 
 const route = useRoute()
 const { site } = useStorefrontContext()
-const localeParam = computed(() => String(route.params.locale || ''))
-const productSlug = computed(() => decodeURIComponent(String(route.params.slug || '')).trim())
+const localeParam = computed(() => safeDecodeURIComponent(String(route.params.locale || '')).trim())
+const productSlug = computed(() => safeDecodeURIComponent(String(route.params.slug || '')).trim())
 const useLegacy = computed(() => isLegacyBrandSite(site.value))
 </script>
 

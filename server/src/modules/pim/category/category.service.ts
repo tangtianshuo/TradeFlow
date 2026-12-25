@@ -91,8 +91,9 @@ export class PimCategoryService {
   /** 更新类目：编码查重排除自身 + 防成环三态校验 */
   async update(id: string, dto: CategoryUpdateDto): Promise<void> {
     const category = await this.getExistsCategory(id)
-    const code = dto.code.trim()
-    await this.validateCodeAvailable(code, category.id)
+    const code = dto.code !== undefined ? dto.code.trim() : category.code
+    if (dto.code !== undefined)
+      await this.validateCodeAvailable(code, category.id)
 
     const targetParentId = dto.parentId === undefined ? category.parentId : dto.parentId
     await this.validateNoCycle(category.id, targetParentId)

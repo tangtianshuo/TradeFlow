@@ -31,7 +31,7 @@ import type {
   StorefrontResolveResponse,
   StorefrontSiteInfo,
 } from '~/types/storefront'
-import { storefrontFailure, unwrapApiResponse } from '~/utils/api'
+import { sanitizeSafeUrl, storefrontFailure, unwrapApiResponse } from '~/utils/api'
 import { isLegacyBrandSite } from '~/utils/legacy/brand-and-catalog'
 import {
   appendPreviewTokenToPath,
@@ -169,7 +169,7 @@ export function useStorefrontContext() {
           : []
       ),
       link: () => {
-        const favicon = site.value?.themeConfig?.faviconUrl
+        const favicon = sanitizeSafeUrl(site.value?.themeConfig?.faviconUrl, { allowRelative: true })
         return favicon ? [{ rel: 'icon', href: favicon }] : []
       },
     })

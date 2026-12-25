@@ -335,7 +335,7 @@ export interface PublicInquiryPayload {
   locale: StorefrontLocale
   fullName: string
   companyName?: string
-  email: string
+  email?: string
   phone?: string
   countryCode?: string
   messageBody?: string

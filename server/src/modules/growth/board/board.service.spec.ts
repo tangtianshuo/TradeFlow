@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals'
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
 import type { Repository } from 'typeorm'
 
 import { BoardService } from './board.service'
@@ -157,6 +157,7 @@ describe('获客看板查询服务（§六 出参口径守护）', () => {
   let service: BoardService
 
   beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-12-20T12:00:00Z').getTime())
     statRepo = createRepoMock(createQb({ many: buildSnapshotRows() }))
     syncLogRepo = createRepoMock(createQb({
       many: [
@@ -175,6 +176,10 @@ describe('获客看板查询服务（§六 出参口径守护）', () => {
       outboxRepo as unknown as Repository<OutboxTaskEntity>,
       { isConfigured, searchProcesses } as unknown as DatahubClientService,
     )
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
   })
 
   it('快照为空返回 never_synced 空结构且补零轴全零（不抛错，大屏不中断）', async () => {

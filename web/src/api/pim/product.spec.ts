@@ -11,6 +11,7 @@ import {
   canRetryMediaTask,
   commitImportApi,
   getImportRowActionMeta,
+  precheckImportApi,
   retryMediaTaskApi,
 } from '@/api/pim/import'
 import {
@@ -65,14 +66,26 @@ describe('PIM 商品中心业务规则与工具函数', () => {
     expect(getPimItemStatusMeta(99).label).toBe('未知(99)')
   })
 
-  it('表格导入自动列映射支持常见中英文表头并校验执行条件', () => {
-    const mapping = buildAutoColumnMapping(['SKU编码', 'English Name', '产品名称', '单价', '图片链接'])
+  it('表格导入自动列映射支持常见中英文表头（含品牌名称）并校验执行条件', () => {
+    const mapping = buildAutoColumnMapping([
+      'SKU编码',
+      'English Name',
+      '产品名称',
+      '品牌',
+      '单价',
+      '图片链接',
+    ])
     expect(mapping).toEqual({
       skuCode: 'SKU编码',
       nameEn: 'English Name',
       nameZh: '产品名称',
+      brandName: '品牌',
       referencePrice: '单价',
       imageUrls: '图片链接',
+    })
+    expect(buildAutoColumnMapping(['SKU', 'Brand'])).toEqual({
+      skuCode: 'SKU',
+      brandName: 'Brand',
     })
 
     expect(
@@ -108,6 +121,8 @@ describe('PIM 商品中心业务规则与工具函数', () => {
 
     await renameSkuCodeApi('sku-1', { newSkuCode: 'SKU-NEW', reason: '规范编码' })
     await getSkuVersionsApi('sku-1')
+    const sampleFile = new File(['SKU,Brand\nS1,Poenyhome\n'], 'sample.csv', { type: 'text/csv' })
+    await precheckImportApi(sampleFile, { skuCode: 'SKU', brandName: 'Brand' })
     await commitImportApi('batch-1', { skipErrors: true })
     await retryMediaTaskApi('media-1')
     await batchAssignSiteProductsApi({ siteId: 'site-1', productIds: ['p-1', 'p-2'], isPublished: true })
@@ -115,10 +130,14 @@ describe('PIM 商品中心业务规则与工具函数', () => {
     expect(calls.map(c => `${c.method?.toUpperCase()} ${c.url}`)).toEqual([
       'POST /pim/skus/sku-1/rename-code',
       'GET /pim/skus/sku-1/versions',
+      'POST /pim/imports/precheck',
       'POST /pim/imports/batch-1/commit',
       'POST /pim/media-tasks/media-1/retry',
       'POST /pim/site-products/batch-assign',
     ])
+    expect(calls[2].data).toBeInstanceOf(FormData)
+    const precheckForm = calls[2].data as FormData
+    expect(precheckForm.get('columnMapping')).toBe(JSON.stringify({ skuCode: 'SKU', brandName: 'Brand' }))
   })
 
   it('SKU 变体规格可视化解析与序列化应同步维护平铺键值与双语 _parameters 且保留额外元数据', () => {

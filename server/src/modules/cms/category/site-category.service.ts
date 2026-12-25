@@ -4,12 +4,14 @@
  *
  * 描述: 站点独立分类树服务：支持同站父级校验、防环检测（深度 <= 50）、删除/停用引用保护与商品多分类绑定
  */
-import { Injectable } from '@nestjs/common'
+import { Injectable, Optional } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, Not } from 'typeorm'
 import type { Repository } from 'typeorm'
 
 import { businessError } from '../../../common/exceptions/business-error'
+import { PimSiteProductEntity } from '../../pim/entities/pim-site-product.entity'
+import { PimErrorCode } from '../../pim/error-codes'
 import { SiteScopeService } from '../../system/scope/site-scope.service'
 import { CmsSiteCategoryEntity } from '../entities/cms-site-category.entity'
 import { CmsSiteProductCategoryEntity } from '../entities/cms-site-product-category.entity'
@@ -30,6 +32,9 @@ export class CmsSiteCategoryService {
     @InjectRepository(CmsSiteProductCategoryEntity)
     private readonly productCategoryRepository: Repository<CmsSiteProductCategoryEntity>,
     private readonly siteScopeService: SiteScopeService,
+    @Optional()
+    @InjectRepository(PimSiteProductEntity)
+    private readonly siteProductRepository?: Repository<PimSiteProductEntity>,
   ) {}
 
   async listBySite(siteId: string, userId: string): Promise<CmsSiteCategoryEntity[]> {
@@ -45,8 +50,9 @@ export class CmsSiteCategoryService {
     const slug = dto.slug.trim()
 
     await this.assertSlugUnique(dto.siteId, slug)
+    const isEnabled = dto.isEnabled ?? true
     if (dto.parentId)
-      await this.assertValidParent(dto.siteId, null, dto.parentId)
+      await this.assertValidParent(dto.siteId, null, dto.parentId, isEnabled)
 
     const entity = this.categoryRepository.create({
       siteId: dto.siteId,
@@ -86,11 +92,17 @@ export class CmsSiteCategoryService {
       existing.slug = slug
     }
 
-    if (dto.parentId !== undefined) {
-      if (dto.parentId !== null)
-        await this.assertValidParent(existing.siteId, existing.id, dto.parentId)
-      existing.parentId = dto.parentId
+    const nextIsEnabled = dto.isEnabled ?? existing.isEnabled
+    const nextParentId = dto.parentId !== undefined ? dto.parentId : existing.parentId
+
+    if (
+      nextParentId !== null
+      && (dto.parentId !== undefined || (dto.isEnabled === true && !existing.isEnabled))
+    ) {
+      await this.assertValidParent(existing.siteId, existing.id, nextParentId, nextIsEnabled)
     }
+    if (dto.parentId !== undefined)
+      existing.parentId = dto.parentId
 
     if (dto.isEnabled === false && existing.isEnabled)
       await this.assertNotInUse(existing.siteId, existing.id)
@@ -135,6 +147,16 @@ export class CmsSiteCategoryService {
     userId: string,
   ): Promise<CmsSiteProductCategoryEntity[]> {
     await this.siteScopeService.assertSiteAccess(userId, dto.siteId)
+    if (this.siteProductRepository) {
+      const siteProduct = await this.siteProductRepository.findOne({
+        where: { id: dto.siteProductId, siteId: dto.siteId },
+      })
+      if (!siteProduct) {
+        throw businessError(PimErrorCode.SITE_PRODUCT_NOT_EXISTS.message, {
+          code: PimErrorCode.SITE_PRODUCT_NOT_EXISTS,
+        })
+      }
+    }
     const uniqueCategoryIds = [...new Set(dto.categoryIds)]
 
     if (uniqueCategoryIds.length > 0) {
@@ -219,6 +241,7 @@ export class CmsSiteCategoryService {
     siteId: string,
     currentId: string | null,
     parentId: string,
+    childIsEnabled = true,
   ): Promise<void> {
     if (currentId && parentId === currentId) {
       throw businessError(CmsErrorCode.SITE_CATEGORY_PARENT_INVALID.message, {
@@ -236,7 +259,7 @@ export class CmsSiteCategoryService {
       }
       visited.add(cursor)
       const parent = await this.categoryRepository.findOne({ where: { id: cursor } })
-      if (parent?.siteId !== siteId) {
+      if (parent?.siteId !== siteId || (childIsEnabled && !parent.isEnabled)) {
         throw businessError(CmsErrorCode.SITE_CATEGORY_PARENT_INVALID.message, {
           code: CmsErrorCode.SITE_CATEGORY_PARENT_INVALID,
         })

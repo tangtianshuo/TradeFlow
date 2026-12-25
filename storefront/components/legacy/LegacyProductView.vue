@@ -12,6 +12,7 @@ import LegacyIcon from '~/components/legacy/LegacyIcon.vue'
 import LegacyProductCard from '~/components/legacy/LegacyProductCard.vue'
 import LegacyStructuredData from '~/components/legacy/LegacyStructuredData.vue'
 import type { StorefrontSiteInfo } from '~/types/storefront'
+import { sanitizeSafeUrl } from '~/utils/api'
 import {
   hasJoinGoalEditorial,
   isJoinGoalSite,
@@ -79,20 +80,34 @@ const selectedSku = computed(() => (
   props.product.skus.find(s => s.id === selectedSkuId.value) ?? props.product.skus[0]
 ))
 
-const activeDestination = computed(() => (
-  props.product.external.find(d => d.skuId === selectedSkuId.value)
-  ?? props.product.external.find(d => !d.skuId)
+const activeDestination = computed(() => {
+  const raw = props.product.external.find(d => d.skuId === selectedSkuId.value)
+    ?? props.product.external.find(d => !d.skuId)
+  if (!raw)
+    return undefined
+  const safeUrl = sanitizeSafeUrl(raw.url)
+  return safeUrl ? { ...raw, url: safeUrl } : undefined
+})
+
+const safeDocuments = computed(() => (
+  props.product.documents
+    .map(doc => ({
+      ...doc,
+      url: sanitizeSafeUrl(doc.url, { allowRelative: true }),
+    }))
+    .filter(doc => Boolean(doc.url))
 ))
 
 const productUrl = computed(() => `${props.origin}/${props.locale}/products/${props.product.slug}`)
+const whatsappDigits = computed(() => (props.product.whatsapp || '').replace(/[^\d]/g, ''))
 
 const whatsappHref = computed(() => {
-  if (!props.product.whatsapp || !selectedSku.value)
+  if (!whatsappDigits.value || !selectedSku.value)
     return ''
   const msg = props.locale === 'zh-CN'
     ? `您好，我想了解 ${props.product.title}（SKU: ${selectedSku.value.code}）。${productUrl.value}`
     : `Hello, I would like to know more about ${props.product.title} (SKU: ${selectedSku.value.code}). ${productUrl.value}`
-  return `https://wa.me/${props.product.whatsapp}?text=${encodeURIComponent(msg)}`
+  return `https://wa.me/${whatsappDigits.value}?text=${encodeURIComponent(msg)}`
 })
 
 function handleAddToEnquiry() {
@@ -123,10 +138,10 @@ function handleAddToEnquiry() {
 }
 
 async function copyPhone() {
-  if (!props.product.whatsapp || typeof navigator === 'undefined')
+  if (!whatsappDigits.value || typeof navigator === 'undefined')
     return
   try {
-    await navigator.clipboard.writeText(`+${props.product.whatsapp}`)
+    await navigator.clipboard.writeText(`+${whatsappDigits.value}`)
     copied.value = true
   }
   catch {
@@ -274,7 +289,7 @@ const productJsonLd = computed<Record<string, unknown> | null>(() => {
           </div>
 
           <div class="secondary-conversion">
-            <div v-if="product.whatsapp">
+            <div v-if="whatsappDigits">
               <a
                 class="btn btn-outline"
                 :href="whatsappHref"
@@ -286,7 +301,7 @@ const productJsonLd = computed<Record<string, unknown> | null>(() => {
               <div class="phone-copy">
                 <span>
                   <template v-if="product.whatsappRegion">{{ product.whatsappRegion }} · </template>
-                  {{ product.whatsappDisplay ?? `+${product.whatsapp}` }}
+                  {{ product.whatsappDisplay ?? `+${whatsappDigits}` }}
                 </span>
                 <button type="button" @click="copyPhone">
                   {{ copied ? t.copied : t.copy }}
@@ -365,11 +380,11 @@ const productJsonLd = computed<Record<string, unknown> | null>(() => {
     </ul>
   </section>
 
-  <section v-if="product.documents.length > 0" class="section wrap">
+  <section v-if="safeDocuments.length > 0" class="section wrap">
     <h2>{{ t.downloads }}</h2>
     <div class="resource-grid">
       <a
-        v-for="(doc, idx) in product.documents"
+        v-for="(doc, idx) in safeDocuments"
         :key="idx"
         class="resource-card"
         :href="doc.url"

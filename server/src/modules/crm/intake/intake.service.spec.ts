@@ -8,6 +8,7 @@ import { CMS_SITE_STATUS } from '../../cms/cms.constants'
 import { CmsSiteEntity } from '../../cms/entities/cms-site.entity'
 import type { NotificationService } from '../../notification/notification.service'
 import { PimProductEntity } from '../../pim/entities/pim-product.entity'
+import { PimSiteProductSkuEntity } from '../../pim/entities/pim-site-product-sku.entity'
 import { PimSiteProductEntity } from '../../pim/entities/pim-site-product.entity'
 import { PimSkuVersionEntity } from '../../pim/entities/pim-sku-version.entity'
 import { PimSkuEntity } from '../../pim/entities/pim-sku.entity'
@@ -61,6 +62,7 @@ describe('CrmIntakeService 统一受理与三层匹配', () => {
   let skuRepo: ReturnType<typeof createRepoMock<PimSkuEntity>>
   let skuVersionRepo: ReturnType<typeof createRepoMock<PimSkuVersionEntity>>
   let siteProductRepo: ReturnType<typeof createRepoMock<PimSiteProductEntity>>
+  let siteProductSkuRepo: ReturnType<typeof createRepoMock<PimSiteProductSkuEntity>>
   let inquiryRepo: ReturnType<typeof createRepoMock<CrmInquiryEntity>>
 
   let txAccountRepo: ReturnType<typeof createRepoMock<CrmAccountEntity>>
@@ -95,6 +97,7 @@ describe('CrmIntakeService 统一受理与三层匹配', () => {
     skuRepo = createRepoMock<PimSkuEntity>()
     skuVersionRepo = createRepoMock<PimSkuVersionEntity>()
     siteProductRepo = createRepoMock<PimSiteProductEntity>()
+    siteProductSkuRepo = createRepoMock<PimSiteProductSkuEntity>()
     inquiryRepo = createRepoMock<CrmInquiryEntity>()
 
     txAccountRepo = createRepoMock<CrmAccountEntity>()
@@ -187,6 +190,7 @@ describe('CrmIntakeService 统一受理与三层匹配', () => {
       notificationService as unknown as NotificationService,
       outboxService as unknown as OutboxService,
       storageService as unknown as StorageService,
+      siteProductSkuRepo as unknown as Repository<PimSiteProductSkuEntity>,
     )
   })
 
@@ -242,6 +246,7 @@ describe('CrmIntakeService 统一受理与三层匹配', () => {
         submissionKey: 'sub-key-001',
         fullName: 'Alice Changed',
         email: 'alice@acme.com',
+        messageBody: 'Updated message',
       }),
     ).rejects.toMatchObject({
       code: CrmErrorCode.INQUIRY_SUBMISSION_CONFLICT.code,
@@ -259,6 +264,7 @@ describe('CrmIntakeService 统一受理与三层匹配', () => {
       service.submitPublicInquiry({
         siteId: SITE_A_ID,
         fullName: 'Bob',
+        email: 'bob@buyer.com',
         items: [{ skuId: SKU_ID, quantity: 10 }],
       }),
     ).rejects.toMatchObject({
@@ -363,6 +369,7 @@ describe('CrmIntakeService 统一受理与三层匹配', () => {
       siteId: SITE_B_ID,
       fullName: 'Alice',
       email: 'alice@acme.com',
+      messageBody: 'Cross site inquiry',
     })
 
     expect(result.assignmentStatus).toBe(CRM_ASSIGNMENT_STATUS.DISPUTED)
@@ -400,6 +407,7 @@ describe('CrmIntakeService 统一受理与三层匹配', () => {
       siteId: SITE_A_ID,
       fullName: 'Purchasing Team',
       email: 'info@acme.com',
+      messageBody: 'Bulk RFQ',
     })
 
     expect(result.assignmentStatus).toBe(CRM_ASSIGNMENT_STATUS.DISPUTED)
@@ -413,7 +421,89 @@ describe('CrmIntakeService 统一受理与三层匹配', () => {
   it('捕获异常校验失败应抛出 BusinessError 实例', async () => {
     siteRepo.findOne.mockResolvedValue(null)
     await expect(
-      service.submitPublicInquiry({ siteId: SITE_A_ID, fullName: 'Test' }),
+      service.submitPublicInquiry({
+        siteId: SITE_A_ID,
+        fullName: 'Test',
+        email: 'test@buyer.com',
+        messageBody: 'Hello',
+      }),
     ).rejects.toBeInstanceOf(BusinessError)
+  })
+
+  it('海外买家提交英文/中文国家全名应自动归一化为 ISO 二位码，未知长国家名截断入库并在 attribution.countryName 完整保留', async () => {
+    await service.submitPublicInquiry({
+      siteId: SITE_A_ID,
+      fullName: 'John Smith',
+      email: 'john@usbuyer.com',
+      countryCode: 'United States',
+      messageBody: 'OEM drinkware inquiry',
+    })
+    const firstSaved = txInquiryRepo.save.mock.calls[0][0] as CrmInquiryEntity
+    expect(firstSaved.countryCode).toBe('US')
+
+    await service.submitPublicInquiry({
+      siteId: SITE_A_ID,
+      fullName: 'Maria',
+      whatsapp: '+1234567890',
+      countryCode: 'Saint Vincent and the Grenadines',
+      messageBody: 'Fire backpack quote',
+    })
+    const secondSaved = txInquiryRepo.save.mock.calls[1][0] as CrmInquiryEntity
+    expect(secondSaved.countryCode).toBe('SAINT VI')
+    expect(secondSaved.sourceSnapshot.attribution).toEqual({
+      countryName: 'Saint Vincent and the Grenadines',
+    })
+  })
+
+  it('公开表单缺少联系方式或缺少需求内容时应拦截防空单刷接口', async () => {
+    await expect(
+      service.submitPublicInquiry({
+        siteId: SITE_A_ID,
+        fullName: 'No Contact',
+        messageBody: 'Hello',
+      }),
+    ).rejects.toBeInstanceOf(BusinessError)
+
+    await expect(
+      service.submitPublicInquiry({
+        siteId: SITE_A_ID,
+        fullName: 'No Content',
+        email: 'nocontent@buyer.com',
+      }),
+    ).rejects.toBeInstanceOf(BusinessError)
+  })
+
+  it('站点商品配置了 SKU 白名单时，非白名单 SKU 入单应被拦截', async () => {
+    skuRepo.findOne.mockResolvedValue({
+      id: SKU_ID,
+      productId: PRODUCT_ID,
+      skuCode: 'VALVE-304',
+      status: PIM_SKU_STATUS.ACTIVE,
+    } as unknown as PimSkuEntity)
+    productRepo.findOne.mockResolvedValue({
+      id: PRODUCT_ID,
+      spuCode: 'SPU-VALVE',
+      status: PIM_PRODUCT_STATUS.ACTIVE,
+    } as unknown as PimProductEntity)
+    siteProductRepo.findOne.mockResolvedValue({
+      id: 'sp-1',
+      siteId: SITE_A_ID,
+      productId: PRODUCT_ID,
+      isPublished: true,
+    } as PimSiteProductEntity)
+    siteProductSkuRepo.find.mockResolvedValue([
+      { siteProductId: 'sp-1', skuId: 'other-allowed-sku-id' } as PimSiteProductSkuEntity,
+    ])
+
+    await expect(
+      service.submitPublicInquiry({
+        siteId: SITE_A_ID,
+        fullName: 'Bob',
+        email: 'bob@buyer.com',
+        items: [{ skuId: SKU_ID, quantity: 5 }],
+      }),
+    ).rejects.toMatchObject({
+      code: CrmErrorCode.INQUIRY_PRODUCT_INVALID.code,
+    })
   })
 })

@@ -3,6 +3,8 @@ import type { DataSource, EntityManager, Repository } from 'typeorm'
 
 import type { PimProductEntity } from '../../pim/entities/pim-product.entity'
 import type { PimSkuEntity } from '../../pim/entities/pim-sku.entity'
+import { SystemErrorCode } from '../../system/error-codes'
+import type { SiteScopeService } from '../../system/scope/site-scope.service'
 import {
   CMS_PROVISION_BATCH_STATUS,
   CMS_PROVISION_ITEM_STATUS,
@@ -262,5 +264,57 @@ describe('CmsProvisionService', () => {
     expect(retryItemAfter.status).toBe(CMS_PROVISION_ITEM_STATUS.SUCCEEDED)
     expect(retryItemAfter.primaryHost).toBe('fixed-retry.example.com')
     expect(retryItemAfter.createdSiteId).not.toBeNull()
+  })
+
+  it('单站角色（非 isAllScope）禁止执行批量建站或跨用户 IDOR 读取他人的建站批次', async () => {
+    const first = await service.createBatch({
+      clientBatchKey: 'batch-scope-001',
+      templateId: 'tpl-1',
+      locales: ['en'],
+      sites: [{ siteCode: 'site-sc', siteName: 'Site SC', primaryHost: 'sc.example.com' }],
+    })
+
+    const restrictedScope = {
+      getScopeContext: jest.fn(() =>
+        Promise.resolve({
+          userId: 'user-single-site',
+          isAllScope: false,
+          hasValidScope: true,
+          allowedSiteIds: ['site-1'],
+        }),
+      ),
+    } as unknown as SiteScopeService
+
+    const scopedService = new CmsProvisionService(
+      (service as unknown as { batchRepository: Repository<CmsProvisionBatchEntity> }).batchRepository,
+      (service as unknown as { itemRepository: Repository<CmsProvisionItemEntity> }).itemRepository,
+      (service as unknown as { templateRepository: Repository<CmsTemplateEntity> }).templateRepository,
+      (service as unknown as { collectionRepository: Repository<CmsCollectionEntity> }).collectionRepository,
+      (service as unknown as { productRepository: Repository<PimProductEntity> }).productRepository,
+      (service as unknown as { skuRepository: Repository<PimSkuEntity> }).skuRepository,
+      (service as unknown as { dataSource: DataSource }).dataSource,
+      (service as unknown as { collectionService: CmsCollectionService }).collectionService,
+      restrictedScope,
+    )
+
+    await expect(
+      scopedService.createBatch(
+        {
+          clientBatchKey: 'batch-scope-002',
+          templateId: 'tpl-1',
+          locales: ['en'],
+          sites: [{ siteCode: 'site-sc2', siteName: 'Site SC2', primaryHost: 'sc2.example.com' }],
+        },
+        'user-single-site',
+      ),
+    ).rejects.toMatchObject({
+      status: 403,
+      code: SystemErrorCode.SCOPE_SITE_FORBIDDEN.code,
+    })
+
+    await expect(scopedService.getById(first.id, 'user-single-site')).rejects.toMatchObject({
+      status: 403,
+      code: SystemErrorCode.SCOPE_SITE_FORBIDDEN.code,
+    })
   })
 })

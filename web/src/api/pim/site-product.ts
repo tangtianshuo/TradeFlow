@@ -36,6 +36,7 @@ export interface PimSiteProductVO {
   overrideSummaryI18n: I18nTextMap | null
   overrideDescriptionI18n: I18nTextMap | null
   overrideSeoI18n: PimSiteProductSeoMap | null
+  resolvedTitleI18n?: I18nTextMap
   siteSlug: string | null
   publicLocales?: string[]
   faqI18n?: SiteProductFaqItem[]

@@ -95,10 +95,18 @@ export function buildProductDraftPreviewUrl(options: {
     .trim()
     .replace(/^https?:\/\//i, '')
     .replace(/\/+$/g, '')
+  const hostOnly = cleanHost.replace(/:\d+$/, '').toLowerCase()
+  const hasPort = /:\d+$/.test(cleanHost)
+  const useHttp =
+    hasPort
+    || hostOnly === 'localhost'
+    || hostOnly === '127.0.0.1'
+    || hostOnly.endsWith('.local')
+  const protocol = useHttp ? 'http' : 'https'
   const cleanSlug = encodeURIComponent(options.siteSlug.trim())
   const encodedToken = encodeURIComponent(options.previewToken.trim())
   if (options.urlLocaleMode === 'query') {
-    return `https://${cleanHost}/products/${cleanSlug}?lang=${encodeURIComponent(options.locale)}&preview_token=${encodedToken}`
+    return `${protocol}://${cleanHost}/products/${cleanSlug}?lang=${encodeURIComponent(options.locale)}&preview_token=${encodedToken}`
   }
-  return `https://${cleanHost}/${encodeURIComponent(options.locale)}/products/${cleanSlug}?preview_token=${encodedToken}`
+  return `${protocol}://${cleanHost}/${encodeURIComponent(options.locale)}/products/${cleanSlug}?preview_token=${encodedToken}`
 }

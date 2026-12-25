@@ -21,7 +21,7 @@ import type {
   StorefrontProductSummary,
 } from '~/types/storefront'
 import { storefrontFailure, unwrapApiResponse } from '~/utils/api'
-import { catalogQuery, galleryFor, inquiryItem, productTitleFor } from '~/utils/catalog'
+import { catalogQuery, filterCategoryProducts, galleryFor, inquiryItem, productTitleFor } from '~/utils/catalog'
 import { getUiText, pickI18nText } from '~/utils/i18n'
 import { buildLocalizedHreflangLinks, resolveCatalogSeoDirectives } from '~/utils/seo'
 
@@ -129,10 +129,7 @@ const products = computed<StorefrontProductSummary[]>(() => {
   const cat = activeCategory.value
   if (!cat)
     return rawList
-  const hasCategoryIds = rawList.some(item => Array.isArray(item.categoryIds) && item.categoryIds.length > 0)
-  if (!hasCategoryIds)
-    return rawList
-  return rawList.filter(item => item.categoryIds?.includes(cat.id))
+  return filterCategoryProducts(rawList, cat, categories.value)
 })
 
 const total = computed(() => (

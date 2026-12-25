@@ -10,6 +10,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger'
 import { CurrentUser } from '../../../common/decorators/current-user.decorator'
 import type { AuthUser } from '../../../common/decorators/current-user.decorator'
 import { OperateLog } from '../../../common/decorators/operate-log.decorator'
+import { PIM_PERMISSION_CODES } from '../../pim/permissions'
 import { RequirePermissions } from '../../system/permissions'
 import type { CmsSiteCategoryEntity } from '../entities/cms-site-category.entity'
 import type { CmsSiteProductCategoryEntity } from '../entities/cms-site-product-category.entity'
@@ -27,7 +28,11 @@ export class CmsSiteCategoryController {
   constructor(private readonly siteCategoryService: CmsSiteCategoryService) {}
 
   @ApiOperation({ summary: '按站点查询分类树列表' })
-  @RequirePermissions(CMS_PERMISSION_CODES.CATEGORY_QUERY)
+  @RequirePermissions(
+    CMS_PERMISSION_CODES.CATEGORY_QUERY,
+    PIM_PERMISSION_CODES.SITE_PRODUCT_QUERY,
+    PIM_PERMISSION_CODES.SITE_PRODUCT_UPDATE,
+  )
   @Get()
   async listBySite(
     @CurrentUser() user: AuthUser,
@@ -71,7 +76,11 @@ export class CmsSiteCategoryController {
   }
 
   @ApiOperation({ summary: '查询站点上架商品当前已绑定的分类 ID 列表' })
-  @RequirePermissions(CMS_PERMISSION_CODES.CATEGORY_QUERY)
+  @RequirePermissions(
+    CMS_PERMISSION_CODES.CATEGORY_QUERY,
+    PIM_PERMISSION_CODES.SITE_PRODUCT_QUERY,
+    PIM_PERMISSION_CODES.SITE_PRODUCT_UPDATE,
+  )
   @Get('bindings/product')
   async listProductCategoryIds(
     @CurrentUser() user: AuthUser,
@@ -83,7 +92,10 @@ export class CmsSiteCategoryController {
 
   @ApiOperation({ summary: '绑定站点上架商品的分类列表' })
   @OperateLog('站群管理', '绑定站点商品分类')
-  @RequirePermissions(CMS_PERMISSION_CODES.CATEGORY_MANAGE)
+  @RequirePermissions(
+    CMS_PERMISSION_CODES.CATEGORY_MANAGE,
+    PIM_PERMISSION_CODES.SITE_PRODUCT_UPDATE,
+  )
   @Put('bindings/product')
   async bindProductCategories(
     @CurrentUser() user: AuthUser,

@@ -6,7 +6,13 @@
  */
 import { pickI18nText } from './i18n'
 
-import type { InquiryCartItem, StorefrontLocale, StorefrontProductSummary, StorefrontSku } from '~/types/storefront'
+import type {
+  InquiryCartItem,
+  StorefrontCategory,
+  StorefrontLocale,
+  StorefrontProductSummary,
+  StorefrontSku,
+} from '~/types/storefront'
 
 export function catalogQuery(siteId: string, locale: StorefrontLocale, pageNo: number, pageSize: number): Record<string, string | number> {
   return { siteId, locale, pageNo, pageSize: Math.min(100, Math.max(1, Math.floor(pageSize))) }
@@ -35,4 +41,30 @@ export function inquiryItem(product: StorefrontProductSummary, sku: StorefrontSk
     quantity: quantity && quantity > 0 ? quantity : (sku.moq || 1),
     unit: sku.unit || 'PCS',
   }
+}
+
+/**
+ * 严格筛选归属于当前分类（及其所有子孙分类）的商品列表：
+ * - 当分类下无匹配商品时返回 `[]`，绝不回退全站不相关商品
+ * - 内置已访问集合防环，避免异常父子分类数据死循环
+ */
+export function filterCategoryProducts(
+  list: StorefrontProductSummary[],
+  currentCategory: StorefrontCategory | null | undefined,
+  allCategories: StorefrontCategory[],
+): StorefrontProductSummary[] {
+  if (!currentCategory)
+    return []
+  const targetIds = new Set<string>([currentCategory.id])
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const cat of allCategories) {
+      if (cat.parentId && targetIds.has(cat.parentId) && !targetIds.has(cat.id)) {
+        targetIds.add(cat.id)
+        changed = true
+      }
+    }
+  }
+  return list.filter(item => item.categoryIds?.some(id => targetIds.has(id)))
 }

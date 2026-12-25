@@ -23,11 +23,17 @@ async function bootstrap() {
   // 全局路由前缀：所有接口统一挂在 /api 下
   app.setGlobalPrefix('api')
 
-  // 仅签名的买家确认接口需要容纳 5 MiB 附件的 Base64，其他 JSON 保留默认上限。
+  // 仅签名的买家确认接口需要容纳 5 MiB 附件的 Base64，公开询盘表单支持最多 5 个附件的 Base64，其他 JSON 保留默认上限。
   app.useBodyParser('json', {
     limit: '7mb',
     type: req => req.method === 'POST'
       && /^\/api\/order\/quotes\/[a-f0-9-]{36}\/confirmations\/?(?:\?|$)/i.test(req.url ?? '')
+      && /^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? ''),
+  })
+  app.useBodyParser('json', {
+    limit: '15mb',
+    type: req => req.method === 'POST'
+      && /^\/api\/public\/crm\/inquiries\/?(?:\?|$)/i.test(req.url ?? '')
       && /^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? ''),
   })
   app.useBodyParser('json')

@@ -2,7 +2,7 @@
  * 作者: Void
  * 创建: 2026-12-24
  *
- * 描述: 统一素材资产与有序实体素材绑定服务：SHA-256 登记、公开授权校验、跨站隔离与多图/PDF 排序维护
+ * 描述: 统一素材资产与有序实体素材绑定服务：SHA-256 登记、公开授权校验、魔数验证与真实实体归属隔离
  */
 import { Inject, Injectable, Optional } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
@@ -12,15 +12,21 @@ import type { Repository } from 'typeorm'
 
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
-import { STORAGE_SERVICE } from '../../../common/storage/storage.interface'
+import { STORAGE_SERVICE, normalizeStorageKey } from '../../../common/storage/storage.interface'
 import type { StorageService } from '../../../common/storage/storage.interface'
+import { CmsSiteCategoryEntity } from '../../cms/entities/cms-site-category.entity'
+import { CmsErrorCode } from '../../cms/error-codes'
+import { SystemErrorCode } from '../../system/error-codes'
 import { SiteScopeService } from '../../system/scope/site-scope.service'
 import { PimEntityMediaEntity } from '../entities/pim-entity-media.entity'
 import { PimMediaAssetEntity } from '../entities/pim-media-asset.entity'
 import { PimProductEntity } from '../entities/pim-product.entity'
+import { PimSiteProductEntity } from '../entities/pim-site-product.entity'
+import { PimSkuEntity } from '../entities/pim-sku.entity'
 import { PimErrorCode } from '../error-codes'
 import { PIM_MEDIA_ENTITY_TYPE, PIM_MEDIA_ROLE } from '../pim.constants'
 import type { PimMediaEntityType, PimMediaRole } from '../pim.constants'
+import { detectImageMimeByMagicBytes } from '../pim.utils'
 import type {
   BindEntityMediaDto,
   CreateMediaAssetDto,
@@ -35,7 +41,6 @@ const ALLOWED_UPLOAD_MIMES = new Set([
   'image/png',
   'image/webp',
   'image/gif',
-  'image/svg+xml',
   'application/pdf',
 ])
 
@@ -45,7 +50,6 @@ const EXT_TO_MIME: Record<string, string> = {
   png: 'image/png',
   webp: 'image/webp',
   gif: 'image/gif',
-  svg: 'image/svg+xml',
   pdf: 'application/pdf',
 }
 
@@ -67,6 +71,18 @@ function resolveUploadMimeType(file: UploadedMediaFile): string | null {
   return EXT_TO_MIME[ext] ?? null
 }
 
+function validateBufferMagicBytes(buffer: Buffer, declaredMime: string): string | null {
+  if (declaredMime === 'application/pdf') {
+    if (buffer.length >= 5 && buffer.subarray(0, 5).toString('ascii') === '%PDF-')
+      return 'application/pdf'
+    return null
+  }
+  const detected = detectImageMimeByMagicBytes(buffer)
+  if (!detected || !ALLOWED_UPLOAD_MIMES.has(detected.mime))
+    return null
+  return detected.mime
+}
+
 @Injectable()
 export class PimMediaAssetService {
   constructor(
@@ -81,17 +97,73 @@ export class PimMediaAssetService {
     @Optional()
     @InjectRepository(PimProductEntity)
     private readonly productRepository?: Repository<PimProductEntity>,
+    @Optional()
+    @InjectRepository(PimSkuEntity)
+    private readonly skuRepository?: Repository<PimSkuEntity>,
+    @Optional()
+    @InjectRepository(PimSiteProductEntity)
+    private readonly siteProductRepository?: Repository<PimSiteProductEntity>,
+    @Optional()
+    @InjectRepository(CmsSiteCategoryEntity)
+    private readonly siteCategoryRepository?: Repository<CmsSiteCategoryEntity>,
   ) {}
 
   async create(dto: CreateMediaAssetDto, userId: string): Promise<PimMediaAssetEntity> {
-    if (dto.siteId)
-      await this.siteScopeService.assertSiteAccess(userId, dto.siteId)
+    let normalizedKey: string
+    try {
+      normalizedKey = normalizeStorageKey(dto.storageKey.trim())
+    }
+    catch {
+      throw businessError(PimErrorCode.MEDIA_ASSET_PUBLIC_FORBIDDEN.message, {
+        code: PimErrorCode.MEDIA_ASSET_PUBLIC_FORBIDDEN,
+      })
+    }
+
+    if (!normalizedKey.startsWith('public/')) {
+      throw businessError(PimErrorCode.MEDIA_ASSET_PUBLIC_FORBIDDEN.message, {
+        code: PimErrorCode.MEDIA_ASSET_PUBLIC_FORBIDDEN,
+      })
+    }
+
+    const normalizedMime = dto.mimeType.trim().toLowerCase()
+    if (!ALLOWED_UPLOAD_MIMES.has(normalizedMime)) {
+      throw businessError('仅支持登记 JPG / PNG / WebP / GIF 图片或 PDF 文档', {
+        code: PimErrorCode.IMPORT_FILE_INVALID,
+      })
+    }
+
+    const trimmedSiteId = dto.siteId?.trim() ?? ''
+    const siteId = trimmedSiteId.length > 0 ? trimmedSiteId : null
+    if (siteId) {
+      await this.siteScopeService.assertSiteAccess(userId, siteId)
+      if (!normalizedKey.startsWith(`public/${siteId}/`) && !normalizedKey.startsWith('public/shared/')) {
+        throw businessError(PimErrorCode.MEDIA_ASSET_PUBLIC_FORBIDDEN.message, {
+          code: PimErrorCode.MEDIA_ASSET_PUBLIC_FORBIDDEN,
+        })
+      }
+    }
+    else {
+      if (typeof this.siteScopeService.getScopeContext === 'function') {
+        const scope = await this.siteScopeService.getScopeContext(userId)
+        if (!scope.isAllScope) {
+          throw businessError(SystemErrorCode.SCOPE_SITE_FORBIDDEN.message, {
+            status: 403,
+            code: SystemErrorCode.SCOPE_SITE_FORBIDDEN,
+          })
+        }
+      }
+      if (!normalizedKey.startsWith('public/shared/')) {
+        throw businessError(PimErrorCode.MEDIA_ASSET_PUBLIC_FORBIDDEN.message, {
+          code: PimErrorCode.MEDIA_ASSET_PUBLIC_FORBIDDEN,
+        })
+      }
+    }
 
     const entity = this.assetRepository.create({
-      siteId: dto.siteId ?? null,
-      storageKey: dto.storageKey.trim(),
+      siteId,
+      storageKey: normalizedKey,
       sha256: dto.sha256.trim().toLowerCase(),
-      mimeType: dto.mimeType.trim(),
+      mimeType: normalizedMime,
       fileSize: dto.fileSize ?? '0',
       originalFilename: dto.originalFilename?.trim() ?? null,
       legacyPublicPath: dto.legacyPublicPath?.trim() ?? null,
@@ -116,26 +188,42 @@ export class PimMediaAssetService {
       })
     }
 
-    const mimeType = resolveUploadMimeType(file)
-    if (!mimeType) {
-      throw businessError('仅支持上传 JPG / PNG / WebP / GIF / SVG 图片或 PDF 文档', {
+    const declaredMime = resolveUploadMimeType(file)
+    if (!declaredMime) {
+      throw businessError('仅支持上传 JPG / PNG / WebP / GIF 图片或 PDF 文档', {
         code: PimErrorCode.IMPORT_FILE_INVALID,
       })
     }
+
+    const verifiedMime = validateBufferMagicBytes(file.buffer, declaredMime)
+    if (!verifiedMime) {
+      throw businessError('文件魔数与声明的格式不匹配，仅允许上传真实图片或 PDF 文档', {
+        code: PimErrorCode.IMPORT_FILE_INVALID,
+      })
+    }
+
+    const isPublic = dto.isPublic === undefined ? true : dto.isPublic.trim().toLowerCase() !== 'false'
 
     if (!this.storageService)
       throw businessError('对象存储服务未初始化')
 
     const trimmedSiteId = dto.siteId?.trim() ?? ''
     const siteId = trimmedSiteId.length > 0 ? trimmedSiteId : null
-    if (siteId)
+    if (siteId) {
       await this.siteScopeService.assertSiteAccess(userId, siteId)
-
-    const isPublic = dto.isPublic === undefined
-      ? true
-      : dto.isPublic.trim().toLowerCase() !== 'false'
+    }
+    else if (typeof this.siteScopeService.getScopeContext === 'function') {
+      const scope = await this.siteScopeService.getScopeContext(userId)
+      if (!scope.hasValidScope) {
+        throw businessError(SystemErrorCode.SCOPE_SITE_FORBIDDEN.message, {
+          status: 403,
+          code: SystemErrorCode.SCOPE_SITE_FORBIDDEN,
+        })
+      }
+    }
 
     const sha256 = createHash('sha256').update(file.buffer).digest('hex')
+    const visibilityPrefix = isPublic ? 'public' : 'private'
     const existing = await this.assetRepository.findOne({
       where: {
         siteId: siteId ?? IsNull(),
@@ -144,7 +232,7 @@ export class PimMediaAssetService {
       },
     })
 
-    if (existing) {
+    if (existing?.storageKey.startsWith(`${visibilityPrefix}/`)) {
       const existsInS3 = await this.storageService.exists(existing.storageKey)
       if (!existsInS3) {
         await this.storageService.putObject(existing.storageKey, file.buffer, {
@@ -156,10 +244,9 @@ export class PimMediaAssetService {
 
     const safeName = sanitizeUploadFilename(file.originalname)
     const scopeSegment = siteId ?? 'shared'
-    const visibilityPrefix = isPublic ? 'public' : 'private'
     const storageKey = `${visibilityPrefix}/${scopeSegment}/assets/${sha256}-${safeName}`
 
-    await this.storageService.putObject(storageKey, file.buffer, { contentType: mimeType })
+    await this.storageService.putObject(storageKey, file.buffer, { contentType: verifiedMime })
 
     const altI18n: Record<string, string> = {}
     if (dto.altEn?.trim())
@@ -174,7 +261,7 @@ export class PimMediaAssetService {
       siteId,
       storageKey,
       sha256,
-      mimeType,
+      mimeType: verifiedMime,
       fileSize: String(file.buffer.byteLength),
       originalFilename: trimmedOriginal.length > 0 ? trimmedOriginal : safeName,
       legacyPublicPath: null,
@@ -187,13 +274,17 @@ export class PimMediaAssetService {
     return this.assetRepository.save(entity)
   }
 
-  /** 查询实体当前已绑定的有序素材详情列表（供后台图集/PDF 编辑器回显） */
+  /** 查询实体当前已绑定的有序素材详情列表（服务端强制反查实体真实归属并校验站点访问权） */
   async listEntityMedia(
     dto: QueryEntityMediaDto,
     userId: string,
   ): Promise<PimMediaAssetEntity[]> {
-    if (dto.siteId)
-      await this.siteScopeService.assertSiteAccess(userId, dto.siteId)
+    const target = await this.resolveEntityTargetScope(
+      dto.entityType,
+      dto.entityId,
+      dto.siteId,
+      userId,
+    )
 
     const links = await this.entityMediaRepository.find({
       where: {
@@ -209,7 +300,17 @@ export class PimMediaAssetService {
     const assets = await this.assetRepository.find({
       where: { id: In([...new Set(links.map(l => l.assetId))]) },
     })
-    const byId = new Map(assets.map(a => [a.id, a]))
+    const byId = new Map(
+      assets
+        .filter((asset) => {
+          if (asset.storageKey && !asset.storageKey.startsWith('public/'))
+            return false
+          if (target.requireCentralOnly)
+            return asset.siteId === null
+          return target.targetSiteId === null || asset.siteId === null || asset.siteId === target.targetSiteId
+        })
+        .map(a => [a.id, a]),
+    )
     return links
       .map(l => byId.get(l.assetId))
       .filter((a): a is PimMediaAssetEntity => Boolean(a))
@@ -249,10 +350,14 @@ export class PimMediaAssetService {
     return { list, total }
   }
 
-  /** 按有序 assetIds 绑定实体素材，校验跨站素材隔离 */
+  /** 按有序 assetIds 绑定实体素材，强制反查目标实体真实归属并校验跨站/全局素材隔离 */
   async bindEntityMedia(dto: BindEntityMediaDto, userId: string): Promise<PimEntityMediaEntity[]> {
-    if (dto.siteId)
-      await this.siteScopeService.assertSiteAccess(userId, dto.siteId)
+    const target = await this.resolveEntityTargetScope(
+      dto.entityType,
+      dto.entityId,
+      dto.siteId,
+      userId,
+    )
 
     const uniqueAssetIds = [...new Set(dto.assetIds)]
     if (uniqueAssetIds.length > 0) {
@@ -265,7 +370,22 @@ export class PimMediaAssetService {
             code: PimErrorCode.MEDIA_ASSET_NOT_EXISTS,
           })
         }
-        if (dto.siteId && asset.siteId !== null && asset.siteId !== dto.siteId) {
+        if (asset.storageKey && !asset.storageKey.startsWith('public/')) {
+          throw businessError(PimErrorCode.MEDIA_ASSET_PUBLIC_FORBIDDEN.message, {
+            code: PimErrorCode.MEDIA_ASSET_PUBLIC_FORBIDDEN,
+          })
+        }
+        if (target.requireCentralOnly && asset.siteId !== null) {
+          throw businessError(PimErrorCode.MEDIA_ASSET_PUBLIC_FORBIDDEN.message, {
+            code: PimErrorCode.MEDIA_ASSET_PUBLIC_FORBIDDEN,
+          })
+        }
+        if (
+          !target.requireCentralOnly
+          && target.targetSiteId !== null
+          && asset.siteId !== null
+          && asset.siteId !== target.targetSiteId
+        ) {
           throw businessError(PimErrorCode.MEDIA_ASSET_PUBLIC_FORBIDDEN.message, {
             code: PimErrorCode.MEDIA_ASSET_PUBLIC_FORBIDDEN,
           })
@@ -310,7 +430,7 @@ export class PimMediaAssetService {
 
     const saved = toSave.length > 0 ? await this.entityMediaRepository.save(toSave) : []
 
-    // 产品主图集变更时，自动将首张公开图片同步至 product.coverImageKey，保持列表缩略图与前台降级一致
+    // 产品主图集变更时，自动将首张中央公开图片同步至 product.coverImageKey，保持列表缩略图与前台降级一致
     if (
       dto.entityType === PIM_MEDIA_ENTITY_TYPE.PRODUCT
       && dto.mediaRole === PIM_MEDIA_ROLE.GALLERY
@@ -324,7 +444,7 @@ export class PimMediaAssetService {
         const map = new Map(orderedAssets.map(a => [a.id, a]))
         for (const id of uniqueAssetIds) {
           const candidate = map.get(id)
-          if (candidate?.isPublic && candidate.storageKey.startsWith('public/')) {
+          if (candidate?.isPublic && candidate.siteId === null && candidate.storageKey.startsWith('public/')) {
             firstPublicKey = candidate.storageKey
             break
           }
@@ -358,7 +478,12 @@ export class PimMediaAssetService {
     const assets = await this.assetRepository.find({ where: { id: In(assetIds) } })
     const validById = new Map(
       assets
-        .filter(a => a.isPublic && (a.siteId === null || a.siteId === siteId))
+        .filter(
+          a =>
+            a.isPublic
+            && (!a.storageKey || a.storageKey.startsWith('public/'))
+            && (a.siteId === null || a.siteId === siteId),
+        )
         .map(a => [a.id, a]),
     )
 
@@ -372,5 +497,74 @@ export class PimMediaAssetService {
     }
 
     return result
+  }
+
+  private async resolveEntityTargetScope(
+    entityType: PimMediaEntityType,
+    entityId: string,
+    dtoSiteId: string | undefined,
+    userId: string,
+  ): Promise<{ targetSiteId: string | null, requireCentralOnly: boolean }> {
+    if (entityType === PIM_MEDIA_ENTITY_TYPE.SITE_PRODUCT) {
+      if (this.siteProductRepository) {
+        const siteProduct = await this.siteProductRepository.findOne({ where: { id: entityId } })
+        if (!siteProduct) {
+          throw businessError(PimErrorCode.SITE_PRODUCT_NOT_EXISTS.message, {
+            code: PimErrorCode.SITE_PRODUCT_NOT_EXISTS,
+          })
+        }
+        await this.siteScopeService.assertSiteAccess(userId, siteProduct.siteId)
+        return { targetSiteId: siteProduct.siteId, requireCentralOnly: false }
+      }
+      if (dtoSiteId)
+        await this.siteScopeService.assertSiteAccess(userId, dtoSiteId)
+      return { targetSiteId: dtoSiteId ?? null, requireCentralOnly: false }
+    }
+
+    if (entityType === PIM_MEDIA_ENTITY_TYPE.SITE_CATEGORY) {
+      if (this.siteCategoryRepository) {
+        const category = await this.siteCategoryRepository.findOne({ where: { id: entityId } })
+        if (!category) {
+          throw businessError(CmsErrorCode.SITE_CATEGORY_NOT_EXISTS.message, {
+            code: CmsErrorCode.SITE_CATEGORY_NOT_EXISTS,
+          })
+        }
+        await this.siteScopeService.assertSiteAccess(userId, category.siteId)
+        return { targetSiteId: category.siteId, requireCentralOnly: false }
+      }
+      if (dtoSiteId)
+        await this.siteScopeService.assertSiteAccess(userId, dtoSiteId)
+      return { targetSiteId: dtoSiteId ?? null, requireCentralOnly: false }
+    }
+
+    if (entityType === PIM_MEDIA_ENTITY_TYPE.PRODUCT) {
+      if (this.productRepository) {
+        const product = await this.productRepository.findOne({ where: { id: entityId } })
+        if (!product) {
+          throw businessError(PimErrorCode.PRODUCT_NOT_EXISTS.message, {
+            code: PimErrorCode.PRODUCT_NOT_EXISTS,
+          })
+        }
+      }
+      if (dtoSiteId)
+        await this.siteScopeService.assertSiteAccess(userId, dtoSiteId)
+      return { targetSiteId: null, requireCentralOnly: true }
+    }
+
+    if (entityType === PIM_MEDIA_ENTITY_TYPE.SKU) {
+      if (this.skuRepository) {
+        const sku = await this.skuRepository.findOne({ where: { id: entityId } })
+        if (!sku) {
+          throw businessError(PimErrorCode.SKU_NOT_EXISTS.message, {
+            code: PimErrorCode.SKU_NOT_EXISTS,
+          })
+        }
+      }
+      if (dtoSiteId)
+        await this.siteScopeService.assertSiteAccess(userId, dtoSiteId)
+      return { targetSiteId: null, requireCentralOnly: true }
+    }
+
+    return { targetSiteId: dtoSiteId ?? null, requireCentralOnly: false }
   }
 }

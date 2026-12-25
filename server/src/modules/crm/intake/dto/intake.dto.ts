@@ -5,10 +5,12 @@
  * 描述: 询盘统一受理 DTO 与出参 VO 定义（含公开独立站表单、双触点快照与私有附件上传）
  */
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
-import { Type } from 'class-transformer'
+import { Transform, Type } from 'class-transformer'
 import {
+  ArrayMaxSize,
   IsArray,
   IsEmail,
+  IsNotEmpty,
   IsNumber,
   IsObject,
   IsOptional,
@@ -90,7 +92,9 @@ export class PublicInquirySubmitDto {
   submissionKey?: string
 
   @ApiProperty({ description: '买家联系人姓名' })
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
   @IsString({ message: '联系人姓名不能为空' })
+  @IsNotEmpty({ message: '联系人姓名不能为空' })
   @MaxLength(120, { message: '联系人姓名长度不能超过 120' })
   fullName: string
 
@@ -118,10 +122,11 @@ export class PublicInquirySubmitDto {
   @MaxLength(180, { message: '公司名称长度不能超过 180' })
   companyName?: string
 
-  @ApiPropertyOptional({ description: '买家国家 ISO 码' })
+  @ApiPropertyOptional({ description: '买家国家/地区名称或 ISO 码' })
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
   @IsOptional()
   @IsString({ message: '国家编码必须为字符串' })
-  @MaxLength(8, { message: '国家编码长度不能超过 8' })
+  @MaxLength(80, { message: '国家或地区长度不能超过 80' })
   countryCode?: string
 
   @ApiPropertyOptional({ description: '买家职位' })
@@ -145,11 +150,13 @@ export class PublicInquirySubmitDto {
   @ApiPropertyOptional({ description: '询盘留言正文' })
   @IsOptional()
   @IsString({ message: '留言正文必须为字符串' })
+  @MaxLength(10000, { message: '留言正文长度不能超过 10000' })
   messageBody?: string
 
   @ApiPropertyOptional({ description: '询盘产品明细行', type: [PublicInquiryItemDto] })
   @IsOptional()
   @IsArray({ message: 'items 必须为数组' })
+  @ArrayMaxSize(50, { message: '询盘产品明细不能超过 50 条' })
   @ValidateNested({ each: true })
   @Type(() => PublicInquiryItemDto)
   items?: PublicInquiryItemDto[]
@@ -157,9 +164,15 @@ export class PublicInquirySubmitDto {
   @ApiPropertyOptional({ description: '私有附件列表', type: [PublicInquiryAttachmentDto] })
   @IsOptional()
   @IsArray({ message: 'attachments 必须为数组' })
+  @ArrayMaxSize(5, { message: '询盘附件数量不能超过 5 个' })
   @ValidateNested({ each: true })
   @Type(() => PublicInquiryAttachmentDto)
   attachments?: PublicInquiryAttachmentDto[]
+
+  @ApiPropertyOptional({ description: '补充归因或地域原始信息' })
+  @IsOptional()
+  @IsObject({ message: 'attribution 必须为对象' })
+  attribution?: Record<string, unknown>
 
   @ApiPropertyOptional({ description: 'Growth 透传首触点归因信息' })
   @IsOptional()

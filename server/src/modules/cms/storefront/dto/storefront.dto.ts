@@ -103,6 +103,18 @@ export interface StorefrontPublicProductVo {
   hreflang?: StorefrontHreflangItem[]
 }
 
+export class StorefrontCategoriesQueryDto {
+  @ApiProperty({ description: '站点 ID' })
+  @IsUUID('all', { message: '站点 ID 格式不正确' })
+  siteId: string
+
+  @ApiPropertyOptional({ description: '草稿预览令牌' })
+  @IsOptional()
+  @IsString({ message: '预览令牌必须为字符串' })
+  @MaxLength(255)
+  previewToken?: string
+}
+
 export class StorefrontPagesQueryDto {
   @ApiProperty({ description: '站点 ID' })
   @IsUUID('all', { message: '站点 ID 格式不正确' })

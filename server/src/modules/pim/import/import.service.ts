@@ -10,11 +10,13 @@ import { parse as parseCsv } from 'csv-parse/sync'
 import { Workbook } from 'exceljs'
 import { randomUUID } from 'node:crypto'
 import { extname } from 'node:path'
-import { In } from 'typeorm'
+import { ILike, In } from 'typeorm'
 import type { DataSource, EntityManager, FindOptionsWhere, Repository } from 'typeorm'
 
 /** IMPORTING 孤儿判定阈值：认领后停留超过 30 分钟视为执行进程已丢失，允许自愈重置 */
 const PIM_IMPORT_STALE_IMPORTING_MS = 30 * 60 * 1000
+/** 单次导入最大有效数据行上限 */
+export const MAX_IMPORT_ROWS = 5000
 
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
@@ -284,9 +286,10 @@ export class PimImportService {
     for (const row of parsed.rows) {
       const readField = (key: keyof ImportColumnMapping): string => {
         const colName = mapping[key]
-        if (!colName)
+        if (!colName || !Object.hasOwn(row.raw, colName))
           return ''
-        return (row.raw[colName] ?? '').trim()
+        const cell = row.raw[colName]
+        return typeof cell === 'string' ? cell.trim() : ''
       }
 
       const skuCode = readField('skuCode')
@@ -452,7 +455,7 @@ export class PimImportService {
       )
     }
 
-    await this.rowRepository.save(rowEntities)
+    await this.rowRepository.save(rowEntities, { chunk: 500 })
 
     batch.status = PIM_IMPORT_BATCH_STATUS.PRECHECKED
     batch.createCount = createCount
@@ -479,6 +482,9 @@ export class PimImportService {
       where.action = dto.action
     if (dto.resultStatus !== undefined)
       where.resultStatus = dto.resultStatus
+    const keyword = dto.keyword?.trim()
+    if (keyword)
+      where.skuCode = ILike(`%${keyword}%`)
 
     const [rows, total] = await this.rowRepository.findAndCount({
       where,
@@ -797,13 +803,15 @@ export class PimImportService {
     for (const row of rows) {
       const skuCol = mapping.skuCode
       const catCol = mapping.categoryPath
-      if (skuCol) {
-        const code = (row.raw[skuCol] ?? '').trim()
+      if (skuCol && Object.hasOwn(row.raw, skuCol)) {
+        const rawCode = row.raw[skuCol]
+        const code = typeof rawCode === 'string' ? rawCode.trim() : ''
         if (code)
           candidateSkuCodes.add(code)
       }
-      if (catCol) {
-        const cat = (row.raw[catCol] ?? '').trim()
+      if (catCol && Object.hasOwn(row.raw, catCol)) {
+        const rawCat = row.raw[catCol]
+        const cat = typeof rawCat === 'string' ? rawCat.trim() : ''
         if (cat)
           categoryCodes.add(cat)
       }
@@ -962,8 +970,14 @@ export class PimImportService {
           hasValue = true
       }
 
-      if (hasValue)
+      if (hasValue) {
+        if (rows.length >= MAX_IMPORT_ROWS) {
+          throw businessError(`单次导入数据行不能超过 ${MAX_IMPORT_ROWS} 行`, {
+            code: PimErrorCode.IMPORT_FILE_INVALID,
+          })
+        }
         rows.push({ rowNo: i + 1, raw })
+      }
     }
 
     return {
@@ -1009,8 +1023,9 @@ export class PimImportService {
     }
 
     const rows: ParsedSpreadsheetRow[] = []
-    for (let rowNumber = 2; rowNumber <= sheet.rowCount; rowNumber++) {
-      const excelRow = sheet.getRow(rowNumber)
+    sheet.eachRow({ includeEmpty: false }, (excelRow, rowNumber) => {
+      if (rowNumber <= 1)
+        return
       const raw: Record<string, string> = {}
       let hasValue = false
 
@@ -1023,9 +1038,15 @@ export class PimImportService {
           hasValue = true
       }
 
-      if (hasValue)
+      if (hasValue) {
+        if (rows.length >= MAX_IMPORT_ROWS) {
+          throw businessError(`单次导入数据行不能超过 ${MAX_IMPORT_ROWS} 行`, {
+            code: PimErrorCode.IMPORT_FILE_INVALID,
+          })
+        }
         rows.push({ rowNo: rowNumber, raw })
-    }
+      }
+    })
 
     return { headers, rows }
   }

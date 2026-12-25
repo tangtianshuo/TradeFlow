@@ -151,10 +151,10 @@
             </el-col>
           </el-row>
 
-          <el-form-item label="信任外链域名">
+          <el-form-item label="信任外链域名" prop="trustedDomainsText">
             <el-input
               v-model="form.trustedDomainsText"
-              placeholder="逗号分隔，如 alibaba.com, tiktok.com"
+              placeholder="逗号分隔，如 alibaba.com, tiktok.com（支持粘贴 URL 自动清洗）"
             />
           </el-form-item>
 
@@ -171,8 +171,8 @@
             </el-col>
           </el-row>
 
-          <el-form-item v-if="form.shopEnabled" label="店铺跳转 URL">
-            <el-input v-model="form.shopUrl" placeholder="须命中上方信任外链域名（HTTPS）" />
+          <el-form-item v-if="form.shopEnabled" label="店铺跳转 URL" prop="shopUrl">
+            <el-input v-model="form.shopUrl" placeholder="须以 https:// 开头并命中上方信任外链域名" />
           </el-form-item>
 
           <el-form-item label="OEM/ODM 引导说明">
@@ -348,11 +348,91 @@ const form = reactive({
   oemDetails: '',
 })
 
+function parseTrustedDomains(rawText: string): {
+  domains: string[]
+  invalidBareDomain: string | null
+} {
+  const entries = rawText
+    .split(/[,\n]/)
+    .map(d => normalizeDomainHost(d))
+    .filter(Boolean)
+  const unique = [...new Set(entries)]
+  for (const domain of unique) {
+    const labels = domain.split('.')
+    if (labels.length < 2 || labels.some(label => !label)) {
+      return { domains: unique, invalidBareDomain: domain }
+    }
+  }
+  return { domains: unique, invalidBareDomain: null }
+}
+
+function validateShopUrlAgainstTrustedDomains(shopUrlRaw: string, trustedDomains: string[]): string | null {
+  const trimmed = shopUrlRaw.trim()
+  if (!trimmed) {
+    return null
+  }
+  if (!trimmed.startsWith('https://')) {
+    return '店铺跳转 URL 必须以 https:// 开头'
+  }
+  let parsedHost = ''
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'https:') {
+      return '店铺跳转 URL 必须使用 HTTPS 协议'
+    }
+    parsedHost = parsed.hostname.toLowerCase()
+  }
+  catch {
+    return '请输入合法的店铺跳转 URL（如 https://www.alibaba.com/...）'
+  }
+  if (trustedDomains.length === 0) {
+    return '请先在「信任外链域名」中添加该店铺所属域名'
+  }
+  const matched = trustedDomains.some(
+    domain => parsedHost === domain || parsedHost.endsWith(`.${domain}`),
+  )
+  if (!matched) {
+    return `店铺域名「${parsedHost}」未命中信任外链域名白名单，请先添加至上方信任域名`
+  }
+  return null
+}
+
 const rules: FormRules = {
   code: [{ required: true, message: '请输入站点编码', trigger: 'blur' }],
   name: [{ required: true, message: '请输入站点显示名称', trigger: 'blur' }],
   locales: [{ type: 'array', required: true, min: 1, message: '至少启用一个语种', trigger: 'change' }],
   defaultLocale: [{ required: true, message: '请选择默认主语种', trigger: 'change' }],
+  trustedDomainsText: [
+    {
+      validator: (_rule, value: string, callback) => {
+        const { invalidBareDomain } = parseTrustedDomains(value ?? '')
+        if (invalidBareDomain) {
+          callback(new Error(`信任域名「${invalidBareDomain}」不能为裸顶级域名，请填写完整域名（如 alibaba.com）`))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur',
+    },
+  ],
+  shopUrl: [
+    {
+      validator: (_rule, value: string, callback) => {
+        if (!form.shopEnabled || !(value ?? '').trim()) {
+          callback()
+          return
+        }
+        const { domains } = parseTrustedDomains(form.trustedDomainsText)
+        const err = validateShopUrlAgainstTrustedDomains(value ?? '', domains)
+        if (err) {
+          callback(new Error(err))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur',
+    },
+  ],
 }
 
 async function open(site?: CmsSiteVO): Promise<void> {
@@ -478,6 +558,22 @@ async function handleSubmit(): Promise<void> {
   if (!valid) {
     return
   }
+  const { domains: trustedDomains, invalidBareDomain } = parseTrustedDomains(form.trustedDomainsText)
+  if (invalidBareDomain) {
+    activeTab.value = 'basic'
+    ElMessage.warning(`信任域名「${invalidBareDomain}」不能为裸顶级域名，请填写完整域名（如 alibaba.com）`)
+    return
+  }
+  if (form.shopEnabled && form.shopUrl.trim()) {
+    const shopErr = validateShopUrlAgainstTrustedDomains(form.shopUrl, trustedDomains)
+    if (shopErr) {
+      activeTab.value = 'basic'
+      ElMessage.warning(shopErr)
+      return
+    }
+  }
+  form.trustedDomainsText = trustedDomains.join(', ')
+
   submitting.value = true
   try {
     const whatsappTrimmed = form.whatsapp.trim()
@@ -494,10 +590,6 @@ async function handleSubmit(): Promise<void> {
         ...(form.seoSuffixEn.trim() ? { titleSuffix: form.seoSuffixEn.trim() } : {}),
       },
     }
-    const trustedDomains = form.trustedDomainsText
-      .split(/[,\n]/)
-      .map(d => d.trim().toLowerCase())
-      .filter(Boolean)
     const prevOem = (rawSiteConfig.value.oemConfig as Record<string, unknown> | undefined) ?? {}
     const siteConfig: Record<string, unknown> = {
       ...rawSiteConfig.value,

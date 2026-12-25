@@ -13,6 +13,7 @@ import type { DataSource, Repository } from 'typeorm'
 import { businessError } from '../../../common/exceptions/business-error'
 import { OutboxService } from '../../../worker/outbox.service'
 import { PimProductEntity } from '../../pim/entities/pim-product.entity'
+import { PimSiteProductSkuEntity } from '../../pim/entities/pim-site-product-sku.entity'
 import { PimSiteProductEntity } from '../../pim/entities/pim-site-product.entity'
 import { PimSkuEntity } from '../../pim/entities/pim-sku.entity'
 import { PIM_PRODUCT_STATUS, PIM_SKU_STATUS } from '../../pim/pim.constants'
@@ -82,6 +83,9 @@ export class CmsPublishService {
     private readonly checkerRegistry: SitePublishCheckerRegistry,
     @Optional()
     private readonly catalogSnapshotBuilder?: CmsCatalogSnapshotBuilder,
+    @Optional()
+    @InjectRepository(PimSiteProductSkuEntity)
+    private readonly siteProductSkuRepository?: Repository<PimSiteProductSkuEntity>,
   ) {}
 
   /** 生成高熵草稿预览令牌（SHA-256 哈希存库，默认 30 分钟过期） */
@@ -522,6 +526,9 @@ export class CmsPublishService {
         code: CmsErrorCode.RELEASE_NOT_EXISTS,
       })
     }
+    if (targetRelease.status !== CMS_RELEASE_STATUS.SUPERSEDED) {
+      throw businessError('仅允许回滚至已归档的历史生效版本（SUPERSEDED）')
+    }
 
     return this.dataSource.transaction(async (manager) => {
       const releaseRepo = manager.getRepository(CmsPublishReleaseEntity)
@@ -623,22 +630,49 @@ export class CmsPublishService {
       return 0
 
     const productIds = [...new Set(siteProducts.map(sp => sp.productId))]
-    const [products, skus] = await Promise.all([
+    const siteProductIds = siteProducts.map(sp => sp.id)
+    const [products, skus, whitelistRows] = await Promise.all([
       this.productRepository.find({ where: { id: In(productIds) } }),
       this.skuRepository.find({ where: { productId: In(productIds) } }),
+      this.siteProductSkuRepository && siteProductIds.length > 0
+        ? this.siteProductSkuRepository.find({ where: { siteProductId: In(siteProductIds) } })
+        : Promise.resolve([] as PimSiteProductSkuEntity[]),
     ])
 
     const activeProducts = new Set(
-      products.filter(p => p.status !== PIM_PRODUCT_STATUS.DISABLED).map(p => p.id),
+      products.filter(p => p.status === PIM_PRODUCT_STATUS.ACTIVE).map(p => p.id),
     )
-    const nonDisabledSkuProducts = new Set(
-      skus.filter(s => s.status !== PIM_SKU_STATUS.DISABLED).map(s => s.productId),
+    const activeSkuById = new Map(
+      skus.filter(s => s.status === PIM_SKU_STATUS.ACTIVE).map(s => [s.id, s]),
     )
+    const activeSkuProducts = new Set(
+      [...activeSkuById.values()].map(s => s.productId),
+    )
+
+    const whitelistBySiteProductId = new Map<string, string[]>()
+    for (const row of whitelistRows) {
+      const list = whitelistBySiteProductId.get(row.siteProductId) ?? []
+      list.push(row.skuId)
+      whitelistBySiteProductId.set(row.siteProductId, list)
+    }
 
     let count = 0
     for (const sp of siteProducts) {
-      if (activeProducts.has(sp.productId) && nonDisabledSkuProducts.has(sp.productId))
+      if (!activeProducts.has(sp.productId))
+        continue
+
+      const wlSkuIds = whitelistBySiteProductId.get(sp.id)
+      if (wlSkuIds && wlSkuIds.length > 0) {
+        const hasValidWhitelistSku = wlSkuIds.some((skuId) => {
+          const sku = activeSkuById.get(skuId)
+          return sku?.productId === sp.productId
+        })
+        if (hasValidWhitelistSku)
+          count += 1
+      }
+      else if (activeSkuProducts.has(sp.productId)) {
         count += 1
+      }
     }
     return count
   }

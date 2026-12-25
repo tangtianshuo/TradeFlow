@@ -4,7 +4,7 @@
  *
  * 描述: 统一询盘受理服务（CrmIntakeService）：站点与 SKU 快照校验、三层去重匹配、分单、待办与通知入队
  */
-import { Inject, Injectable, Logger } from '@nestjs/common'
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
 import { randomUUID } from 'node:crypto'
 import { In, Not } from 'typeorm'
@@ -22,6 +22,7 @@ import {
 } from '../../notification/notification.constants'
 import { NotificationService } from '../../notification/notification.service'
 import { PimProductEntity } from '../../pim/entities/pim-product.entity'
+import { PimSiteProductSkuEntity } from '../../pim/entities/pim-site-product-sku.entity'
 import { PimSiteProductEntity } from '../../pim/entities/pim-site-product.entity'
 import { PimSkuVersionEntity } from '../../pim/entities/pim-sku-version.entity'
 import { PimSkuEntity } from '../../pim/entities/pim-sku.entity'
@@ -95,6 +96,199 @@ interface PreparedAttachment {
   buffer: Buffer
 }
 
+const COUNTRY_NAME_TO_ISO2: Record<string, string> = {
+  'united states': 'US',
+  'united states of america': 'US',
+  usa: 'US',
+  america: 'US',
+  美国: 'US',
+  'united kingdom': 'GB',
+  uk: 'GB',
+  'great britain': 'GB',
+  britain: 'GB',
+  england: 'GB',
+  scotland: 'GB',
+  wales: 'GB',
+  英国: 'GB',
+  australia: 'AU',
+  aus: 'AU',
+  澳大利亚: 'AU',
+  澳洲: 'AU',
+  netherlands: 'NL',
+  'the netherlands': 'NL',
+  holland: 'NL',
+  nld: 'NL',
+  荷兰: 'NL',
+  germany: 'DE',
+  deutschland: 'DE',
+  deu: 'DE',
+  德国: 'DE',
+  france: 'FR',
+  fra: 'FR',
+  法国: 'FR',
+  canada: 'CA',
+  can: 'CA',
+  加拿大: 'CA',
+  spain: 'ES',
+  espana: 'ES',
+  españa: 'ES',
+  esp: 'ES',
+  西班牙: 'ES',
+  italy: 'IT',
+  italia: 'IT',
+  ita: 'IT',
+  意大利: 'IT',
+  japan: 'JP',
+  jpn: 'JP',
+  日本: 'JP',
+  'south korea': 'KR',
+  korea: 'KR',
+  'republic of korea': 'KR',
+  kor: 'KR',
+  韩国: 'KR',
+  singapore: 'SG',
+  sgp: 'SG',
+  新加坡: 'SG',
+  malaysia: 'MY',
+  mys: 'MY',
+  马来西亚: 'MY',
+  thailand: 'TH',
+  tha: 'TH',
+  泰国: 'TH',
+  vietnam: 'VN',
+  'viet nam': 'VN',
+  vnm: 'VN',
+  越南: 'VN',
+  indonesia: 'ID',
+  idn: 'ID',
+  印度尼西亚: 'ID',
+  印尼: 'ID',
+  philippines: 'PH',
+  'the philippines': 'PH',
+  phl: 'PH',
+  菲律宾: 'PH',
+  india: 'IN',
+  ind: 'IN',
+  印度: 'IN',
+  'united arab emirates': 'AE',
+  uae: 'AE',
+  dubai: 'AE',
+  阿联酋: 'AE',
+  'saudi arabia': 'SA',
+  ksa: 'SA',
+  sau: 'SA',
+  沙特: 'SA',
+  沙特阿拉伯: 'SA',
+  brazil: 'BR',
+  brasil: 'BR',
+  bra: 'BR',
+  巴西: 'BR',
+  mexico: 'MX',
+  méxico: 'MX',
+  mex: 'MX',
+  墨西哥: 'MX',
+  chile: 'CL',
+  chl: 'CL',
+  智利: 'CL',
+  'south africa': 'ZA',
+  rsa: 'ZA',
+  zaf: 'ZA',
+  南非: 'ZA',
+  'new zealand': 'NZ',
+  nzl: 'NZ',
+  新西兰: 'NZ',
+  china: 'CN',
+  prc: 'CN',
+  chn: 'CN',
+  中国: 'CN',
+  中国大陆: 'CN',
+  'hong kong': 'HK',
+  hkg: 'HK',
+  香港: 'HK',
+  中国香港: 'HK',
+  taiwan: 'TW',
+  twn: 'TW',
+  台湾: 'TW',
+  中国台湾: 'TW',
+  poland: 'PL',
+  波兰: 'PL',
+  sweden: 'SE',
+  瑞典: 'SE',
+  norway: 'NO',
+  挪威: 'NO',
+  denmark: 'DK',
+  丹麦: 'DK',
+  finland: 'FI',
+  芬兰: 'FI',
+  switzerland: 'CH',
+  瑞士: 'CH',
+  austria: 'AT',
+  奥地利: 'AT',
+  belgium: 'BE',
+  比利时: 'BE',
+  ireland: 'IE',
+  爱尔兰: 'IE',
+  portugal: 'PT',
+  葡萄牙: 'PT',
+  greece: 'GR',
+  希腊: 'GR',
+  'czech republic': 'CZ',
+  czechia: 'CZ',
+  捷克: 'CZ',
+  turkey: 'TR',
+  türkiye: 'TR',
+  土耳其: 'TR',
+  israel: 'IL',
+  以色列: 'IL',
+  qatar: 'QA',
+  卡塔尔: 'QA',
+  kuwait: 'KW',
+  科威特: 'KW',
+  oman: 'OM',
+  阿曼: 'OM',
+  egypt: 'EG',
+  埃及: 'EG',
+  nigeria: 'NG',
+  尼日利亚: 'NG',
+  kenya: 'KE',
+  肯尼亚: 'KE',
+  argentina: 'AR',
+  阿根廷: 'AR',
+  colombia: 'CO',
+  哥伦比亚: 'CO',
+  peru: 'PE',
+  秘鲁: 'PE',
+  russia: 'RU',
+  'russian federation': 'RU',
+  俄罗斯: 'RU',
+}
+
+export function normalizeInquiryCountry(
+  rawCountry: string | null | undefined,
+): { countryCode: string | null, preservedCountryName: string | null } {
+  const trimmed = rawCountry?.trim() ?? ''
+  if (!trimmed)
+    return { countryCode: null, preservedCountryName: null }
+
+  const lookupKey = trimmed
+    .toLowerCase()
+    .replaceAll(/[.,]/g, '')
+    .replaceAll(/\s+/g, ' ')
+    .trim()
+
+  const mapped = COUNTRY_NAME_TO_ISO2[lookupKey]
+  if (mapped)
+    return { countryCode: mapped, preservedCountryName: null }
+
+  if (trimmed.length <= 8)
+    return { countryCode: trimmed.toUpperCase(), preservedCountryName: null }
+
+  return {
+    countryCode: trimmed.slice(0, 8).toUpperCase(),
+    preservedCountryName: trimmed,
+  }
+}
+
 @Injectable()
 export class CrmIntakeService {
   private readonly logger = new Logger(CrmIntakeService.name)
@@ -119,10 +313,24 @@ export class CrmIntakeService {
     private readonly outboxService: OutboxService,
     @Inject(STORAGE_SERVICE)
     private readonly storageService: StorageService,
+    @Optional()
+    @InjectRepository(PimSiteProductSkuEntity)
+    private readonly siteProductSkuRepo?: Repository<PimSiteProductSkuEntity>,
   ) {}
 
   /** 独立站公开表单统一受理入口 */
   async submitPublicInquiry(dto: PublicInquirySubmitDto): Promise<PublicInquirySubmitVo> {
+    if (!dto.fullName?.trim())
+      throw businessError('联系人姓名不能为空')
+
+    const hasContact = [dto.email, dto.phone, dto.whatsapp].some(val => Boolean(val?.trim()))
+    if (!hasContact)
+      throw businessError('请至少填写邮箱、电话或 WhatsApp 中的一项联系方式')
+
+    const hasContent = Boolean(dto.messageBody?.trim()) || (dto.items?.length ?? 0) > 0
+    if (!hasContent)
+      throw businessError('请填写询盘需求留言或至少选择一项询价商品')
+
     return this.intake({
       ...dto,
       sourceType: CRM_INQUIRY_SOURCE.FORM,
@@ -144,25 +352,34 @@ export class CrmIntakeService {
       })
     }
 
-    const submissionKey = (input.submissionKey ?? '').trim() || null
+    const countryInfo = normalizeInquiryCountry(input.countryCode)
+    const normalizedInput: UnifiedIntakeInput = {
+      ...input,
+      countryCode: countryInfo.countryCode ?? undefined,
+      attribution: countryInfo.preservedCountryName
+        ? { ...(input.attribution ?? {}), countryName: countryInfo.preservedCountryName }
+        : input.attribution,
+    }
+
+    const submissionKey = (normalizedInput.submissionKey ?? '').trim() || null
     const payloadHash = computePayloadHash({
-      siteId: input.siteId,
-      fullName: input.fullName.trim(),
-      email: input.email?.trim().toLowerCase() ?? null,
-      phone: normalizePhoneValue(input.phone),
-      whatsapp: normalizePhoneValue(input.whatsapp),
-      companyName: input.companyName?.trim() ?? null,
-      countryCode: input.countryCode?.trim().toUpperCase() ?? null,
-      locale: input.locale?.trim().toLowerCase() ?? 'en',
-      projectTitle: input.projectTitle?.trim() ?? null,
-      messageBody: input.messageBody?.trim() ?? null,
-      items: input.items ?? [],
+      siteId: normalizedInput.siteId,
+      fullName: normalizedInput.fullName.trim(),
+      email: normalizedInput.email?.trim().toLowerCase() ?? null,
+      phone: normalizePhoneValue(normalizedInput.phone),
+      whatsapp: normalizePhoneValue(normalizedInput.whatsapp),
+      companyName: normalizedInput.companyName?.trim() ?? null,
+      countryCode: countryInfo.countryCode,
+      locale: normalizedInput.locale?.trim().toLowerCase() ?? 'en',
+      projectTitle: normalizedInput.projectTitle?.trim() ?? null,
+      messageBody: normalizedInput.messageBody?.trim() ?? null,
+      items: normalizedInput.items ?? [],
     })
 
     // 第 1 层：表单幂等提交键检查
     if (submissionKey) {
       const existing = await this.inquiryRepo.findOne({
-        where: { siteId: input.siteId, submissionKey },
+        where: { siteId: normalizedInput.siteId, submissionKey },
       })
       if (existing) {
         if (existing.payloadHash === payloadHash) {
@@ -181,20 +398,23 @@ export class CrmIntakeService {
     }
 
     // 校验商品/SKU 有效性与该站上架状态，并冻结版本快照
-    const resolvedItems = await this.validateAndFreezeItems(input.siteId, input.items ?? [])
+    const resolvedItems = await this.validateAndFreezeItems(
+      normalizedInput.siteId,
+      normalizedInput.items ?? [],
+    )
 
     const inquiryId = randomUUID()
     const preparedAttachments = await this.prepareAndStoreAttachments(
-      input.siteId,
+      normalizedInput.siteId,
       inquiryId,
-      input.attachments ?? [],
+      normalizedInput.attachments ?? [],
     )
 
     try {
       return await this.dataSource.transaction(async (manager) => {
         return this.executeIntakeInTx(
           manager,
-          input,
+          normalizedInput,
           inquiryId,
           submissionKey,
           payloadHash,
@@ -360,6 +580,7 @@ export class CrmIntakeService {
         sourceSnapshot: {
           firstTouch: input.firstTouch ?? null,
           submitTouch: input.submitTouch ?? null,
+          ...(input.attribution ? { attribution: input.attribution } : {}),
           routingRuleId: routeResult.ruleId,
           routingReason: routeResult.reason,
           submittedContact: {
@@ -580,6 +801,17 @@ export class CrmIntakeService {
         throw businessError(CrmErrorCode.INQUIRY_PRODUCT_INVALID.message, {
           code: CrmErrorCode.INQUIRY_PRODUCT_INVALID,
         })
+      }
+
+      if (sku && this.siteProductSkuRepo) {
+        const whitelistRows = await this.siteProductSkuRepo.find({
+          where: { siteProductId: siteProduct.id },
+        })
+        if (whitelistRows.length > 0 && !whitelistRows.some(row => row.skuId === sku.id)) {
+          throw businessError(CrmErrorCode.INQUIRY_PRODUCT_INVALID.message, {
+            code: CrmErrorCode.INQUIRY_PRODUCT_INVALID,
+          })
+        }
       }
 
       const version = sku?.currentVersionId

@@ -26,7 +26,7 @@
             <el-upload
               drag
               :show-file-list="false"
-              accept=".csv,.xlsx,.xls"
+              accept=".csv,.xlsx"
               :http-request="handleFileUpload"
               :disabled="uploading"
             >
@@ -89,14 +89,14 @@
               </div>
             </div>
 
-            <div v-if="parsedResult.sampleRows.length > 0" class="sample-preview">
+            <div v-if="parsedResult.previewRows.length > 0" class="sample-preview">
               <div class="section-subtitle">
-                样本行预览（前 {{ parsedResult.sampleRows.length }} 行）
+                样本行预览（前 {{ parsedResult.previewRows.length }} 行，共 {{ parsedResult.totalRows }} 行）
               </div>
               <N1Table
                 persist-key="PimImport:sample"
                 :columns="sampleColumns"
-                :data="parsedResult.sampleRows"
+                :data="parsedResult.previewRows"
               />
             </div>
           </div>
@@ -220,13 +220,13 @@
             <el-result
               icon="success"
               title="批量导入执行完成"
-              :sub-title="`批次状态：${getImportBatchStatusMeta(commitResult.status).label}`"
+              :sub-title="`批次状态：${getImportBatchStatusMeta(commitResult.batch.status).label}`"
             >
               <template #extra>
                 <div class="commit-summary">
-                  <span>新增：{{ commitResult.createdCount }} 条</span>
-                  <span>更新：{{ commitResult.updatedCount }} 条</span>
-                  <span>跳过：{{ commitResult.skippedCount }} 条</span>
+                  <span>新增：{{ commitResult.batch.createCount }} 条</span>
+                  <span>更新：{{ commitResult.batch.updateCount }} 条</span>
+                  <span>跳过：{{ commitResult.batch.skipCount }} 条</span>
                   <span>图片转存任务入队：{{ commitResult.mediaTaskCount }} 条</span>
                 </div>
                 <div class="toolbar-actions">
@@ -358,7 +358,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import type {
   PimImportBatchVO,
   PimImportCommitResult,
-  PimImportParseHeadersResult,
+  PimImportParseResult,
   PimImportRowAction,
   PimImportRowVO,
   PimMediaTaskStatus,
@@ -413,7 +413,8 @@ const uploading = ref(false)
 const prechecking = ref(false)
 const committing = ref(false)
 
-const parsedResult = ref<PimImportParseHeadersResult | null>(null)
+const rawFile = ref<File | null>(null)
+const parsedResult = ref<PimImportParseResult | null>(null)
 const columnMapping = reactive<Record<string, string>>({})
 const currentBatch = ref<PimImportBatchVO | null>(null)
 const skipErrors = ref(false)
@@ -475,7 +476,9 @@ function handleTabChange(tab: string | number): void {
 async function handleFileUpload(options: UploadRequestOptions): Promise<void> {
   uploading.value = true
   try {
-    const result = await parseImportHeadersApi(options.file as File)
+    const file = options.file as File
+    const result = await parseImportHeadersApi(file)
+    rawFile.value = file
     parsedResult.value = result
     for (const key of Object.keys(columnMapping)) {
       delete columnMapping[key]
@@ -490,7 +493,7 @@ async function handleFileUpload(options: UploadRequestOptions): Promise<void> {
 }
 
 async function handleRunPrecheck(): Promise<void> {
-  if (!parsedResult.value) {
+  if (!parsedResult.value || !rawFile.value) {
     return
   }
   if (!columnMapping.skuCode) {
@@ -505,11 +508,7 @@ async function handleRunPrecheck(): Promise<void> {
         cleanMapping[key] = val
       }
     }
-    currentBatch.value = await precheckImportApi({
-      fileKey: parsedResult.value.fileKey,
-      fileName: parsedResult.value.fileName,
-      columnMapping: cleanMapping,
-    })
+    currentBatch.value = await precheckImportApi(rawFile.value, cleanMapping)
     skipErrors.value = false
     rowQuery.pageNo = 1
     rowQuery.action = undefined
@@ -577,6 +576,7 @@ async function handleCommitImport(): Promise<void> {
 
 function resetWizard(): void {
   wizardStep.value = 0
+  rawFile.value = null
   parsedResult.value = null
   currentBatch.value = null
   commitResult.value = null
@@ -587,7 +587,7 @@ function resetWizard(): void {
 
 function jumpToMediaQueue(): void {
   if (commitResult.value) {
-    mediaQuery.batchId = commitResult.value.batchId
+    mediaQuery.batchId = commitResult.value.batch.id
   }
   activeTab.value = 'media'
   handleMediaQuery()
@@ -731,7 +731,7 @@ async function handleBatchRetryMedia(): Promise<void> {
 }
 
 .required-star {
-  color: var(--el-color-danger);
+  color: var(--n1-board-status-bad);
   margin-right: 4px;
 }
 
@@ -770,7 +770,7 @@ async function handleBatchRetryMedia(): Promise<void> {
 
 .error-count,
 .error-text {
-  color: var(--el-color-danger);
+  color: var(--n1-board-status-bad);
 }
 
 .row-sku-cell {

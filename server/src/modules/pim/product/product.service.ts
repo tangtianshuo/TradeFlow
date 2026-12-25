@@ -4,7 +4,7 @@
  *
  * 描述: 产品主档（SPU）服务：分页检索、详情查询（含下属 SKU 列表）、创建编辑与软删
  */
-import { Injectable } from '@nestjs/common'
+import { Injectable, Optional } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, Not } from 'typeorm'
 import type { Repository } from 'typeorm'
@@ -13,6 +13,7 @@ import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
 import { PimCategoryEntity } from '../entities/pim-category.entity'
 import { PimProductEntity } from '../entities/pim-product.entity'
+import { PimSiteProductEntity } from '../entities/pim-site-product.entity'
 import { PimSkuEntity } from '../entities/pim-sku.entity'
 import { PimErrorCode } from '../error-codes'
 import { PIM_PRODUCT_STATUS } from '../pim.constants'
@@ -35,6 +36,9 @@ export class PimProductService {
     private readonly categoryRepository: Repository<PimCategoryEntity>,
     @InjectRepository(PimSkuEntity)
     private readonly skuRepository: Repository<PimSkuEntity>,
+    @Optional()
+    @InjectRepository(PimSiteProductEntity)
+    private readonly siteProductRepository?: Repository<PimSiteProductEntity>,
   ) {}
 
   /** 分页查询产品主档 */
@@ -93,9 +97,9 @@ export class PimProductService {
       this.productRepository.create({
         spuCode,
         categoryId: dto.categoryId ?? null,
-        nameI18n: dto.nameI18n,
-        summaryI18n: dto.summaryI18n ?? {},
-        descriptionI18n: dto.descriptionI18n ?? {},
+        nameI18n: this.normalizeI18nMap(dto.nameI18n),
+        summaryI18n: this.normalizeI18nMap(dto.summaryI18n),
+        descriptionI18n: this.normalizeI18nMap(dto.descriptionI18n),
         brandName: this.trimOrNull(dto.brandName),
         model: this.trimOrNull(dto.model),
         manufacturerModel: this.trimOrNull(dto.manufacturerModel),
@@ -126,11 +130,11 @@ export class PimProductService {
 
     product.categoryId = targetCategoryId ?? null
     if (dto.nameI18n !== undefined)
-      product.nameI18n = dto.nameI18n
+      product.nameI18n = this.normalizeI18nMap(dto.nameI18n)
     if (dto.summaryI18n !== undefined)
-      product.summaryI18n = dto.summaryI18n
+      product.summaryI18n = this.normalizeI18nMap(dto.summaryI18n)
     if (dto.descriptionI18n !== undefined)
-      product.descriptionI18n = dto.descriptionI18n
+      product.descriptionI18n = this.normalizeI18nMap(dto.descriptionI18n)
     if (dto.brandName !== undefined)
       product.brandName = this.trimOrNull(dto.brandName)
     if (dto.model !== undefined)
@@ -153,9 +157,21 @@ export class PimProductService {
     await this.productRepository.save(product)
   }
 
-  /** 软删产品主档 */
+  /** 软删产品主档：若仍在独立站上架中则阻断删除，否则级联软删下属 SKU */
   async remove(id: string): Promise<void> {
     const product = await this.getExistsProduct(id)
+    if (this.siteProductRepository) {
+      const publishedSiteProduct = await this.siteProductRepository.findOne({
+        where: { productId: product.id, isPublished: true },
+      })
+      if (publishedSiteProduct)
+        throw businessError('该产品仍在独立站处于上架状态，请先从相关站点下架后再删除')
+    }
+
+    const childSkus = await this.skuRepository.find({ where: { productId: product.id } })
+    if (childSkus.length > 0)
+      await this.skuRepository.softRemove(childSkus)
+
     await this.productRepository.softRemove(product)
   }
 

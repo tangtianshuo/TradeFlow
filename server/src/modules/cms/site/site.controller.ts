@@ -11,6 +11,7 @@ import { CurrentUser } from '../../../common/decorators/current-user.decorator'
 import type { AuthUser } from '../../../common/decorators/current-user.decorator'
 import { OperateLog } from '../../../common/decorators/operate-log.decorator'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
+import { PIM_PERMISSION_CODES } from '../../pim/permissions'
 import { RequirePermissions } from '../../system/permissions'
 import { CMS_PERMISSION_CODES } from '../permissions'
 import {
@@ -35,7 +36,11 @@ export class CmsSiteController {
   constructor(private readonly siteService: CmsSiteService) {}
 
   @ApiOperation({ summary: '站群分页列表（受站点范围约束）' })
-  @RequirePermissions(CMS_PERMISSION_CODES.SITE_QUERY)
+  @RequirePermissions(
+    CMS_PERMISSION_CODES.SITE_QUERY,
+    PIM_PERMISSION_CODES.SITE_PRODUCT_QUERY,
+    PIM_PERMISSION_CODES.SITE_PRODUCT_UPDATE,
+  )
   @Get()
   async getPage(
     @Query() dto: SitePageDto,

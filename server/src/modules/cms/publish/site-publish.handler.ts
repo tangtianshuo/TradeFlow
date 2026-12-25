@@ -57,6 +57,14 @@ export class CmsSitePublishHandler implements OutboxTaskHandler {
         if (!site || !release)
           throw new Error(`站点或发布快照不存在 [siteId=${siteId}, releaseId=${releaseId}]`)
 
+        if (release.status !== CMS_RELEASE_STATUS.PUBLISHING) {
+          return {
+            aborted: true,
+            skippedStatus: release.status,
+            versionNo: release.versionNo,
+          }
+        }
+
         if (site.status === CMS_SITE_STATUS.DISABLED) {
           release.status = CMS_RELEASE_STATUS.FAILED
           release.errorMessage = '站点已停用，发布任务中止（保留上一有效版本）'
@@ -68,6 +76,23 @@ export class CmsSitePublishHandler implements OutboxTaskHandler {
         }
 
         const now = new Date()
+
+        if (site.publishedReleaseId) {
+          const currentActive = await releaseRepo.findOne({
+            where: { id: site.publishedReleaseId, siteId },
+          })
+          if (currentActive && currentActive.versionNo > release.versionNo) {
+            release.status = CMS_RELEASE_STATUS.SUPERSEDED
+            release.publishedAt = now
+            release.errorMessage = null
+            await releaseRepo.save(release)
+            return {
+              aborted: true,
+              supersededByVersionNo: currentActive.versionNo,
+              versionNo: release.versionNo,
+            }
+          }
+        }
 
         await releaseRepo
           .createQueryBuilder()

@@ -1,6 +1,8 @@
 import { describe, expect, it, jest } from '@jest/globals'
 import type { Repository } from 'typeorm'
 
+import type { PimSiteProductEntity } from '../../pim/entities/pim-site-product.entity'
+import { PimErrorCode } from '../../pim/error-codes'
 import type { SiteScopeService } from '../../system/scope/site-scope.service'
 import type { CmsSiteCategoryEntity } from '../entities/cms-site-category.entity'
 import type { CmsSiteProductCategoryEntity } from '../entities/cms-site-product-category.entity'
@@ -70,5 +72,63 @@ describe('CmsSiteCategoryService', () => {
 
     await expect(service.update('cat-1', { isEnabled: false }, 'u-1'))
       .rejects.toThrow(CmsErrorCode.SITE_CATEGORY_IN_USE.message)
+  })
+
+  it('禁止将启用中的子分类挂载于停用父分类下，且绑定商品分类强制校验 siteProductId 归属目标站点', async () => {
+    const catRepo = {
+      findOne: jest.fn(({ where }: { where: { id?: string, slug?: string } }) => {
+        if (where.slug)
+          return Promise.resolve(null)
+        if (where.id === 'cat-disabled') {
+          return Promise.resolve({
+            id: 'cat-disabled',
+            siteId: siteA,
+            parentId: null,
+            slug: 'disabled-parent',
+            isEnabled: false,
+          })
+        }
+        return Promise.resolve(null)
+      }),
+      find: jest.fn(() => Promise.resolve([])),
+    } as unknown as Repository<CmsSiteCategoryEntity>
+
+    const prodCatRepo = {
+      find: jest.fn(() => Promise.resolve([])),
+    } as unknown as Repository<CmsSiteProductCategoryEntity>
+
+    const siteScope = {
+      assertSiteAccess: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    } as unknown as SiteScopeService
+
+    const siteProductRepo = {
+      findOne: jest.fn<() => Promise<unknown>>().mockResolvedValue(null),
+    } as unknown as Repository<PimSiteProductEntity>
+
+    const service = new CmsSiteCategoryService(catRepo, prodCatRepo, siteScope, siteProductRepo)
+
+    await expect(
+      service.create(
+        {
+          siteId: siteA,
+          parentId: 'cat-disabled',
+          slug: 'enabled-child',
+          nameI18n: { en: 'Child' },
+          isEnabled: true,
+        },
+        'u-1',
+      ),
+    ).rejects.toThrow(CmsErrorCode.SITE_CATEGORY_PARENT_INVALID.message)
+
+    await expect(
+      service.bindProductCategories(
+        {
+          siteId: siteA,
+          siteProductId: 'sp-belongs-to-site-b',
+          categoryIds: [],
+        },
+        'u-1',
+      ),
+    ).rejects.toThrow(PimErrorCode.SITE_PRODUCT_NOT_EXISTS.message)
   })
 })

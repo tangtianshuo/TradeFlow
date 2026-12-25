@@ -17,12 +17,12 @@
       show-icon
       class="preview-alert"
       title="受控草稿预览"
-      description="预览请求绕过公开 SSR 缓存并强制注入 noindex, nofollow，默认有效期 30 分钟，可随时手动撤销。"
+      description="预览请求绕过公开 SSR 缓存并强制注入 noindex, nofollow，默认有效期 30 分钟（最长 120 分钟），可随时手动撤销。"
     />
 
     <div class="ttl-row">
       <span>有效期（分钟）：</span>
-      <el-input-number v-model="ttlMinutes" :min="5" :max="1440" :step="15" />
+      <el-input-number v-model="ttlMinutes" :min="5" :max="120" :step="15" />
       <el-button type="primary" :loading="generating" @click="handleGenerate">
         生成新预览令牌
       </el-button>
@@ -65,7 +65,11 @@ import { ElMessage } from 'element-plus'
 import { computed, ref } from 'vue'
 
 import type { CmsPreviewTokenVO, CmsSiteVO } from '@/api/cms/site'
-import { createPreviewTokenApi, revokePreviewTokenApi } from '@/api/cms/site'
+import {
+  createPreviewTokenApi,
+  resolveSitePrimaryDomain,
+  revokePreviewTokenApi,
+} from '@/api/cms/site'
 import { formatDateTime } from '@/utils/format'
 
 const visible = ref(false)
@@ -82,8 +86,14 @@ const computedPreviewUrl = computed(() => {
   if (tokenInfo.value.previewUrl) {
     return tokenInfo.value.previewUrl
   }
-  const host = site.value?.primaryDomain?.host || `${site.value?.code ?? 'site'}.local`
-  return `https://${host}/?preview_token=${encodeURIComponent(tokenInfo.value.token)}`
+  const primaryHost =
+    resolveSitePrimaryDomain(site.value)?.host
+    || site.value?.primaryHost
+    || `${site.value?.code ?? 'site'}.local`
+  const protocol = primaryHost.endsWith('.local') || primaryHost === 'localhost' || primaryHost === '127.0.0.1'
+    ? 'http'
+    : 'https'
+  return `${protocol}://${primaryHost}/?preview_token=${encodeURIComponent(tokenInfo.value.token)}`
 })
 
 function open(targetSite: CmsSiteVO): void {

@@ -6,13 +6,13 @@
 -->
 <template>
   <div class="page-container">
-    <div v-if="overview" class="status-grid">
+    <div v-if="overview?.summary" class="status-grid">
       <div class="stat-card">
         <div class="stat-label">
           站点总数
         </div>
         <div class="stat-value">
-          {{ overview.totalSites }}
+          {{ overview.summary.totalSites }}
         </div>
       </div>
       <div class="stat-card">
@@ -20,7 +20,7 @@
           已启用发布
         </div>
         <div class="stat-value">
-          {{ overview.activeSites }}
+          {{ overview.summary.activeSites }}
         </div>
       </div>
       <div class="stat-card">
@@ -28,15 +28,15 @@
           草稿 / 已停用
         </div>
         <div class="stat-value">
-          {{ overview.draftSites }} / {{ overview.disabledSites }}
+          {{ overview.summary.draftSites }} / {{ overview.summary.disabledSites }}
         </div>
       </div>
       <div class="stat-card">
         <div class="stat-label">
-          域名异常 / 证书临期
+          域名异常 / 证书告警 / 缺主域
         </div>
         <div class="stat-value alert-value">
-          {{ overview.domainErrorCount }} / {{ overview.tlsExpiringCount }}
+          {{ overview.summary.dnsAbnormalSites }} / {{ overview.summary.tlsAlertSites }} / {{ overview.summary.missingPrimarySites }}
         </div>
       </div>
     </div>
@@ -100,14 +100,14 @@
     <el-card class="table-card">
       <N1Table :columns="columns" :data="tableData" :loading="loading">
         <template #primaryDomain="{ row }">
-          <div v-if="row.primaryDomain" class="domain-cell">
-            <span>{{ row.primaryDomain.host }}</span>
+          <div v-if="resolveSitePrimaryDomain(row)" class="domain-cell">
+            <span>{{ resolveSitePrimaryDomain(row)!.host }}</span>
             <div class="domain-tags">
-              <el-tag :type="getCmsDnsStatusMeta(row.primaryDomain.dnsStatus).tagType" size="small">
-                DNS:{{ getCmsDnsStatusMeta(row.primaryDomain.dnsStatus).label }}
+              <el-tag :type="getCmsDnsStatusMeta(resolveSitePrimaryDomain(row)!.dnsStatus).tagType" size="small">
+                DNS:{{ getCmsDnsStatusMeta(resolveSitePrimaryDomain(row)!.dnsStatus).label }}
               </el-tag>
-              <el-tag :type="getCmsTlsStatusMeta(row.primaryDomain.tlsStatus).tagType" size="small">
-                TLS:{{ getCmsTlsStatusMeta(row.primaryDomain.tlsStatus).label }}
+              <el-tag :type="getCmsTlsStatusMeta(resolveSitePrimaryDomain(row)!.tlsStatus).tagType" size="small">
+                TLS:{{ getCmsTlsStatusMeta(resolveSitePrimaryDomain(row)!.tlsStatus).label }}
               </el-tag>
             </div>
           </div>
@@ -221,6 +221,7 @@ import {
   getCmsTlsStatusMeta,
   getSiteOverviewApi,
   getSitePageApi,
+  resolveSitePrimaryDomain,
   updateSiteStatusApi,
 } from '@/api/cms/site'
 import type { CmsCollectionVO, CmsTemplateVO } from '@/api/cms/template'
@@ -301,15 +302,33 @@ async function loadOverview(): Promise<void> {
 async function loadTable(): Promise<void> {
   loading.value = true
   try {
-    const page = await getSitePageApi({
-      pageNo: queryParam.pageNo,
-      pageSize: queryParam.pageSize,
-      keyword: queryParam.keyword.trim() || undefined,
-      status: queryParam.status,
-      hasAlert: queryParam.hasAlert || undefined,
-    })
-    tableData.value = page.list
-    total.value = page.total
+    const keyword = queryParam.keyword.trim() || undefined
+    if (queryParam.hasAlert) {
+      const res = await getSiteOverviewApi({
+        pageNo: queryParam.pageNo,
+        pageSize: queryParam.pageSize,
+        keyword,
+        status: queryParam.status,
+        abnormalOnly: true,
+      })
+      overview.value = res
+      tableData.value = res.list.map(item => ({
+        ...item.site,
+        primaryDomain: item.primaryDomain,
+        domains: item.domains,
+      }))
+      total.value = res.total
+    }
+    else {
+      const page = await getSitePageApi({
+        pageNo: queryParam.pageNo,
+        pageSize: queryParam.pageSize,
+        keyword,
+        status: queryParam.status,
+      })
+      tableData.value = page.list
+      total.value = page.total
+    }
   }
   finally {
     loading.value = false
@@ -423,7 +442,7 @@ async function handleToggleStatus(site: CmsSiteVO): Promise<void> {
 }
 
 .alert-value {
-  color: var(--el-color-warning);
+  color: var(--n1-board-status-warn);
 }
 
 .domain-cell {

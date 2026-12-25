@@ -11,6 +11,7 @@ import { useInquiryCart } from '~/composables/useInquiryCart'
 import { useStorefrontApiBase, useStorefrontContext } from '~/composables/useStorefrontContext'
 import type { ApiEnvelope, PublicInquiryPayload, PublicInquiryResult } from '~/types/storefront'
 import { extractApiErrorMessage, unwrapApiResponse } from '~/utils/api'
+import { COMMON_TRADING_COUNTRIES } from '~/utils/countries'
 import { getUiText } from '~/utils/i18n'
 
 withDefaults(defineProps<{
@@ -80,12 +81,19 @@ watch(
 async function handleSubmit() {
   errorMessage.value = ''
 
-  if (!form.fullName.trim() || !form.email.trim()) {
+  if (!form.fullName.trim()) {
     errorMessage.value = getUiText(locale.value, 'requiredField')
     return
   }
 
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+  const trimmedEmail = form.email.trim()
+  const trimmedPhone = form.phone.trim()
+  if (!trimmedEmail && !trimmedPhone) {
+    errorMessage.value = getUiText(locale.value, 'needContactMethod')
+    return
+  }
+
+  if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
     errorMessage.value = getUiText(locale.value, 'invalidEmail')
     return
   }
@@ -107,8 +115,8 @@ async function handleSubmit() {
     locale: locale.value,
     fullName: form.fullName.trim(),
     companyName: form.companyName.trim() || undefined,
-    email: form.email.trim(),
-    phone: form.phone.trim() || undefined,
+    email: trimmedEmail || undefined,
+    phone: trimmedPhone || undefined,
     countryCode: form.countryCode.trim() || undefined,
     messageBody: form.messageBody.trim() || undefined,
     items: items.value.map((item) => ({
@@ -254,6 +262,7 @@ function resetForNewInquiry() {
               v-model="form.fullName"
               type="text"
               required
+              maxlength="120"
               class="n1-input"
             >
           </label>
@@ -263,24 +272,48 @@ function resetForNewInquiry() {
             <input
               v-model="form.email"
               type="email"
-              required
+              maxlength="160"
               class="n1-input"
             >
           </label>
 
           <label class="n1-field">
             <span class="n1-field__label">{{ getUiText(locale, 'companyName') }}</span>
-            <input v-model="form.companyName" type="text" class="n1-input">
+            <input
+              v-model="form.companyName"
+              type="text"
+              maxlength="180"
+              class="n1-input"
+            >
           </label>
 
           <label class="n1-field">
             <span class="n1-field__label">{{ getUiText(locale, 'phone') }}</span>
-            <input v-model="form.phone" type="text" class="n1-input">
+            <input
+              v-model="form.phone"
+              type="tel"
+              maxlength="40"
+              class="n1-input"
+            >
           </label>
 
           <label class="n1-field n1-field--full">
             <span class="n1-field__label">{{ getUiText(locale, 'country') }}</span>
-            <input v-model="form.countryCode" type="text" class="n1-input">
+            <input
+              v-model="form.countryCode"
+              type="text"
+              list="n1-inquiry-country-list"
+              autocomplete="country-name"
+              maxlength="80"
+              class="n1-input"
+            >
+            <datalist id="n1-inquiry-country-list">
+              <option
+                v-for="country in COMMON_TRADING_COUNTRIES"
+                :key="country"
+                :value="country"
+              />
+            </datalist>
           </label>
 
           <label class="n1-field n1-field--full">
@@ -288,6 +321,7 @@ function resetForNewInquiry() {
             <textarea
               v-model="form.messageBody"
               rows="4"
+              maxlength="10000"
               class="n1-input n1-textarea"
             />
           </label>

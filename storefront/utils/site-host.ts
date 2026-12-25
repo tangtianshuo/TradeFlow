@@ -233,6 +233,9 @@ export function appendPreviewTokenToPath(path: string, previewToken: string | nu
     return path
   }
   const [basePart, hashPart] = path.split('#')
+  if (/[?&](?:preview_token|previewToken)=/.test(basePart)) {
+    return path
+  }
   const separator = basePart.includes('?') ? '&' : '?'
   const withToken = `${basePart}${separator}preview_token=${encodeURIComponent(previewToken)}`
   return hashPart ? `${withToken}#${hashPart}` : withToken

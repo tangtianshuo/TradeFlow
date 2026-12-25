@@ -10,6 +10,7 @@ import { useAttribution } from '~/composables/useAttribution'
 import { useInquiryCart } from '~/composables/useInquiryCart'
 import { useStorefrontContext } from '~/composables/useStorefrontContext'
 import type { NavItem } from '~/types/storefront'
+import { sanitizeSafeUrl } from '~/utils/api'
 import { getUiText, pickI18nText } from '~/utils/i18n'
 
 const {
@@ -25,22 +26,44 @@ const {
 const { trackLeadClick } = useAttribution()
 const { totalCount, openDrawer } = useInquiryCart()
 
-const navItems = computed<NavItem[]>(() => {
-  if (headerNavItems.value.length > 0)
-    return headerNavItems.value
-  return [
-    { label: getUiText(locale.value, 'home'), href: '/' },
-    { label: getUiText(locale.value, 'products'), href: '/products' },
-    { label: getUiText(locale.value, 'contact'), href: '/contact' },
-  ]
+const navItems = computed(() => {
+  const rawItems: NavItem[] = headerNavItems.value.length > 0
+    ? headerNavItems.value
+    : [
+      { label: getUiText(locale.value, 'home'), href: '/' },
+      { label: getUiText(locale.value, 'products'), href: '/products' },
+      { label: getUiText(locale.value, 'contact'), href: '/contact' },
+    ]
+  return rawItems
+    .map((item) => {
+      const isExternal = Boolean(item.external || /^https?:\/\//i.test(item.href.trim()))
+      const safeHref = isExternal
+        ? sanitizeSafeUrl(item.href)
+        : sanitizeSafeUrl(item.href, {
+          allowRelative: true,
+          allowMailto: true,
+          allowTel: true,
+          allowHash: true,
+        })
+      return {
+        ...item,
+        safeHref,
+        isExternal: isExternal || /^https?:\/\//i.test(safeHref),
+      }
+    })
+    .filter(item => Boolean(item.safeHref))
 })
+
+const safeLogoUrl = computed(() => (
+  sanitizeSafeUrl(site.value?.themeConfig?.logoUrl, { allowRelative: true })
+))
 
 const whatsappHref = computed(() => {
   const contact = site.value?.contactConfig
   if (!contact)
     return ''
   if (typeof contact.whatsappUrl === 'string' && contact.whatsappUrl.trim())
-    return contact.whatsappUrl.trim()
+    return sanitizeSafeUrl(contact.whatsappUrl)
   if (typeof contact.whatsapp === 'string' && contact.whatsapp.trim()) {
     const digits = contact.whatsapp.replace(/[^\d]/g, '')
     return digits ? `https://wa.me/${digits}` : ''
@@ -50,7 +73,9 @@ const whatsappHref = computed(() => {
 
 const mailtoHref = computed(() => {
   const email = site.value?.contactConfig?.email
-  return typeof email === 'string' && email.trim() ? `mailto:${email.trim()}` : ''
+  if (typeof email !== 'string' || !email.trim())
+    return ''
+  return sanitizeSafeUrl(`mailto:${email.trim()}`, { allowMailto: true })
 })
 
 function resolveNavLabel(item: NavItem): string {
@@ -69,8 +94,8 @@ function resolveNavLabel(item: NavItem): string {
     <div class="n1-container n1-header__inner">
       <NuxtLink :to="resolveLink('/')" class="n1-header__brand">
         <img
-          v-if="site?.themeConfig?.logoUrl"
-          :src="site.themeConfig.logoUrl"
+          v-if="safeLogoUrl"
+          :src="safeLogoUrl"
           :alt="site?.name || 'Brand'"
           class="n1-header__logo"
         >
@@ -78,17 +103,17 @@ function resolveNavLabel(item: NavItem): string {
       </NuxtLink>
 
       <nav class="n1-header__nav" aria-label="Main navigation">
-        <template v-for="item in navItems" :key="item.href">
+        <template v-for="item in navItems" :key="item.safeHref">
           <a
-            v-if="item.external || item.href.startsWith('http')"
-            :href="item.href"
+            v-if="item.isExternal"
+            :href="item.safeHref"
             target="_blank"
             rel="noopener noreferrer"
             class="n1-header__link"
           >
             {{ resolveNavLabel(item) }}
           </a>
-          <NuxtLink v-else :to="resolveLink(item.href)" class="n1-header__link">
+          <NuxtLink v-else :to="resolveLink(item.safeHref)" class="n1-header__link">
             {{ resolveNavLabel(item) }}
           </NuxtLink>
         </template>

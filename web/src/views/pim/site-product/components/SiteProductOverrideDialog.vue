@@ -335,7 +335,11 @@ import {
 } from '@/api/cms/category'
 import type { PimSkuVO } from '@/api/pim/product'
 import { formatSkuSpecsSummary, getSkuPageApi } from '@/api/pim/product'
-import type { PimSiteProductVO, SiteProductFaqItem } from '@/api/pim/site-product'
+import type {
+  PimSiteProductSeoMap,
+  PimSiteProductVO,
+  SiteProductFaqItem,
+} from '@/api/pim/site-product'
 import { updateSiteProductApi } from '@/api/pim/site-product'
 
 interface EditableFaqRow {
@@ -467,12 +471,40 @@ function resetForm(): void {
   form.faqs = []
 }
 
-function buildOptionalI18n(enVal: string, zhVal: string): Record<string, string> {
+function buildOptionalI18n(enVal: string, zhVal: string): Record<string, string> | null {
   const out: Record<string, string> = {}
   if (enVal.trim())
     out.en = enVal.trim()
   if (zhVal.trim())
     out['zh-CN'] = zhVal.trim()
+  return Object.keys(out).length > 0 ? out : null
+}
+
+function buildOptionalSeoI18n(): PimSiteProductSeoMap | null {
+  const enTitle = form.seoTitleEn.trim()
+  const enDesc = form.seoDescEn.trim()
+  const enKw = form.seoKeywordsEn.trim()
+  const zhTitle = form.seoTitleZh.trim()
+  const zhDesc = form.seoDescZh.trim()
+  const zhKw = form.seoKeywordsZh.trim()
+  if (!enTitle && !enDesc && !enKw && !zhTitle && !zhDesc && !zhKw) {
+    return null
+  }
+  const out: PimSiteProductSeoMap = {}
+  if (enTitle || enDesc || enKw) {
+    out.en = {
+      title: enTitle,
+      description: enDesc,
+      keywords: enKw,
+    }
+  }
+  if (zhTitle || zhDesc || zhKw) {
+    out['zh-CN'] = {
+      title: zhTitle,
+      description: zhDesc,
+      keywords: zhKw,
+    }
+  }
   return out
 }
 
@@ -487,7 +519,7 @@ async function handleSubmit(): Promise<void> {
         question: buildOptionalI18n(f.questionEn, f.questionZh),
         answer: buildOptionalI18n(f.answerEn, f.answerZh),
       }))
-      .filter(f => Object.keys(f.question).length > 0 && Object.keys(f.answer).length > 0)
+      .filter((f): f is SiteProductFaqItem => f.question !== null && f.answer !== null)
 
     await updateSiteProductApi(record.value.id, {
       siteSlug: form.siteSlug.trim() || null,
@@ -502,18 +534,7 @@ async function handleSubmit(): Promise<void> {
       overrideTitleI18n: buildOptionalI18n(form.titleEn, form.titleZh),
       overrideSummaryI18n: buildOptionalI18n(form.summaryEn, form.summaryZh),
       overrideDescriptionI18n: buildOptionalI18n(form.descriptionEn, form.descriptionZh),
-      overrideSeoI18n: {
-        en: {
-          title: form.seoTitleEn.trim(),
-          description: form.seoDescEn.trim(),
-          keywords: form.seoKeywordsEn.trim(),
-        },
-        'zh-CN': {
-          title: form.seoTitleZh.trim(),
-          description: form.seoDescZh.trim(),
-          keywords: form.seoKeywordsZh.trim(),
-        },
-      },
+      overrideSeoI18n: buildOptionalSeoI18n(),
     })
     await bindSiteProductCategoriesApi({
       siteId: record.value.siteId,

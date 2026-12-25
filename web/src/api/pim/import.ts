@@ -181,6 +181,12 @@ export const PIM_IMPORT_STANDARD_FIELDS: readonly PimImportStandardField[] = [
     aliases: ['hs_code', 'hscode', '海关编码'],
   },
   {
+    key: 'brandName',
+    label: '品牌名称',
+    required: false,
+    aliases: ['brand_name', 'brandname', 'brand', '品牌', '品牌名称'],
+  },
+  {
     key: 'specs',
     label: '规格参数（JSON/文本）',
     required: false,
@@ -230,19 +236,14 @@ export function canCommitImportBatch(
   return batch.createCount + batch.updateCount > 0
 }
 
-export interface PimImportParseHeadersResult {
-  fileKey: string
+export interface PimImportParseResult {
   fileName: string
   headers: string[]
-  sampleRows: Record<string, unknown>[]
-  totalRows?: number
+  previewRows: Record<string, string>[]
+  totalRows: number
 }
 
-export interface PimImportPrecheckData {
-  fileKey: string
-  fileName: string
-  columnMapping: Record<string, string>
-}
+export type PimImportParseHeadersResult = PimImportParseResult
 
 export interface PimImportBatchVO {
   id: string
@@ -266,6 +267,7 @@ export interface PimImportRowVO {
   skuCode: string | null
   matchedSkuId: string | null
   matchedByAlias: boolean
+  aliasHint?: string | null
   action: PimImportRowAction
   rawData: Record<string, unknown>
   normalizedData: Record<string, unknown> | null
@@ -275,6 +277,7 @@ export interface PimImportRowVO {
 
 export interface PimImportRowPageParam extends Partial<PageParam> {
   action?: PimImportRowAction
+  resultStatus?: number
   keyword?: string
 }
 
@@ -283,11 +286,8 @@ export interface PimImportCommitData {
 }
 
 export interface PimImportCommitResult {
-  batchId: string
-  status: PimImportBatchStatus
-  createdCount: number
-  updatedCount: number
-  skippedCount: number
+  batch: PimImportBatchVO
+  appliedCount: number
   mediaTaskCount: number
 }
 
@@ -313,21 +313,25 @@ export interface PimMediaTaskPageParam extends Partial<PageParam> {
 }
 
 /** 上传 CSV/XLSX 提取表头与样本预览 */
-export async function parseImportHeadersApi(file: File): Promise<PimImportParseHeadersResult> {
+export async function parseImportHeadersApi(file: File): Promise<PimImportParseResult> {
   const formData = new FormData()
   formData.append('file', file)
-  const { data } = await http.post<PimImportParseHeadersResult>(
+  const { data } = await http.post<PimImportParseResult>(
     '/pim/imports/parse-headers',
     formData,
   )
   return data!
 }
 
-/** 提交列映射执行预检 */
+/** 提交文件与列映射执行预检 */
 export async function precheckImportApi(
-  payload: PimImportPrecheckData,
+  file: File,
+  columnMapping: Record<string, string>,
 ): Promise<PimImportBatchVO> {
-  const { data } = await http.post<PimImportBatchVO>('/pim/imports/precheck', payload)
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('columnMapping', JSON.stringify(columnMapping))
+  const { data } = await http.post<PimImportBatchVO>('/pim/imports/precheck', formData)
   return data!
 }
 

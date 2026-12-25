@@ -133,15 +133,15 @@
 import { ElMessage } from 'element-plus'
 import { ref } from 'vue'
 
-import type { CmsPageBlockVO, CmsPageVO } from '@/api/cms/page'
+import type { CmsPageBlockInputData, CmsPageVO } from '@/api/cms/page'
 import { CMS_BLOCK_TYPE_OPTIONS, savePageBlocksApi } from '@/api/cms/page'
 
 interface EditableBlock {
-  id?: string
   blockKey: string
   blockType: string
   isOverridden: boolean
   isVisible: boolean
+  extraContentI18n: Record<string, unknown>
   contentEnText: string
   contentZhText: string
   configText: string
@@ -160,12 +160,18 @@ function open(targetPage: CmsPageVO): void {
   const rawBlocks = [...(targetPage.blocks ?? [])].sort((a, b) => a.sort - b.sort)
   editableBlocks.value = rawBlocks.map((b) => {
     const content = b.contentI18n ?? {}
+    const extraContentI18n: Record<string, unknown> = {}
+    for (const [locale, val] of Object.entries(content)) {
+      if (locale !== 'en' && locale !== 'zh-CN') {
+        extraContentI18n[locale] = val
+      }
+    }
     return {
-      id: b.id,
       blockKey: b.blockKey,
       blockType: b.blockType,
       isOverridden: b.isOverridden,
       isVisible: b.isVisible,
+      extraContentI18n,
       contentEnText: JSON.stringify(content.en ?? {}, null, 2),
       contentZhText: JSON.stringify(content['zh-CN'] ?? {}, null, 2),
       configText: JSON.stringify(b.config ?? {}, null, 2),
@@ -181,6 +187,7 @@ function addBlock(): void {
     blockType: newBlockType.value,
     isOverridden: true,
     isVisible: true,
+    extraContentI18n: {},
     contentEnText: '{}',
     contentZhText: '{}',
     configText: '{}',
@@ -206,7 +213,7 @@ async function handleSaveBlocks(): Promise<void> {
   if (!page.value) {
     return
   }
-  const payload: CmsPageBlockVO[] = []
+  const payload: CmsPageBlockInputData[] = []
   for (let i = 0; i < editableBlocks.value.length; i += 1) {
     const item = editableBlocks.value[i]
     if (!item.blockKey.trim()) {
@@ -224,16 +231,16 @@ async function handleSaveBlocks(): Promise<void> {
         ? (JSON.parse(item.configText) as Record<string, unknown>)
         : {}
       payload.push({
-        id: item.id,
-        siteId: page.value.siteId,
-        pageId: page.value.id,
         blockKey: item.blockKey.trim(),
         blockType: item.blockType,
-        isOverridden: item.isOverridden,
-        isVisible: item.isVisible,
-        sort: i + 1,
-        contentI18n: { en: enContent, 'zh-CN': zhContent },
         config,
+        contentI18n: {
+          ...item.extraContentI18n,
+          en: enContent,
+          'zh-CN': zhContent,
+        },
+        sort: i + 1,
+        isVisible: item.isVisible,
       })
     }
     catch {

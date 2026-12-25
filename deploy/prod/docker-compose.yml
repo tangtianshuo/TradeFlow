@@ -126,8 +126,8 @@ services:
       app:
         condition: service_healthy
     ports:
-      # 独立站 SSR（Nuxt），直出公网；站点解析按请求 Host 匹配
-      - "3100:3100"
+      # 独立站 SSR（Nuxt），仅绑定本机回环供本机/边缘网关反代，禁止公网直连绕过网关；站点解析按请求 Host 匹配
+      - "127.0.0.1:3100:3100"
     env_file:
       - ./server.env
     environment:

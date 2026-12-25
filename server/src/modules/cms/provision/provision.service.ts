@@ -4,7 +4,7 @@
  *
  * 描述: 批量建站服务：支持按 clientBatchKey 幂等建站、逐站独立事务故障隔离与失败项续跑
  */
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable, Logger, Optional } from '@nestjs/common'
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
 import { In } from 'typeorm'
 import type { DataSource, Repository } from 'typeorm'
@@ -14,6 +14,8 @@ import { PimProductEntity } from '../../pim/entities/pim-product.entity'
 import { PimSiteProductEntity } from '../../pim/entities/pim-site-product.entity'
 import { PimSkuEntity } from '../../pim/entities/pim-sku.entity'
 import { PIM_PRODUCT_STATUS, PIM_SKU_STATUS } from '../../pim/pim.constants'
+import { SystemErrorCode } from '../../system/error-codes'
+import { SiteScopeService } from '../../system/scope/site-scope.service'
 import {
   CMS_DNS_STATUS,
   CMS_PAGE_TYPE,
@@ -60,10 +62,31 @@ export class CmsProvisionService {
     @InjectDataSource()
     private readonly dataSource: DataSource,
     private readonly collectionService: CmsCollectionService,
+    @Optional()
+    private readonly siteScopeService?: SiteScopeService,
   ) {}
 
+  private async assertProvisionBatchAccess(
+    userId: string | undefined,
+    batch?: CmsProvisionBatchEntity,
+    allowCreatorRead = false,
+  ): Promise<void> {
+    if (!userId || !this.siteScopeService)
+      return
+    const scope = await this.siteScopeService.getScopeContext(userId)
+    if (scope.isAllScope)
+      return
+    if (allowCreatorRead && scope.hasValidScope && batch?.creator === userId)
+      return
+    throw businessError(SystemErrorCode.SCOPE_SITE_FORBIDDEN.message, {
+      status: 403,
+      code: SystemErrorCode.SCOPE_SITE_FORBIDDEN,
+    })
+  }
+
   /** 幂等创建批量建站批次：相同 clientBatchKey 直接返回既有批次与子项结果 */
-  async createBatch(dto: CreateProvisionBatchDto): Promise<ProvisionBatchVo> {
+  async createBatch(dto: CreateProvisionBatchDto, userId?: string): Promise<ProvisionBatchVo> {
+    await this.assertProvisionBatchAccess(userId)
     const clientBatchKey = dto.clientBatchKey.trim()
 
     const existingBatch = await this.batchRepository.findOne({ where: { clientBatchKey } })
@@ -157,13 +180,14 @@ export class CmsProvisionService {
   }
 
   /** 查询批量建站批次及各站明细 */
-  async getById(id: string): Promise<ProvisionBatchVo> {
+  async getById(id: string, userId?: string): Promise<ProvisionBatchVo> {
     const batch = await this.batchRepository.findOne({ where: { id } })
     if (!batch) {
       throw businessError(CmsErrorCode.PROVISION_BATCH_NOT_EXISTS.message, {
         code: CmsErrorCode.PROVISION_BATCH_NOT_EXISTS,
       })
     }
+    await this.assertProvisionBatchAccess(userId, batch, true)
 
     const items = await this.itemRepository.find({
       where: { batchId: batch.id },
@@ -174,13 +198,14 @@ export class CmsProvisionService {
   }
 
   /** 仅重试批次中失败或待执行子项（已成功站点严格跳过） */
-  async retryFailed(id: string, dto: RetryProvisionFailedDto): Promise<ProvisionBatchVo> {
+  async retryFailed(id: string, dto: RetryProvisionFailedDto, userId?: string): Promise<ProvisionBatchVo> {
     const batch = await this.batchRepository.findOne({ where: { id } })
     if (!batch) {
       throw businessError(CmsErrorCode.PROVISION_BATCH_NOT_EXISTS.message, {
         code: CmsErrorCode.PROVISION_BATCH_NOT_EXISTS,
       })
     }
+    await this.assertProvisionBatchAccess(userId, batch, false)
 
     const template = await this.templateRepository.findOne({ where: { id: batch.templateId } })
     if (!template) {

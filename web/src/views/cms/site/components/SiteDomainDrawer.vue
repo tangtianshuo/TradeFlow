@@ -97,6 +97,7 @@ import {
   getCmsTlsStatusMeta,
   getSiteDetailApi,
   normalizeDomainHost,
+  resolveSitePrimaryDomain,
   verifySiteDomainApi,
 } from '@/api/cms/site'
 import N1Table from '@/components/N1Table/index.vue'
@@ -128,7 +129,7 @@ async function open(site: CmsSiteVO): Promise<void> {
   siteId.value = site.id
   siteName.value = site.name
   newHost.value = ''
-  isPrimary.value = !site.primaryDomain
+  isPrimary.value = !resolveSitePrimaryDomain(site)
   visible.value = true
   await reload()
 }
@@ -140,7 +141,9 @@ async function reload(): Promise<void> {
   loading.value = true
   try {
     const detail = await getSiteDetailApi(siteId.value)
-    domains.value = detail.domains ?? (detail.primaryDomain ? [detail.primaryDomain] : [])
+    const primary = resolveSitePrimaryDomain(detail)
+    domains.value = detail.domains?.length ? detail.domains : (primary ? [primary] : [])
+    isPrimary.value = !primary
   }
   finally {
     loading.value = false

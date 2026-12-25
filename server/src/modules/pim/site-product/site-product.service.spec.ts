@@ -222,4 +222,51 @@ describe('PimSiteProductService', () => {
     expect(result.siteSlug).toBe('led-high-bay')
     expect(result.resolvedTitleI18n).toEqual({ en: 'LED High Bay', 'zh-CN': 'LED 工矿灯' })
   })
+
+  it('overrideTitleI18n 为空对象 {} 时不应抹除主档名称，且主档已软删的遗留记录允许强制下架解除死锁', async () => {
+    const recordWithEmptyOverride = {
+      id: 'sp-empty-ov',
+      siteId: 'site-1',
+      productId: 'prod-1',
+      isPublished: true,
+      publishedAt: new Date(),
+      overrideTitleI18n: {},
+      overrideSummaryI18n: null,
+      overrideDescriptionI18n: null,
+      overrideSeoI18n: null,
+      siteSlug: 'cup-01',
+      sort: 0,
+      createTime: new Date(),
+      updateTime: new Date(),
+    } as unknown as PimSiteProductEntity
+
+    siteProductRepo.findOne.mockResolvedValueOnce(recordWithEmptyOverride)
+    productRepo.findOne.mockResolvedValueOnce({
+      id: 'prod-1',
+      spuCode: 'CUP-01',
+      nameI18n: { en: 'Vacuum Cup', 'zh-CN': '真空保温杯' },
+      status: PIM_PRODUCT_STATUS.ACTIVE,
+    } as unknown as PimProductEntity)
+
+    const updated = await service.update(
+      'sp-empty-ov',
+      { overrideTitleI18n: { en: 'Custom EN Only' } },
+      'user-1',
+    )
+    expect(updated.resolvedTitleI18n).toEqual({
+      en: 'Custom EN Only',
+      'zh-CN': '真空保温杯',
+    })
+
+    // 主档已删时执行 isPublished: false 强制下架不抛 PRODUCT_NOT_EXISTS
+    siteProductRepo.findOne.mockResolvedValueOnce({
+      ...recordWithEmptyOverride,
+      productId: 'prod-deleted',
+      isPublished: true,
+    })
+    productRepo.findOne.mockResolvedValueOnce(null)
+
+    const unpublished = await service.update('sp-empty-ov', { isPublished: false }, 'user-1')
+    expect(unpublished.isPublished).toBe(false)
+  })
 })

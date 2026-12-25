@@ -7,12 +7,17 @@
 <script setup lang="ts">
 import { computed, useRoute } from '#imports'
 import StorefrontPageView from '~/components/StorefrontPageView.vue'
+import { safeDecodeURIComponent } from '~/utils/api'
 import { normalizePageSlug } from '~/utils/site-host'
 
 defineOptions({ name: 'StorefrontDynamicPage' })
 
 const route = useRoute()
-const slug = computed(() => normalizePageSlug(route.params.slug as string | string[] | undefined))
+const slug = computed(() => {
+  const rest = route.params.slug as string | string[] | undefined
+  const parts = Array.isArray(rest) ? rest : rest ? [rest] : []
+  return normalizePageSlug(parts.map(part => safeDecodeURIComponent(String(part)).trim()).filter(Boolean))
+})
 </script>
 
 <template>

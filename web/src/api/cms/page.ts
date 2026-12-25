@@ -111,10 +111,20 @@ export async function updatePageApi(
   await http.put<null>(`/cms/pages/${pageId}`, payload)
 }
 
+/** 区块编排保存入参（严格对齐后端 PageBlockInputDto 白名单字段） */
+export interface CmsPageBlockInputData {
+  blockKey: string
+  blockType: string
+  config?: Record<string, unknown>
+  contentI18n?: Record<string, unknown>
+  sort?: number
+  isVisible?: boolean
+}
+
 /** 保存页面区块编排与双语文案 */
 export async function savePageBlocksApi(
   pageId: string,
-  blocks: CmsPageBlockVO[],
+  blocks: CmsPageBlockInputData[],
 ): Promise<CmsPageBlockVO[]> {
   const { data } = await http.put<CmsPageBlockVO[]>(`/cms/pages/${pageId}/blocks`, { blocks })
   return data!

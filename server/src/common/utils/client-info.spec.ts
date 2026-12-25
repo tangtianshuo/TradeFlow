@@ -39,6 +39,36 @@ describe('getClientIp', () => {
   it('无 XFF 且无 socket 应回退 null（可空契约）', () => {
     expect(getClientIp(makeRequest({}))).toBeNull()
   })
+
+  it('自右向左剥离内网代理，阻断外部客户端伪造 XFF 最左跳绕过限流', () => {
+    expect(
+      getClientIp(makeRequest({ 'x-forwarded-for': '1.2.3.4, 198.51.100.77, 10.0.0.1' })),
+    ).toBe('198.51.100.77')
+  })
+
+  it('配置 TRUSTED_PROXY_IPS（如首尔边缘网关）时应自右向左跳过受信任网关取真实客户端 IP', () => {
+    const prev = process.env.TRUSTED_PROXY_IPS
+    process.env.TRUSTED_PROXY_IPS = '101.33.78.203, 203.0.113.250'
+    try {
+      expect(
+        getClientIp(
+          makeRequest({ 'x-forwarded-for': '1.2.3.4, 198.51.100.77, 101.33.78.203, 172.18.0.2' }),
+        ),
+      ).toBe('198.51.100.77')
+    }
+    finally {
+      if (prev === undefined)
+        delete process.env.TRUSTED_PROXY_IPS
+      else
+        process.env.TRUSTED_PROXY_IPS = prev
+    }
+  })
+
+  it('XFF 全链路均为内网地址时应回退最左有效非 unknown IP', () => {
+    expect(
+      getClientIp(makeRequest({ 'x-forwarded-for': 'unknown, 192.168.1.50, 10.0.0.1' })),
+    ).toBe('192.168.1.50')
+  })
 })
 
 describe('getClientUserAgent', () => {

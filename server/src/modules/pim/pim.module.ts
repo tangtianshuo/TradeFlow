@@ -7,6 +7,7 @@
 import { Module, OnModuleInit, Optional } from '@nestjs/common'
 import { TypeOrmModule } from '@nestjs/typeorm'
 
+import { CmsSiteCategoryEntity } from '../cms/entities/cms-site-category.entity'
 import { PermissionService } from '../system/permission.service'
 import { PermissionRegistry } from '../system/permissions'
 import { PimCategoryController } from './category/category.controller'
@@ -56,6 +57,7 @@ const PIM_ENTITIES = [
   PimImportBatchEntity,
   PimImportRowEntity,
   PimMediaTaskEntity,
+  CmsSiteCategoryEntity,
 ]
 
 @Module({

@@ -14,7 +14,7 @@
     <div v-loading="loading" class="sync-body">
       <div class="sync-toolbar">
         <span>当前模板版本：v{{ preview?.templateVersion ?? template?.templateVersion ?? 1 }}</span>
-        <el-checkbox v-model="forceOverwrite">
+        <el-checkbox v-model="forceOverride">
           强制覆盖站点已人工覆写区块（不勾选则保留站点覆写）
         </el-checkbox>
       </div>
@@ -34,8 +34,17 @@
         <template #version="{ row }">
           v{{ row.syncedTemplateVersion }} -> v{{ row.latestTemplateVersion }}
         </template>
-        <template #affectedPages="{ row }">
-          {{ (row.affectedPages || []).join(', ') || '-' }}
+        <template #syncableBlocks="{ row }">
+          {{ (row.syncableBlocks ?? []).length }}
+        </template>
+        <template #overriddenBlocks="{ row }">
+          {{ (row.overriddenBlocks ?? []).length }}
+        </template>
+        <template #missingPages="{ row }">
+          {{ (row.missingPages ?? []).length }}
+        </template>
+        <template #missingBlocks="{ row }">
+          {{ (row.missingBlocks ?? []).length }}
         </template>
       </N1Table>
     </div>
@@ -72,15 +81,16 @@ const columns: N1TableColumn[] = [
   { field: 'siteCode', title: '站点编码', minWidth: 120 },
   { field: 'siteName', title: '站点名称', minWidth: 140 },
   { field: 'version', title: '模板版本变化', minWidth: 110, slot: 'version' },
-  { field: 'syncableBlocksCount', title: '可增量同步区块', width: 120, align: 'center' },
-  { field: 'overriddenBlocksCount', title: '站点已覆写区块', width: 120, align: 'center' },
-  { field: 'affectedPages', title: '涉及页面', minWidth: 150, slot: 'affectedPages' },
+  { field: 'syncableBlocks', title: '可同步区块', width: 105, align: 'center', slot: 'syncableBlocks' },
+  { field: 'overriddenBlocks', title: '已覆写区块', width: 105, align: 'center', slot: 'overriddenBlocks' },
+  { field: 'missingPages', title: '缺失页面', width: 95, align: 'center', slot: 'missingPages' },
+  { field: 'missingBlocks', title: '缺失区块', width: 95, align: 'center', slot: 'missingBlocks' },
 ]
 
 const visible = ref(false)
 const loading = ref(false)
 const syncing = ref(false)
-const forceOverwrite = ref(false)
+const forceOverride = ref(false)
 const template = ref<CmsTemplateVO | null>(null)
 const preview = ref<CmsTemplateImpactPreviewVO | null>(null)
 const selectedSiteIds = ref<string[]>([])
@@ -89,7 +99,7 @@ const selectedSet = computed(() => new Set(selectedSiteIds.value))
 
 async function open(tpl: CmsTemplateVO): Promise<void> {
   template.value = tpl
-  forceOverwrite.value = false
+  forceOverride.value = false
   selectedSiteIds.value = []
   visible.value = true
   loading.value = true
@@ -127,9 +137,9 @@ async function handleSync(): Promise<void> {
   try {
     const res = await syncTemplateToSitesApi(template.value.id, {
       siteIds: selectedSiteIds.value,
-      forceOverwrite: forceOverwrite.value,
+      forceOverride: forceOverride.value,
     })
-    ElMessage.success(`同步完成：更新 ${res.updatedBlocksCount} 个区块，跳过覆写 ${res.skippedCount} 处`)
+    ElMessage.success(`同步完成：成功同步 ${res.syncedSiteCount} 个站点`)
     visible.value = false
     emit('synced')
   }

@@ -2,13 +2,19 @@
  * 作者: Void
  * 创建: 2026-12-11
  *
- * 描述: Storefront 公开解析与 SEO 控制器：全量免鉴权、免签名、限流保护及裸 XML/TXT 直通输出
+ * 描述: Storefront 公开解析与 SEO 控制器：全量免鉴权、免签名、限流保护、公开素材安全沙箱头及裸 XML/TXT 直通输出
  */
 import { Controller, Get, Param, Query, Req, Res, StreamableFile } from '@nestjs/common'
 import { ApiOperation, ApiTags } from '@nestjs/swagger'
 import type { Request, Response } from 'express'
 
+import { Public } from '../../../common/decorators/public.decorator'
+import type { PageResult } from '../../../common/interfaces/page-result.interface'
+import { RateLimit } from '../../../common/rate-limit/rate-limit.decorator'
+import { SkipSignature } from '../../../common/signature/decorators/skip-signature.decorator'
+import type { SnapshotCatalogCategory } from '../cms.constants'
 import {
+  StorefrontCategoriesQueryDto,
   StorefrontPagesQueryDto,
   StorefrontProductDetailQueryDto,
   StorefrontProductsQueryDto,
@@ -20,11 +26,6 @@ import type {
   StorefrontResolveVo,
 } from './dto/storefront.dto'
 import { StorefrontPublicService } from './storefront-public.service'
-import { Public } from '../../../common/decorators/public.decorator'
-import type { PageResult } from '../../../common/interfaces/page-result.interface'
-import { RateLimit } from '../../../common/rate-limit/rate-limit.decorator'
-import { SkipSignature } from '../../../common/signature/decorators/skip-signature.decorator'
-import type { SnapshotCatalogCategory } from '../cms.constants'
 
 @ApiTags('Storefront 公开解析与 SEO')
 @Public()
@@ -68,12 +69,11 @@ export class StorefrontPublicController {
   @ApiOperation({ summary: '获取独立站分类树（非预览态读已发布目录快照）' })
   @Get('categories')
   async getCategories(
-    @Query('siteId') siteId: string,
-    @Query('previewToken') previewToken: string | undefined,
+    @Query() dto: StorefrontCategoriesQueryDto,
     @Req() req: Request,
   ): Promise<SnapshotCatalogCategory[]> {
-    await this.storefrontService.assertHostMatchesSite(this.extractRequestHost(req), siteId)
-    return this.storefrontService.getCategories(siteId, previewToken)
+    await this.storefrontService.assertHostMatchesSite(this.extractRequestHost(req), dto.siteId)
+    return this.storefrontService.getCategories(dto.siteId, dto.previewToken)
   }
 
   @ApiOperation({ summary: '分页获取独立站已上架公开产品列表' })
@@ -106,15 +106,24 @@ export class StorefrontPublicController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
     const rawHost = this.extractRequestHost(req) ?? queryHost ?? ''
-    const resolved = await this.storefrontService.resolveLegacyPublicMedia(rawHost, filename)
+    const ifNoneMatch = typeof req.headers['if-none-match'] === 'string'
+      ? req.headers['if-none-match']
+      : undefined
+    const resolved = await this.storefrontService.resolveLegacyPublicMedia(
+      rawHost,
+      filename,
+      ifNoneMatch,
+    )
     if (!resolved) {
       res.status(404)
       return new StreamableFile(Buffer.alloc(0))
     }
 
-    res.setHeader('Content-Type', resolved.mimeType)
-    res.setHeader('ETag', `"${resolved.etag}"`)
-    res.setHeader('Cache-Control', 'public, max-age=86400')
+    this.applyPublicAssetHeaders(res, resolved.mimeType, resolved.etag)
+    if (resolved.notModified) {
+      res.status(304)
+      return new StreamableFile(Buffer.alloc(0))
+    }
     return new StreamableFile(resolved.buffer)
   }
 
@@ -126,15 +135,24 @@ export class StorefrontPublicController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
     const rawHost = this.extractRequestHost(req)
-    const resolved = await this.storefrontService.resolvePublicMediaAssetById(rawHost, assetId)
+    const ifNoneMatch = typeof req.headers['if-none-match'] === 'string'
+      ? req.headers['if-none-match']
+      : undefined
+    const resolved = await this.storefrontService.resolvePublicMediaAssetById(
+      rawHost,
+      assetId,
+      ifNoneMatch,
+    )
     if (!resolved) {
       res.status(404)
       return new StreamableFile(Buffer.alloc(0))
     }
 
-    res.setHeader('Content-Type', resolved.mimeType)
-    res.setHeader('ETag', `"${resolved.etag}"`)
-    res.setHeader('Cache-Control', 'public, max-age=86400')
+    this.applyPublicAssetHeaders(res, resolved.mimeType, resolved.etag)
+    if (resolved.notModified) {
+      res.status(304)
+      return new StreamableFile(Buffer.alloc(0))
+    }
     return new StreamableFile(resolved.buffer)
   }
 
@@ -150,8 +168,7 @@ export class StorefrontPublicController {
       return new StreamableFile(Buffer.alloc(0))
     }
 
-    res.setHeader('Content-Type', resolved.mimeType)
-    res.setHeader('Cache-Control', 'public, max-age=86400')
+    this.applyPublicAssetHeaders(res, resolved.mimeType)
     return new StreamableFile(resolved.buffer)
   }
 
@@ -168,6 +185,8 @@ export class StorefrontPublicController {
       return new StreamableFile(Buffer.from('', 'utf-8'))
     }
 
+    res.removeHeader('Pragma')
+    res.removeHeader('Expires')
     res.setHeader('Content-Type', 'application/xml; charset=utf-8')
     res.setHeader('Cache-Control', 'public, max-age=300')
     return new StreamableFile(Buffer.from(result.xml, 'utf-8'))
@@ -180,9 +199,30 @@ export class StorefrontPublicController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
     const content = await this.storefrontService.buildRobotsTxt(dto.host, dto.previewToken)
+    if (!dto.previewToken) {
+      res.removeHeader('Pragma')
+      res.removeHeader('Expires')
+    }
     res.setHeader('Content-Type', 'text/plain; charset=utf-8')
     res.setHeader('Cache-Control', dto.previewToken ? 'private, no-store' : 'public, max-age=300')
     return new StreamableFile(Buffer.from(content, 'utf-8'))
+  }
+
+  private applyPublicAssetHeaders(res: Response, mimeType: string, etag?: string): void {
+    res.removeHeader('Pragma')
+    res.removeHeader('Expires')
+    res.setHeader('Content-Type', mimeType)
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader(
+      'Content-Security-Policy',
+      'sandbox; default-src \'none\'; style-src \'unsafe-inline\'',
+    )
+    res.setHeader('Vary', 'Host')
+    res.setHeader('Cache-Control', 'public, max-age=86400')
+    if (etag)
+      res.setHeader('ETag', `"${etag}"`)
+    if (mimeType.trim().toLowerCase().startsWith('image/svg+xml'))
+      res.setHeader('Content-Disposition', 'attachment')
   }
 
   private extractRequestHost(req: Request): string | undefined {

@@ -343,7 +343,6 @@ export interface PimProductVO {
 
 export interface PimProductPageParam extends Partial<PageParam> {
   keyword?: string
-  spuCode?: string
   categoryId?: string
   status?: PimItemStatus
 }
@@ -384,7 +383,6 @@ export interface PimProductUpdateData {
 
 export interface PimSkuPageParam extends Partial<PageParam> {
   keyword?: string
-  skuCode?: string
   productId?: string
   status?: PimItemStatus
 }
@@ -397,7 +395,7 @@ export interface PimSkuCreateData {
   moq?: number
   referencePrice?: string | number | null
   currency?: string
-  hsCode?: string
+  hsCode?: string | null
   specs?: Record<string, unknown>
   images?: string[]
   status?: PimItemStatus
@@ -410,7 +408,7 @@ export interface PimSkuUpdateData {
   moq?: number
   referencePrice?: string | number | null
   currency?: string
-  hsCode?: string
+  hsCode?: string | null
   specs?: Record<string, unknown>
   images?: string[]
   status?: PimItemStatus

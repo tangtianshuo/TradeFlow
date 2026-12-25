@@ -3,6 +3,7 @@ import type { Repository } from 'typeorm'
 
 import type { PimCategoryEntity } from '../entities/pim-category.entity'
 import type { PimProductEntity } from '../entities/pim-product.entity'
+import type { PimSiteProductEntity } from '../entities/pim-site-product.entity'
 import type { PimSkuEntity } from '../entities/pim-sku.entity'
 import { PIM_PRODUCT_STATUS } from '../pim.constants'
 import { PimProductService } from './product.service'
@@ -13,6 +14,7 @@ interface MockRepo<T extends object> {
   save: jest.Mock<(entity: T) => Promise<T>>
   find: jest.Mock<(...args: unknown[]) => Promise<T[]>>
   findOne: jest.Mock<(...args: unknown[]) => Promise<T | null>>
+  softRemove: jest.Mock<(entity: T | T[]) => Promise<T | T[]>>
 }
 
 function createRepoMock<T extends object>(): MockRepo<T> {
@@ -20,12 +22,14 @@ function createRepoMock<T extends object>(): MockRepo<T> {
   const save = jest.fn((entity: T) => Promise.resolve({ id: 'prod-1', ...entity }))
   const find = jest.fn(() => Promise.resolve([] as T[]))
   const findOne = jest.fn(() => Promise.resolve(null as T | null))
+  const softRemove = jest.fn((entity: T | T[]) => Promise.resolve(entity))
   return {
-    repo: { create, save, find, findOne } as unknown as Repository<T>,
+    repo: { create, save, find, findOne, softRemove } as unknown as Repository<T>,
     create,
     save,
     find,
     findOne,
+    softRemove,
   }
 }
 
@@ -34,12 +38,19 @@ describe('PimProductService', () => {
   let productRepo: MockRepo<PimProductEntity>
   let categoryRepo: MockRepo<PimCategoryEntity>
   let skuRepo: MockRepo<PimSkuEntity>
+  let siteProductRepo: MockRepo<PimSiteProductEntity>
 
   beforeEach(() => {
     productRepo = createRepoMock<PimProductEntity>()
     categoryRepo = createRepoMock<PimCategoryEntity>()
     skuRepo = createRepoMock<PimSkuEntity>()
-    service = new PimProductService(productRepo.repo, categoryRepo.repo, skuRepo.repo)
+    siteProductRepo = createRepoMock<PimSiteProductEntity>()
+    service = new PimProductService(
+      productRepo.repo,
+      categoryRepo.repo,
+      skuRepo.repo,
+      siteProductRepo.repo,
+    )
   })
 
   it('创建产品时应持久化型号、材质、双语特性、应用场景与有序技术参数并过滤空行', async () => {
@@ -187,5 +198,26 @@ describe('PimProductService', () => {
     expect(detail.parameters).toHaveLength(1)
     expect(detail.featuresI18n).toHaveLength(1)
     expect(detail.applications).toEqual(['Wildland Firefighting'])
+  })
+
+  it('产品仍在独立站上架时禁止软删；已全部下架后软删应级联软删下属 SKU', async () => {
+    const prod = { id: 'prod-1', spuCode: 'SPU-1' } as PimProductEntity
+    productRepo.findOne.mockResolvedValue(prod)
+    siteProductRepo.findOne.mockResolvedValueOnce({
+      id: 'sp-1',
+      productId: 'prod-1',
+      isPublished: true,
+    } as PimSiteProductEntity)
+
+    await expect(service.remove('prod-1')).rejects.toThrow('请先从相关站点下架后再删除')
+    expect(productRepo.softRemove).not.toHaveBeenCalled()
+
+    siteProductRepo.findOne.mockResolvedValueOnce(null)
+    const skus = [{ id: 'sku-1', productId: 'prod-1' } as PimSkuEntity]
+    skuRepo.find.mockResolvedValueOnce(skus)
+
+    await service.remove('prod-1')
+    expect(skuRepo.softRemove).toHaveBeenCalledWith(skus)
+    expect(productRepo.softRemove).toHaveBeenCalledWith(prod)
   })
 })

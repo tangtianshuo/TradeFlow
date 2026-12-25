@@ -7,14 +7,18 @@ import {
   CMS_SITE_STATUS,
   CMS_TLS_STATUS,
   createPreviewTokenApi,
+  createProvisionBatchApi,
   generateClientBatchKey,
   getCmsDnsStatusMeta,
   getCmsSiteStatusMeta,
   getCmsTlsStatusMeta,
   getReleaseStatusMeta,
+  getSiteOverviewApi,
   isPublishPrecheckReady,
   normalizeDomainHost,
   precheckPublishSiteApi,
+  publishSiteApi,
+  resolveSitePrimaryDomain,
   retryProvisionBatchFailedApi,
   rollbackSiteReleaseApi,
   verifySiteDomainApi,
@@ -49,24 +53,61 @@ describe('CMS 站群管理规则与接口契约', () => {
     expect(normalizeDomainHost('Shop.Example.com')).toBe('shop.example.com')
   })
 
-  it('发布联检判定仅在无阻断项且 passed=true 时放行', () => {
+  it('发布联检判定仅在无阻断项且 passed=true 时放行，主域解析优先 primaryDomain 并回退 domains', () => {
     expect(isPublishPrecheckReady(null)).toBe(false)
     expect(
       isPublishPrecheckReady({
+        siteId: 'site-1',
         passed: false,
-        blockingCount: 1,
-        warningCount: 0,
+        blockingFailures: [
+          { key: 'domain', label: '主域', passed: false, blocking: true, message: '未绑定主域' },
+        ],
+        warnings: [],
         items: [],
       }),
     ).toBe(false)
     expect(
       isPublishPrecheckReady({
+        siteId: 'site-1',
         passed: true,
-        blockingCount: 0,
-        warningCount: 1,
+        blockingFailures: [],
+        warnings: [
+          { key: 'mail', label: '邮箱路由', passed: false, blocking: false, message: '已跳过' },
+        ],
         items: [],
       }),
     ).toBe(true)
+
+    const fallbackPrimary = resolveSitePrimaryDomain({
+      domains: [
+        {
+          id: 'd-2',
+          siteId: 'site-1',
+          host: 'alias.brand.com',
+          isPrimary: false,
+          dnsStatus: 1,
+          tlsStatus: 1,
+          tlsExpiresAt: null,
+          lastCheckedAt: null,
+          lastCheckError: null,
+          createTime: 0,
+        },
+        {
+          id: 'd-1',
+          siteId: 'site-1',
+          host: 'www.brand.com',
+          isPrimary: true,
+          dnsStatus: 1,
+          tlsStatus: 1,
+          tlsExpiresAt: null,
+          lastCheckedAt: null,
+          lastCheckError: null,
+          createTime: 0,
+        },
+      ],
+    })
+    expect(fallbackPrimary?.host).toBe('www.brand.com')
+    expect(resolveSitePrimaryDomain(null)).toBeNull()
   })
 
   it('批量建站客户端幂等键生成格式符合预期且各状态元数据完备', () => {
@@ -83,21 +124,42 @@ describe('CMS 站群管理规则与接口契约', () => {
     const calls = mockOkAdapter({})
 
     await verifySiteDomainApi('site-1', 'dom-1')
+    await createProvisionBatchApi({
+      clientBatchKey: 'batch-key-1',
+      templateId: 'tpl-1',
+      locales: ['en', 'zh-CN'],
+      sites: [
+        {
+          siteCode: 'poenyhome',
+          siteName: 'Poenyhome',
+          primaryHost: 'www.poenyhome.com',
+          defaultLocale: 'en',
+        },
+      ],
+    })
     await retryProvisionBatchFailedApi('batch-1', { overrides: [{ itemId: 'item-1', siteCode: 'new-code' }] })
     await createPreviewTokenApi('site-1', 30)
-    await precheckPublishSiteApi('site-1', { skipMailRoutingCheck: true })
+    await precheckPublishSiteApi('site-1', { skipMailRouteCheck: true })
+    await publishSiteApi('site-1', { releaseNote: 'v1', skipMailRouteCheck: true })
     await rollbackSiteReleaseApi('site-1', 'rel-2')
+    await getSiteOverviewApi({ abnormalOnly: true })
     await getTemplateImpactPreviewApi('tpl-1')
-    await syncTemplateToSitesApi('tpl-1', { siteIds: ['site-1'], forceOverwrite: false })
+    await syncTemplateToSitesApi('tpl-1', { siteIds: ['site-1'], forceOverride: false })
 
     expect(calls.map(c => `${c.method?.toUpperCase()} ${c.url}`)).toEqual([
       'POST /cms/sites/site-1/domains/dom-1/verify',
+      'POST /cms/provision-batches',
       'POST /cms/provision-batches/batch-1/retry-failed',
       'POST /cms/sites/site-1/preview-tokens',
       'POST /cms/sites/site-1/publish/precheck',
+      'POST /cms/sites/site-1/publish',
       'POST /cms/sites/site-1/releases/rel-2/rollback',
+      'GET /cms/sites/overview',
       'GET /cms/templates/tpl-1/impact-preview',
       'POST /cms/templates/tpl-1/sync-sites',
     ])
+    expect(JSON.parse(String(calls[1].data))).not.toHaveProperty('defaultLocale')
+    expect(JSON.parse(String(calls[4].data))).toEqual({ skipMailRouteCheck: true })
+    expect(JSON.parse(String(calls[9].data))).toEqual({ siteIds: ['site-1'], forceOverride: false })
   })
 })

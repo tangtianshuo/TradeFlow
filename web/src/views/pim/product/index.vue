@@ -56,7 +56,7 @@
             </el-form-item>
             <el-form-item>
               <el-button
-                v-hasPermi="'pim:product:create'"
+                v-if="canOpenWizard"
                 type="primary"
                 @click="openCreateWizard()"
               >
@@ -320,6 +320,7 @@ import {
 } from '@/api/pim/product'
 import N1Table from '@/components/N1Table/index.vue'
 import type { N1TableColumn } from '@/components/N1Table/types'
+import { useAuthStore } from '@/stores/auth'
 import { dateTimeFormatter } from '@/utils/format'
 import ProductCreateWizardDialog from '@/views/pim/product/components/ProductCreateWizardDialog.vue'
 import ProductDetailDrawer from '@/views/pim/product/components/ProductDetailDrawer.vue'
@@ -390,6 +391,11 @@ const productMediaRef = ref<InstanceType<typeof ProductMediaDialog>>()
 
 const route = useRoute()
 const router = useRouter()
+const authStore = useAuthStore()
+
+const canOpenWizard = computed(
+  () => authStore.hasPermission('pim:product:create') && authStore.hasPermission('pim:sku:create'),
+)
 
 function openCreateWizard(siteId?: string): void {
   productWizardRef.value?.open(siteId ? { siteId } : undefined)

@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals'
 import type { DataSource, EntityManager, Repository } from 'typeorm'
 
+import type { OutboxTaskEntity } from '../../../worker/entities/outbox-task.entity'
 import type { OutboxService } from '../../../worker/outbox.service'
 import type { PimProductEntity } from '../../pim/entities/pim-product.entity'
+import type { PimSiteProductSkuEntity } from '../../pim/entities/pim-site-product-sku.entity'
 import type { PimSiteProductEntity } from '../../pim/entities/pim-site-product.entity'
 import type { PimSkuEntity } from '../../pim/entities/pim-sku.entity'
 import { PIM_PRODUCT_STATUS, PIM_SKU_STATUS } from '../../pim/pim.constants'
@@ -24,6 +26,7 @@ import { CmsSiteEntity } from '../entities/cms-site.entity'
 import { CmsErrorCode } from '../error-codes'
 import { CmsPublishService } from './publish.service'
 import { SitePublishCheckerRegistry } from './site-publish-checker.registry'
+import { CmsSitePublishHandler } from './site-publish.handler'
 
 describe('CmsPublishService', () => {
   let service: CmsPublishService
@@ -351,5 +354,86 @@ describe('CmsPublishService', () => {
     expect(rolledBack.release.status).toBe(CMS_RELEASE_STATUS.ACTIVE)
     expect(siteRecord.publishedReleaseId).toBe(rolledBack.release.id)
     expect(v2.status).toBe(CMS_RELEASE_STATUS.SUPERSEDED)
+
+    // 禁止回滚至当前 ACTIVE 或 FAILED / PUBLISHING 版本
+    await expect(service.rollback('site-1', rolledBack.release.id, {}, 'user-1')).rejects.toThrow(
+      'SUPERSEDED',
+    )
+  })
+
+  it('发布联检仅统计 ACTIVE 主档与白名单内 ACTIVE SKU，且发布处理器阻断滞后低版本任务乱序覆盖回滚结果', async () => {
+    // DRAFT 主档不应被计为有效可发布商品
+    productRecords = [{ id: 'prod-1', status: PIM_PRODUCT_STATUS.DRAFT } as PimProductEntity]
+    const draftPrecheck = await service.precheck('site-1', {}, 'user-1')
+    expect(draftPrecheck.passed).toBe(false)
+    expect(draftPrecheck.blockingFailures.some(f => f.key === 'catalog.published_products')).toBe(
+      true,
+    )
+
+    // 配置了 SKU 白名单但白名单内 SKU 已停用时应拦截
+    productRecords = [{ id: 'prod-1', status: PIM_PRODUCT_STATUS.ACTIVE } as PimProductEntity]
+    skuRecords = [
+      { id: 'sku-active', productId: 'prod-1', status: PIM_SKU_STATUS.ACTIVE } as PimSkuEntity,
+      { id: 'sku-disabled', productId: 'prod-1', status: PIM_SKU_STATUS.DISABLED } as PimSkuEntity,
+    ]
+    const wlRepo = {
+      find: jest.fn(() =>
+        Promise.resolve([{ siteProductId: 'sp-1', skuId: 'sku-disabled' } as PimSiteProductSkuEntity]),
+      ),
+    } as unknown as Repository<PimSiteProductSkuEntity>
+    ;(service as unknown as { siteProductSkuRepository?: Repository<PimSiteProductSkuEntity> }).siteProductSkuRepository = wlRepo
+
+    const wlPrecheck = await service.precheck('site-1', {}, 'user-1')
+    expect(wlPrecheck.passed).toBe(false)
+
+    // CmsSitePublishHandler: 滞后的 v2 PUBLISHING 任务遇到已激活的 v3 时应自动置为 SUPERSEDED，不得覆盖站点线上版本
+    const staleV2: Partial<CmsPublishReleaseEntity> = {
+      id: 'rel-v2',
+      siteId: 'site-1',
+      versionNo: 2,
+      status: CMS_RELEASE_STATUS.PUBLISHING,
+    }
+    const activeV3: Partial<CmsPublishReleaseEntity> = {
+      id: 'rel-v3',
+      siteId: 'site-1',
+      versionNo: 3,
+      status: CMS_RELEASE_STATUS.ACTIVE,
+    }
+    const currentSite: Partial<CmsSiteEntity> = {
+      id: 'site-1',
+      status: CMS_SITE_STATUS.ACTIVE,
+      publishedReleaseId: 'rel-v3',
+    }
+    const saveSiteMock = jest.fn()
+    const saveReleaseMock = jest.fn((r: unknown) => Promise.resolve(r))
+
+    const handler = new CmsSitePublishHandler(
+      { update: jest.fn() } as unknown as Repository<CmsPublishReleaseEntity>,
+      {
+        transaction: jest.fn(async (cb: (m: EntityManager) => Promise<unknown>) => {
+          const m = {
+            getRepository: (cls: unknown) => {
+              if (cls === CmsSiteEntity)
+                return { findOne: () => Promise.resolve(currentSite), save: saveSiteMock }
+              return {
+                findOne: ({ where }: { where: { id: string } }) =>
+                  Promise.resolve(where.id === 'rel-v2' ? staleV2 : activeV3),
+                save: saveReleaseMock,
+              }
+            },
+          } as unknown as EntityManager
+          return cb(m)
+        }),
+      } as unknown as DataSource,
+    )
+
+    const out = await handler.handle({
+      payload: { siteId: 'site-1', releaseId: 'rel-v2' },
+    } as unknown as OutboxTaskEntity)
+
+    expect(out.outcome).toBe('succeeded')
+    expect(staleV2.status).toBe(CMS_RELEASE_STATUS.SUPERSEDED)
+    expect(currentSite.publishedReleaseId).toBe('rel-v3')
+    expect(saveSiteMock).not.toHaveBeenCalled()
   })
 })

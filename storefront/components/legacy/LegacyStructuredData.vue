@@ -6,12 +6,13 @@
 -->
 <script setup lang="ts">
 import { computed, useHead } from '#imports'
+import { serializeJsonLd } from '~/utils/api'
 
 const props = defineProps<{
   data: Record<string, unknown>
 }>()
 
-const safeJson = computed(() => JSON.stringify(props.data).replaceAll('<', '\\u003c'))
+const safeJson = computed(() => serializeJsonLd(props.data))
 
 useHead({
   script: () => [

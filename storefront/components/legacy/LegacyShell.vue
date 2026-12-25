@@ -8,11 +8,14 @@
 import { computed, onBeforeUnmount, onMounted, ref, useRoute, watch } from '#imports'
 import LegacyCookieTrigger from '~/components/legacy/LegacyCookieTrigger.vue'
 import LegacyIcon from '~/components/legacy/LegacyIcon.vue'
+import { useStorefrontContext } from '~/composables/useStorefrontContext'
+import { sanitizeSafeUrl } from '~/utils/api'
 import { brandLogo } from '~/utils/legacy/brand-and-catalog'
 import { readLegacyCart } from '~/utils/legacy/cart'
 import { categoryTree, flattenCategories } from '~/utils/legacy/category-tree'
 import type { LegacyCatalogCategory } from '~/utils/legacy/category-tree'
 import type { LegacyDictionary } from '~/utils/legacy/dictionary'
+import { appendPreviewTokenToPath, extractPreviewToken } from '~/utils/site-host'
 
 const props = withDefaults(defineProps<{
   mode: 'header' | 'footer' | 'shop-float'
@@ -40,12 +43,24 @@ const props = withDefaults(defineProps<{
 })
 
 const route = useRoute()
+const { previewToken } = useStorefrontContext()
 const menuOpen = ref(false)
 const searchOpen = ref(false)
 const cartCount = ref(0)
 const navigationEl = ref<HTMLElement | null>(null)
 const menuButtonEl = ref<HTMLButtonElement | null>(null)
 const productsMenuEl = ref<HTMLDetailsElement | null>(null)
+
+const activePreviewToken = computed(() => (
+  previewToken.value
+  || extractPreviewToken(route.query as Record<string, string | string[] | undefined>)
+))
+
+function internalHref(path: string): string {
+  return appendPreviewTokenToPath(path, activePreviewToken.value)
+}
+
+const safeShopUrl = computed(() => sanitizeSafeUrl(props.shopUrl))
 
 const navItems = computed<[string, string][]>(() => (
   props.drinkware
@@ -72,13 +87,13 @@ const currentYear = new Date().getFullYear()
 function switchLocaleHref(targetLocale: string): string {
   const prefix = `/${props.locale}`
   if (route.path === prefix || route.path.startsWith(`${prefix}/`)) {
-    return route.fullPath.replace(prefix, `/${targetLocale}`)
+    return internalHref(route.fullPath.replace(prefix, `/${targetLocale}`))
   }
-  return `/${targetLocale}`
+  return internalHref(`/${targetLocale}`)
 }
 
 const showShopFloat = computed(() => {
-  if (!props.shopUrl)
+  if (!safeShopUrl.value)
     return false
   const localPath = route.path.slice(props.locale.length + 1)
   if (localPath && !/^\/(products|categories)(\/|$)/.test(localPath))
@@ -142,18 +157,18 @@ watch(() => props.siteId, syncCartCount)
       <div class="wrap">
         <span>{{ locale === 'zh-CN' ? '守护安全，不止于此。' : 'SAFETY, WITHOUT COMPROMISE.' }}</span>
         <span>
-          <NuxtLink :to="`/${locale}/resources`">{{ t.resources }}</NuxtLink>
-          <NuxtLink :to="`/${locale}/contact`">{{ t.contact }}</NuxtLink>
+          <NuxtLink :to="internalHref(`/${locale}/resources`)">{{ t.resources }}</NuxtLink>
+          <NuxtLink :to="internalHref(`/${locale}/contact`)">{{ t.contact }}</NuxtLink>
           <span>GLOBAL / {{ locale.toUpperCase() }}</span>
         </span>
       </div>
     </div>
 
     <div class="wrap header-main">
-      <NuxtLink v-if="drinkware" class="logo poeny-wordmark" :to="`/${locale}`" :aria-label="brand">
+      <NuxtLink v-if="drinkware" class="logo poeny-wordmark" :to="internalHref(`/${locale}`)" :aria-label="brand">
         {{ brand }}
       </NuxtLink>
-      <NuxtLink v-else class="logo" :to="`/${locale}`" :aria-label="brand">
+      <NuxtLink v-else class="logo" :to="internalHref(`/${locale}`)" :aria-label="brand">
         <img
           :src="brandLogo"
           :alt="brand"
@@ -179,26 +194,26 @@ watch(() => props.siteId, syncCartCount)
             <div class="dropdown">
               <div v-for="c in tree" :key="c.id">
                 <strong>
-                  <NuxtLink :to="`/${locale}/categories/${c.slug}`">
+                  <NuxtLink :to="internalHref(`/${locale}/categories/${c.slug}`)">
                     {{ c.name }} <LegacyIcon :size="12" />
                   </NuxtLink>
                 </strong>
                 <NuxtLink
                   v-for="{ category: child } in flattenCategories(c.children)"
                   :key="child.id"
-                  :to="`/${locale}/categories/${child.slug}`"
+                  :to="internalHref(`/${locale}/categories/${child.slug}`)"
                 >
                   {{ child.name }}
                 </NuxtLink>
               </div>
-              <NuxtLink :to="`/${locale}/products`">
+              <NuxtLink :to="internalHref(`/${locale}/products`)">
                 {{ t.all }} →
               </NuxtLink>
             </div>
           </details>
           <NuxtLink
             v-else
-            :to="`/${locale}${slug ? `/${slug}` : ''}`"
+            :to="internalHref(`/${locale}${slug ? `/${slug}` : ''}`)"
             :aria-current="route.path === `/${locale}${slug ? `/${slug}` : ''}` ? 'page' : undefined"
           >
             {{ label }}
@@ -217,7 +232,7 @@ watch(() => props.siteId, syncCartCount)
           <LegacyIcon name="search" />
         </button>
 
-        <NuxtLink v-if="enquiryEnabled" class="quote-link" :to="`/${locale}/enquiry`">
+        <NuxtLink v-if="enquiryEnabled" class="quote-link" :to="internalHref(`/${locale}/enquiry`)">
           <LegacyIcon name="mail" />
           <span class="quote-label">{{ t.quote }}</span>
           <span class="quote-count">{{ cartCount }}</span>
@@ -248,6 +263,12 @@ watch(() => props.siteId, syncCartCount)
 
     <div v-if="searchOpen" class="search-panel">
       <form class="wrap" :action="`/${locale}/products`">
+        <input
+          v-if="activePreviewToken"
+          type="hidden"
+          name="preview_token"
+          :value="activePreviewToken"
+        >
         <label class="visually-hidden" for="global-query">{{ t.search }}</label>
         <input id="global-query" autofocus name="q" :placeholder="t.search">
         <button class="btn" type="submit">
@@ -261,26 +282,26 @@ watch(() => props.siteId, syncCartCount)
     <div class="wrap">
       <div class="footer-grid">
         <div>
-          <NuxtLink class="logo poeny-wordmark" :to="`/${locale}`" :aria-label="brand">
+          <NuxtLink class="logo poeny-wordmark" :to="internalHref(`/${locale}`)" :aria-label="brand">
             {{ brand }}
           </NuxtLink>
           <p>Insulated bottles and tumblers.</p>
         </div>
         <div class="footer-col">
           <strong>{{ t.products }}</strong>
-          <NuxtLink v-for="c in rootCategories" :key="c.slug" :to="`/${locale}/categories/${c.slug}`">
+          <NuxtLink v-for="c in rootCategories" :key="c.slug" :to="internalHref(`/${locale}/categories/${c.slug}`)">
             {{ c.name }}
           </NuxtLink>
         </div>
         <div class="footer-col">
           <strong>Work with us</strong>
-          <NuxtLink :to="`/${locale}/oem-odm`">
+          <NuxtLink :to="internalHref(`/${locale}/oem-odm`)">
             OEM / ODM
           </NuxtLink>
-          <NuxtLink :to="`/${locale}/contact`">
+          <NuxtLink :to="internalHref(`/${locale}/contact`)">
             {{ t.contact }}
           </NuxtLink>
-          <NuxtLink v-if="enquiryEnabled" :to="`/${locale}/enquiry`">
+          <NuxtLink v-if="enquiryEnabled" :to="internalHref(`/${locale}/enquiry`)">
             {{ t.quote }}
           </NuxtLink>
         </div>
@@ -288,7 +309,7 @@ watch(() => props.siteId, syncCartCount)
       <div class="footer-bottom">
         <span>© {{ currentYear }} {{ brand }}</span>
         <span>
-          <NuxtLink :to="`/${locale}/privacy`">{{ t.privacy }}</NuxtLink>
+          <NuxtLink :to="internalHref(`/${locale}/privacy`)">{{ t.privacy }}</NuxtLink>
           · <LegacyCookieTrigger />
         </span>
       </div>
@@ -299,7 +320,7 @@ watch(() => props.siteId, syncCartCount)
     <div class="wrap">
       <div class="footer-grid">
         <div>
-          <NuxtLink class="logo" :to="`/${locale}`" :aria-label="brand">
+          <NuxtLink class="logo" :to="internalHref(`/${locale}`)" :aria-label="brand">
             <img
               :src="brandLogo"
               :alt="brand"
@@ -317,35 +338,35 @@ watch(() => props.siteId, syncCartCount)
         </div>
         <div class="footer-col">
           <strong>{{ t.products }}</strong>
-          <NuxtLink v-for="c in rootCategories" :key="c.slug" :to="`/${locale}/categories/${c.slug}`">
+          <NuxtLink v-for="c in rootCategories" :key="c.slug" :to="internalHref(`/${locale}/categories/${c.slug}`)">
             {{ c.name }}
           </NuxtLink>
-          <NuxtLink :to="`/${locale}/products`">
+          <NuxtLink :to="internalHref(`/${locale}/products`)">
             {{ t.all }}
           </NuxtLink>
         </div>
         <div class="footer-col">
           <strong>{{ locale === 'zh-CN' ? '了解更多' : 'Explore' }}</strong>
-          <NuxtLink :to="`/${locale}/solutions`">
+          <NuxtLink :to="internalHref(`/${locale}/solutions`)">
             {{ t.solutions }}
           </NuxtLink>
-          <NuxtLink :to="`/${locale}/resources`">
+          <NuxtLink :to="internalHref(`/${locale}/resources`)">
             {{ t.resources }}
           </NuxtLink>
-          <NuxtLink :to="`/${locale}/about`">
+          <NuxtLink :to="internalHref(`/${locale}/about`)">
             {{ t.about }}
           </NuxtLink>
-          <NuxtLink :to="`/${locale}/contact`">
+          <NuxtLink :to="internalHref(`/${locale}/contact`)">
             {{ t.contact }}
           </NuxtLink>
         </div>
         <div class="footer-col">
           <strong>{{ locale === 'zh-CN' ? '一起构建安全' : 'Let’s talk safety' }}</strong>
           <p>{{ locale === 'zh-CN' ? '为您的下一个项目选择合适的设备。' : 'Find the right equipment for your next project.' }}</p>
-          <NuxtLink :to="`/${locale}/contact`">
+          <NuxtLink :to="internalHref(`/${locale}/contact`)">
             {{ t.send }} →
           </NuxtLink>
-          <NuxtLink v-if="enquiryEnabled" :to="`/${locale}/enquiry`">
+          <NuxtLink v-if="enquiryEnabled" :to="internalHref(`/${locale}/enquiry`)">
             {{ t.quote }}
           </NuxtLink>
         </div>
@@ -353,15 +374,21 @@ watch(() => props.siteId, syncCartCount)
       <div class="footer-bottom">
         <span>© {{ currentYear }} {{ brand }}</span>
         <span>
-          <NuxtLink :to="`/${locale}/privacy`">{{ t.privacy }}</NuxtLink>
-          · <NuxtLink :to="`/${locale}/terms`">{{ t.terms }}</NuxtLink>
+          <NuxtLink :to="internalHref(`/${locale}/privacy`)">{{ t.privacy }}</NuxtLink>
+          · <NuxtLink :to="internalHref(`/${locale}/terms`)">{{ t.terms }}</NuxtLink>
           · <LegacyCookieTrigger />
         </span>
       </div>
     </div>
   </footer>
 
-  <a v-else-if="mode === 'shop-float' && showShopFloat && shopUrl" class="poeny-shop-float" :href="shopUrl">
+  <a
+    v-else-if="mode === 'shop-float' && showShopFloat && safeShopUrl"
+    class="poeny-shop-float"
+    :href="safeShopUrl"
+    target="_blank"
+    rel="noopener noreferrer"
+  >
     <span>{{ shopLabel }}</span>
     <LegacyIcon name="external" :size="16" />
   </a>

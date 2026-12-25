@@ -157,11 +157,20 @@ export function normalizeDomainHost(rawHost: string): string {
 }
 
 /** 判断发布前联检是否允许执行发布（无阻断项） */
-export function isPublishPrecheckReady(result: CmsPublishPrecheckResultVO | null): boolean {
-  if (!result) {
-    return false
+export function isPublishPrecheckReady(
+  result: CmsPublishPrecheckResultVO | null | undefined,
+): boolean {
+  return Boolean(result && result.passed && (result.blockingFailures?.length ?? 0) === 0)
+}
+
+/** 解析站点已绑定的主域（优先 primaryDomain，其次从 domains 中查找 isPrimary） */
+export function resolveSitePrimaryDomain(
+  site: Pick<CmsSiteVO, 'primaryDomain' | 'domains'> | null | undefined,
+): CmsSiteDomainVO | null {
+  if (!site) {
+    return null
   }
-  return result.passed && result.blockingCount === 0
+  return site.primaryDomain ?? site.domains?.find(d => d.isPrimary) ?? null
 }
 
 /** 生成幂等批量建站客户端批次键 */
@@ -239,26 +248,41 @@ export interface CmsSiteVO {
   updateTime?: number
 }
 
-export interface CmsSiteOverviewCounts {
+export interface CmsSiteOverviewSummaryVO {
   totalSites: number
   activeSites: number
   draftSites: number
   disabledSites: number
-  domainErrorCount: number
-  tlsExpiringCount: number
+  dnsAbnormalSites: number
+  tlsAlertSites: number
+  missingPrimarySites: number
 }
 
-export interface CmsSiteOverviewVO extends CmsSiteOverviewCounts {
-  list?: CmsSiteVO[]
-  total?: number
+export interface CmsSiteOverviewItemVO {
+  site: CmsSiteVO
+  primaryDomain: CmsSiteDomainVO | null
+  domains: CmsSiteDomainVO[]
+  hasPrimaryDomain: boolean
+  hasDnsAlert: boolean
+  hasTlsAlert: boolean
+  isAbnormal: boolean
+}
+
+export interface CmsSiteOverviewVO {
+  summary: CmsSiteOverviewSummaryVO
+  list: CmsSiteOverviewItemVO[]
+  total: number
 }
 
 export interface CmsSitePageParam extends Partial<PageParam> {
   keyword?: string
   status?: CmsSiteStatus
+}
+
+export interface CmsSiteOverviewQueryParam extends CmsSitePageParam {
   dnsStatus?: number
   tlsStatus?: number
-  hasAlert?: boolean
+  abnormalOnly?: boolean
 }
 
 export interface CmsSiteCreateData {
@@ -298,8 +322,9 @@ export interface CmsSiteDomainAddData {
 
 export interface CmsProvisionSiteInput {
   siteCode: string
-  siteName?: string
+  siteName: string
   primaryHost: string
+  defaultLocale?: string
 }
 
 export interface CmsProvisionBatchCreateData {
@@ -307,7 +332,6 @@ export interface CmsProvisionBatchCreateData {
   templateId: string
   collectionId?: string | null
   locales: string[]
-  defaultLocale?: string
   sites: CmsProvisionSiteInput[]
 }
 
@@ -358,24 +382,26 @@ export interface CmsPublishPrecheckItemVO {
   key: string
   label: string
   passed: boolean
-  severity: 'error' | 'warning' | 'info'
+  blocking: boolean
   message: string
+  details?: Record<string, unknown>
 }
 
 export interface CmsPublishPrecheckResultVO {
+  siteId: string
   passed: boolean
-  blockingCount: number
-  warningCount: number
+  blockingFailures: CmsPublishPrecheckItemVO[]
+  warnings: CmsPublishPrecheckItemVO[]
   items: CmsPublishPrecheckItemVO[]
 }
 
 export interface CmsPublishPrecheckData {
-  skipMailRoutingCheck?: boolean
+  skipMailRouteCheck?: boolean
 }
 
 export interface CmsPublishSiteData {
   releaseNote?: string
-  skipMailRoutingCheck?: boolean
+  skipMailRouteCheck?: boolean
 }
 
 export interface CmsPublishReleaseVO {
@@ -390,6 +416,12 @@ export interface CmsPublishReleaseVO {
   createTime: number
 }
 
+export interface CmsPublishTriggerResultVO {
+  release: CmsPublishReleaseVO
+  outboxTaskId: string
+  idempotencyKey: string
+}
+
 /** 分页查询站点列表 */
 export async function getSitePageApi(
   params: CmsSitePageParam,
@@ -400,7 +432,7 @@ export async function getSitePageApi(
 
 /** 获取站群运维总览 */
 export async function getSiteOverviewApi(
-  params?: CmsSitePageParam,
+  params?: CmsSiteOverviewQueryParam,
 ): Promise<CmsSiteOverviewVO> {
   const { data } = await http.get<CmsSiteOverviewVO>('/cms/sites/overview', { params })
   return data!
@@ -521,8 +553,8 @@ export async function precheckPublishSiteApi(
 export async function publishSiteApi(
   siteId: string,
   payload: CmsPublishSiteData = {},
-): Promise<CmsPublishReleaseVO> {
-  const { data } = await http.post<CmsPublishReleaseVO>(
+): Promise<CmsPublishTriggerResultVO> {
+  const { data } = await http.post<CmsPublishTriggerResultVO>(
     `/cms/sites/${siteId}/publish`,
     payload,
   )
@@ -540,8 +572,8 @@ export async function rollbackSiteReleaseApi(
   siteId: string,
   releaseId: string,
   releaseNote?: string,
-): Promise<CmsPublishReleaseVO> {
-  const { data } = await http.post<CmsPublishReleaseVO>(
+): Promise<CmsPublishTriggerResultVO> {
+  const { data } = await http.post<CmsPublishTriggerResultVO>(
     `/cms/sites/${siteId}/releases/${releaseId}/rollback`,
     releaseNote ? { releaseNote } : undefined,
   )

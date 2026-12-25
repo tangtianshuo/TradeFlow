@@ -11,6 +11,7 @@ import LegacyBusinessContact from '~/components/legacy/LegacyBusinessContact.vue
 import LegacyCta from '~/components/legacy/LegacyCta.vue'
 import LegacyStructuredData from '~/components/legacy/LegacyStructuredData.vue'
 import type { StorefrontSiteInfo } from '~/types/storefront'
+import { sanitizeSafeUrl } from '~/utils/api'
 import {
   companyName,
   editorialPageCopy,
@@ -104,7 +105,12 @@ const backpackModels = computed(() => (
 const resourceDocs = computed(() => (
   props.products
     .filter(p => !p.mock)
-    .flatMap(product => product.documents.map(doc => ({ doc, product })))
+    .flatMap(product => product.documents
+      .map(doc => ({
+        doc: { ...doc, url: sanitizeSafeUrl(doc.url, { allowRelative: true }) },
+        product,
+      }))
+      .filter(entry => Boolean(entry.doc.url)))
 ))
 
 // Guide page projections
@@ -317,7 +323,12 @@ const standardPolicyCopy = computed(() => {
         <div class="resource-grid editorial-grid">
           <article v-for="{ doc, product } in resourceDocs" :key="`${product.id}:${doc.url}`" class="info-card">
             <h3>
-              <a class="text-link" :href="doc.url">{{ doc.alt || product.title }} ↓</a>
+              <a
+                class="text-link"
+                :href="doc.url"
+                target="_blank"
+                rel="noopener noreferrer"
+              >{{ doc.alt || product.title }} ↓</a>
             </h3>
             <p>
               <NuxtLink :to="`/${locale}/products/${product.slug}`">
@@ -413,9 +424,16 @@ const standardPolicyCopy = computed(() => {
               {{ cat.name }} →
             </NuxtLink>
           </li>
-          <li v-for="refItem in (faq.references ?? [])" :key="refItem.href">
-            <a class="text-link" :href="refItem.href">{{ equipmentFaqCopy(refItem, locale) }} ↗</a>
-          </li>
+          <template v-for="refItem in (faq.references ?? [])" :key="refItem.href">
+            <li v-if="sanitizeSafeUrl(refItem.href, { allowRelative: true })">
+              <a
+                class="text-link"
+                :href="sanitizeSafeUrl(refItem.href, { allowRelative: true })"
+                target="_blank"
+                rel="noopener noreferrer"
+              >{{ equipmentFaqCopy(refItem, locale) }} ↗</a>
+            </li>
+          </template>
           <li>
             <NuxtLink class="text-link" :to="`/${locale}/resources`">
               {{ t.resources }} →

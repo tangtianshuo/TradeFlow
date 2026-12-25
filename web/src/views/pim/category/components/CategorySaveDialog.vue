@@ -170,6 +170,7 @@ async function handleSubmit(): Promise<void> {
     if (form.id) {
       await updateCategoryApi(form.id, {
         parentId: form.parentId || null,
+        code: form.code.trim(),
         nameI18n,
         sort: form.sort,
         status: form.status,

@@ -81,11 +81,12 @@ export class CategoryUpdateDto {
   @IsUUID('all', { message: '上级类目 ID 格式不正确' })
   parentId?: string | null
 
-  @ApiProperty({ description: '类目唯一编码' })
+  @ApiPropertyOptional({ description: '类目唯一编码（不传则保留原编码）' })
+  @IsOptional()
   @IsString({ message: '类目编码必须为字符串' })
   @IsNotEmpty({ message: '类目编码不能为空' })
   @MaxLength(64, { message: '类目编码不能超过 64 个字符' })
-  code: string
+  code?: string
 
   @ApiProperty({ description: '双语类目名称' })
   @IsObject({ message: '类目双语名称格式不正确' })

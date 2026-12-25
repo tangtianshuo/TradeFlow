@@ -11,6 +11,8 @@
     width="1020px"
     top="3vh"
     :close-on-click-modal="false"
+    :close-on-press-escape="false"
+    :before-close="handleBeforeClose"
     @closed="handleClosed"
   >
     <el-steps
@@ -353,9 +355,10 @@
 
         <div class="media-upload-row">
           <el-upload
+            v-if="canManageMedia"
             multiple
             :show-file-list="false"
-            accept=".jpg,.jpeg,.png,.webp,.gif,.svg"
+            accept=".jpg,.jpeg,.png,.webp,.gif"
             :http-request="handleWizardImageUpload"
           >
             <el-button type="primary" :loading="uploadingMedia">
@@ -380,6 +383,7 @@
           </el-select>
 
           <el-upload
+            v-if="canManageMedia"
             multiple
             :show-file-list="false"
             accept=".pdf"
@@ -814,12 +818,16 @@
           </el-tag>
         </div>
         <div class="wizard-footer__right">
-          <el-button v-if="!listingCompleted" @click="visible = false">
+          <el-button
+            v-if="!listingCompleted && !(currentStep === 4 && siteForm.assignMode === 'library_only')"
+            :disabled="stepSubmitting || uploadingMedia"
+            @click="handleRequestClose"
+          >
             {{ createdProductId ? '暂存草稿并关闭' : '取消' }}
           </el-button>
           <el-button
             v-if="currentStep > 0 && !listingCompleted"
-            :disabled="stepSubmitting"
+            :disabled="stepSubmitting || uploadingMedia"
             @click="currentStep -= 1"
           >
             ← 上一步
@@ -828,6 +836,7 @@
           <el-button
             v-if="currentStep === 0"
             type="primary"
+            :disabled="uploadingMedia"
             @click="goFromStep1ToStep2"
           >
             下一步：配置动态规格 →
@@ -836,6 +845,7 @@
             v-else-if="currentStep === 1"
             type="primary"
             :loading="stepSubmitting"
+            :disabled="uploadingMedia"
             @click="saveSpuAndGoStep3"
           >
             保存主档并下一步：上传图集 →
@@ -844,6 +854,7 @@
             v-else-if="currentStep === 2"
             type="primary"
             :loading="stepSubmitting"
+            :disabled="uploadingMedia"
             @click="saveMediaAndGoStep4"
           >
             保存图集并下一步：配置 SKU →
@@ -852,6 +863,7 @@
             v-else-if="currentStep === 3"
             type="primary"
             :loading="stepSubmitting"
+            :disabled="uploadingMedia"
             @click="saveSkusAndGoStep5"
           >
             保存 SKU 并下一步：站点上架 →
@@ -861,6 +873,7 @@
               v-if="!listingCompleted && siteForm.assignMode === 'assign'"
               type="primary"
               :loading="stepSubmitting"
+              :disabled="uploadingMedia"
               @click="submitSiteListing"
             >
               完成站点上架配置
@@ -887,7 +900,13 @@
 </template>
 
 <script setup lang="ts">
-import { ElMessage, type FormInstance, type FormRules, type UploadRequestOptions } from 'element-plus'
+import {
+  ElMessage,
+  ElMessageBox,
+  type FormInstance,
+  type FormRules,
+  type UploadRequestOptions,
+} from 'element-plus'
 import { computed, reactive, ref } from 'vue'
 
 import type { CmsSiteCategoryVO } from '@/api/cms/category'
@@ -968,7 +987,8 @@ const authStore = useAuthStore()
 const visible = ref(false)
 const currentStep = ref(0)
 const stepSubmitting = ref(false)
-const uploadingMedia = ref(false)
+const uploadingCount = ref(0)
+const uploadingMedia = computed(() => uploadingCount.value > 0)
 const hasChangesSaved = ref(false)
 
 const selectedPreset = ref<WizardCategoryPreset>('firefighting')
@@ -1032,6 +1052,7 @@ const publishedVersionNo = ref<number | null>(null)
 
 const quickSkuPresets = PIM_SKU_SPEC_PRESETS.slice(0, 4)
 
+const canManageMedia = computed(() => authStore.hasPermission('pim:media:manage'))
 const canPreviewSite = computed(() => authStore.hasPermission('cms:site:preview'))
 const canPublishSite = computed(() => authStore.hasPermission('cms:site:publish'))
 
@@ -1074,6 +1095,10 @@ const currentSite = computed(() =>
 )
 
 function open(options?: { siteId?: string }): void {
+  if (!authStore.hasPermission('pim:sku:create') || !authStore.hasPermission('pim:product:create')) {
+    ElMessage.warning('向导式建品需要同时具备产品创建（pim:product:create）与 SKU 创建（pim:sku:create）权限')
+    return
+  }
   resetWizardState()
   preselectedSiteId.value = options?.siteId
   visible.value = true
@@ -1081,10 +1106,42 @@ function open(options?: { siteId?: string }): void {
   void preloadResources()
 }
 
+function handleBeforeClose(done: () => void): void {
+  if (uploadingMedia.value || stepSubmitting.value) {
+    return
+  }
+  const isFinished =
+    listingCompleted.value || (currentStep.value === 4 && siteForm.assignMode === 'library_only')
+  const hasUnsavedInput = Boolean(spuForm.nameEn.trim() || spuForm.nameZh.trim())
+  if (!isFinished && hasUnsavedInput) {
+    void ElMessageBox.confirm(
+      createdProductId.value
+        ? '当前商品向导尚未完成全部步骤（已落库的数据将保留为草稿），确定关闭吗？'
+        : '当前已填写商品信息但尚未保存，关闭后输入内容将丢失，确定关闭吗？',
+      '关闭向导确认',
+      { type: 'warning' },
+    )
+      .then(() => {
+        done()
+      })
+      .catch(() => undefined)
+    return
+  }
+  done()
+}
+
+function handleRequestClose(): void {
+  handleBeforeClose(() => {
+    visible.value = false
+  })
+}
+
 async function preloadResources(): Promise<void> {
+  const canListSites =
+    authStore.hasPermission('pim:site-product:update') || authStore.hasPermission('cms:site:query')
   const [libRes, siteRes] = await Promise.all([
     getMediaAssetPageApi({ pageNo: 1, pageSize: 100, isPublic: true }).catch(() => ({ list: [], total: 0 })),
-    authStore.hasPermission('pim:site-product:update')
+    canListSites
       ? getSitePageApi({ pageNo: 1, pageSize: 100 }).catch(() => ({ list: [], total: 0 }))
       : Promise.resolve({ list: [], total: 0 }),
   ])
@@ -1249,7 +1306,9 @@ async function saveSpuAndGoStep3(): Promise<void> {
       parameters: serializeSpuParameters(),
       featuresI18n,
       coverImageKey: spuForm.coverImageKey,
-      status: PIM_ITEM_STATUS.ACTIVE,
+      status: skuDrafts.value.some(s => Boolean(s.savedId))
+        ? PIM_ITEM_STATUS.ACTIVE
+        : PIM_ITEM_STATUS.DRAFT,
       nameI18n: {
         en: spuForm.nameEn.trim(),
         'zh-CN': spuForm.nameZh.trim(),
@@ -1270,6 +1329,10 @@ async function saveSpuAndGoStep3(): Promise<void> {
     else {
       await updateProductApi(createdProductId.value, payload)
     }
+    await updateProductApi(createdProductId.value, {
+      status: PIM_ITEM_STATUS.ACTIVE,
+    })
+
     hasChangesSaved.value = true
     currentStep.value = 2
   }
@@ -1279,7 +1342,7 @@ async function saveSpuAndGoStep3(): Promise<void> {
 }
 
 async function handleWizardImageUpload(options: UploadRequestOptions): Promise<void> {
-  uploadingMedia.value = true
+  uploadingCount.value += 1
   try {
     const asset = await uploadMediaAssetApi(options.file, {
       isPublic: true,
@@ -1295,7 +1358,7 @@ async function handleWizardImageUpload(options: UploadRequestOptions): Promise<v
     ElMessage.success(`图片 ${options.file.name} 已上传`)
   }
   finally {
-    uploadingMedia.value = false
+    uploadingCount.value = Math.max(0, uploadingCount.value - 1)
   }
 }
 
@@ -1317,7 +1380,7 @@ function setGalleryCover(idx: number): void {
 }
 
 async function handleWizardPdfUpload(options: UploadRequestOptions): Promise<void> {
-  uploadingMedia.value = true
+  uploadingCount.value += 1
   try {
     const asset = await uploadMediaAssetApi(options.file, {
       isPublic: true,
@@ -1330,12 +1393,12 @@ async function handleWizardPdfUpload(options: UploadRequestOptions): Promise<voi
     ElMessage.success(`PDF ${options.file.name} 已上传`)
   }
   finally {
-    uploadingMedia.value = false
+    uploadingCount.value = Math.max(0, uploadingCount.value - 1)
   }
 }
 
 async function saveMediaAndGoStep4(): Promise<void> {
-  if (!createdProductId.value)
+  if (!createdProductId.value || uploadingMedia.value)
     return
   stepSubmitting.value = true
   try {
@@ -1460,6 +1523,10 @@ async function saveSkusAndGoStep5(): Promise<void> {
       }
     }
 
+    await updateProductApi(createdProductId.value, {
+      status: PIM_ITEM_STATUS.ACTIVE,
+    })
+
     hasChangesSaved.value = true
     const allSavedSkuIds = skuDrafts.value.map(s => s.savedId!).filter(Boolean)
     siteForm.enabledSkuIds = [...allSavedSkuIds]
@@ -1537,7 +1604,7 @@ async function submitSiteListing(): Promise<void> {
     const assignRes = await batchAssignSiteProductsApi({
       siteId: siteForm.siteId,
       productIds: [createdProductId.value],
-      isPublished: siteForm.isPublished,
+      isPublished: false,
     })
     const siteProduct = assignRes.items.find(item => item.productId === createdProductId.value) ?? assignRes.items[0]
     if (!siteProduct) {
@@ -1554,7 +1621,7 @@ async function submitSiteListing(): Promise<void> {
 
     await updateSiteProductApi(siteProduct.id, {
       siteSlug: siteForm.siteSlug.trim(),
-      isPublished: siteForm.isPublished,
+      isPublished: false,
       publicLocales: siteForm.publicLocales.length > 0 ? siteForm.publicLocales : ['en'],
       homePromoted: siteForm.homePromoted,
       enabledSkuIds: siteForm.enabledSkuIds,
@@ -1565,6 +1632,16 @@ async function submitSiteListing(): Promise<void> {
       siteId: siteForm.siteId,
       siteProductId: siteProduct.id,
       categoryIds: siteForm.categoryIds,
+    })
+
+    if (siteForm.isPublished) {
+      await updateSiteProductApi(siteProduct.id, {
+        isPublished: true,
+      })
+    }
+
+    await updateProductApi(createdProductId.value, {
+      status: PIM_ITEM_STATUS.ACTIVE,
     })
 
     hasChangesSaved.value = true
@@ -1625,26 +1702,46 @@ async function handleOneClickPublish(): Promise<void> {
     return
   publishingSite.value = true
   try {
-    let precheck = await precheckPublishSiteApi(siteForm.siteId, { skipMailRoutingCheck: false })
+    const precheck = await precheckPublishSiteApi(siteForm.siteId, { skipMailRouteCheck: false })
     let skipMail = false
     if (!isPublishPrecheckReady(precheck)) {
-      const fallbackCheck = await precheckPublishSiteApi(siteForm.siteId, { skipMailRoutingCheck: true })
+      const fallbackCheck = await precheckPublishSiteApi(siteForm.siteId, { skipMailRouteCheck: true })
       if (isPublishPrecheckReady(fallbackCheck)) {
-        precheck = fallbackCheck
+        const mailWarnMsg =
+          precheck.blockingFailures?.[0]?.message
+          ?? precheck.items.find(i => !i.passed && i.blocking)?.message
+          ?? '外部邮箱路由/CRM 强联检未通过'
+        const confirmed = await ElMessageBox.confirm(
+          `邮箱路由联检未通过（${mailWarnMsg}）。是否确认跳过邮箱路由强联检并以 Stage 1 预发布模式继续发布站点？`,
+          '跳过邮箱路由联检确认',
+          {
+            type: 'warning',
+            confirmButtonText: '确认跳过并发布',
+            cancelButtonText: '取消发布',
+          },
+        )
+          .then(() => true)
+          .catch(() => false)
+        if (!confirmed) {
+          return
+        }
         skipMail = true
       }
       else {
-        const reason = fallbackCheck.items.find(i => !i.passed && i.severity === 'error')?.message ?? '发布联检存在阻断项'
-        ElMessage.error(`暂无法自动发布：${reason}`)
+        const reason =
+          fallbackCheck.blockingFailures?.[0]?.message
+          ?? fallbackCheck.items.find(i => !i.passed && i.blocking)?.message
+          ?? '发布联检存在阻断项'
+        ElMessage.error(`暂无法发布：${reason}`)
         return
       }
     }
-    const release = await publishSiteApi(siteForm.siteId, {
+    const res = await publishSiteApi(siteForm.siteId, {
       releaseNote: `向导式上新：${spuForm.spuCode} (${spuForm.nameZh || spuForm.nameEn})`,
-      skipMailRoutingCheck: skipMail,
+      skipMailRouteCheck: skipMail,
     })
-    publishedVersionNo.value = release.versionNo
-    ElMessage.success(`站点发布成功（快照 v${release.versionNo}），首尔独立站 60 秒内自动同步上线！`)
+    publishedVersionNo.value = res.release.versionNo
+    ElMessage.success(`站点发布成功（快照 v${res.release.versionNo}），首尔独立站 60 秒内自动同步上线！`)
   }
   finally {
     publishingSite.value = false
@@ -1679,7 +1776,7 @@ function handleClosed(): void {
 function resetWizardState(): void {
   currentStep.value = 0
   stepSubmitting.value = false
-  uploadingMedia.value = false
+  uploadingCount.value = 0
   hasChangesSaved.value = false
   createdProductId.value = null
   selectedPreset.value = 'firefighting'

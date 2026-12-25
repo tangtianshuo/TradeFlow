@@ -35,8 +35,8 @@ export interface PimCategoryCreateData {
 /** 更新类目载荷 */
 export interface PimCategoryUpdateData {
   parentId?: string | null
-  code?: string
-  nameI18n?: I18nTextMap
+  code: string
+  nameI18n: I18nTextMap
   sort?: number
   status?: number
 }

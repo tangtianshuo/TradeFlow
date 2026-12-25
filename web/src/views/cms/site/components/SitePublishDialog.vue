@@ -14,7 +14,7 @@
   >
     <div v-loading="checking" class="publish-body">
       <div class="precheck-toolbar">
-        <el-checkbox v-model="skipMailRoutingCheck" @change="runPrecheck">
+        <el-checkbox v-model="skipMailRouteCheck" @change="runPrecheck">
           Stage 1 预发布模式（跳过外部邮箱/CRM 强联检）
         </el-checkbox>
         <el-button size="small" @click="runPrecheck">
@@ -29,8 +29,8 @@
         show-icon
         :title="
           canPublish
-            ? `联检通过（警告 ${precheckResult.warningCount} 项），可执行发布`
-            : `存在 ${precheckResult.blockingCount} 项阻断问题，请先修复后再发布`
+            ? `联检通过（警告 ${precheckResult.warnings?.length ?? 0} 项），可执行发布`
+            : `存在 ${precheckResult.blockingFailures?.length ?? 0} 项阻断问题，请先修复后再发布`
         "
       />
 
@@ -42,10 +42,10 @@
         >
           <div class="check-head">
             <el-tag
-              :type="item.passed ? 'success' : item.severity === 'warning' ? 'warning' : 'danger'"
+              :type="item.passed ? 'success' : item.blocking ? 'danger' : 'warning'"
               size="small"
             >
-              {{ item.passed ? '通过' : item.severity === 'warning' ? '警告' : '阻断' }}
+              {{ item.passed ? '通过' : item.blocking ? '阻断' : '警告' }}
             </el-tag>
             <span class="check-label">{{ item.label }}</span>
           </div>
@@ -98,7 +98,7 @@ const emit = defineEmits<{ published: [] }>()
 const visible = ref(false)
 const checking = ref(false)
 const publishing = ref(false)
-const skipMailRoutingCheck = ref(false)
+const skipMailRouteCheck = ref(false)
 const releaseNote = ref('')
 const site = ref<CmsSiteVO | null>(null)
 const precheckResult = ref<CmsPublishPrecheckResultVO | null>(null)
@@ -108,6 +108,7 @@ const canPublish = computed(() => isPublishPrecheckReady(precheckResult.value))
 async function open(targetSite: CmsSiteVO): Promise<void> {
   site.value = targetSite
   releaseNote.value = ''
+  skipMailRouteCheck.value = false
   precheckResult.value = null
   visible.value = true
   await runPrecheck()
@@ -117,6 +118,7 @@ function resetState(): void {
   site.value = null
   precheckResult.value = null
   releaseNote.value = ''
+  skipMailRouteCheck.value = false
 }
 
 async function runPrecheck(): Promise<void> {
@@ -126,7 +128,7 @@ async function runPrecheck(): Promise<void> {
   checking.value = true
   try {
     precheckResult.value = await precheckPublishSiteApi(site.value.id, {
-      skipMailRoutingCheck: skipMailRoutingCheck.value,
+      skipMailRouteCheck: skipMailRouteCheck.value,
     })
   }
   finally {
@@ -140,11 +142,11 @@ async function handlePublish(): Promise<void> {
   }
   publishing.value = true
   try {
-    const release = await publishSiteApi(site.value.id, {
+    const res = await publishSiteApi(site.value.id, {
       releaseNote: releaseNote.value.trim() || undefined,
-      skipMailRoutingCheck: skipMailRoutingCheck.value,
+      skipMailRouteCheck: skipMailRouteCheck.value,
     })
-    ElMessage.success(`发布成功（v${release.versionNo}）`)
+    ElMessage.success(`发布成功（v${res.release.versionNo}）`)
     visible.value = false
     emit('published')
   }

@@ -454,4 +454,33 @@ describe('PimImportService', () => {
       expect.objectContaining({ importing: PIM_IMPORT_BATCH_STATUS.IMPORTING }),
     )
   })
+
+  it('列映射指向原型属性名（如 toString / constructor）时不应崩溃，且支持按 keyword 检索批次行', async () => {
+    const csv = ['SKU,NameEn', 'SAFE-01,Safe Bottle'].join('\n')
+    const file: UploadedFile = {
+      originalname: 'proto.csv',
+      mimetype: 'text/csv',
+      size: Buffer.byteLength(csv),
+      buffer: Buffer.from(csv, 'utf8'),
+    }
+
+    const batch = await service.precheck(file, {
+      columnMapping: {
+        skuCode: 'SKU',
+        nameEn: 'NameEn',
+        spuCode: 'constructor',
+        brandName: 'toString',
+      },
+    })
+    expect(batch.createCount).toBe(1)
+
+    batchRepo.findOne.mockResolvedValueOnce({ id: 'batch-kw' } as PimImportBatchEntity)
+    const findAndCountSpy = jest.spyOn(rowRepo.repo, 'findAndCount')
+    await service.getBatchRows('batch-kw', { pageNo: 1, pageSize: 20, keyword: 'SAFE' })
+    expect(findAndCountSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ batchId: 'batch-kw', skuCode: expect.anything() }),
+      }),
+    )
+  })
 })

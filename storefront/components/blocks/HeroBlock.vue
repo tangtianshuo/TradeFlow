@@ -9,6 +9,7 @@ import { computed } from '#imports'
 import { useAttribution } from '~/composables/useAttribution'
 import { useStorefrontContext } from '~/composables/useStorefrontContext'
 import type { StorefrontPageBlock } from '~/types/storefront'
+import { sanitizeSafeUrl } from '~/utils/api'
 import { resolveBlockContent } from '~/utils/block'
 
 const props = defineProps<{
@@ -23,10 +24,28 @@ const eyebrow = computed(() => String(content.value.eyebrow || content.value.bad
 const title = computed(() => String(content.value.title || content.value.headline || ''))
 const subtitle = computed(() => String(content.value.subtitle || content.value.description || ''))
 const ctaLabel = computed(() => String(content.value.ctaLabel || content.value.primaryCtaLabel || ''))
-const ctaHref = computed(() => String(content.value.ctaHref || content.value.primaryCtaHref || '/products'))
+const ctaHref = computed(() => {
+  const raw = String(content.value.ctaHref || content.value.primaryCtaHref || '/products')
+  return sanitizeSafeUrl(raw, {
+    allowRelative: true,
+    allowMailto: true,
+    allowTel: true,
+    allowHash: true,
+  }) || '/products'
+})
 const secondaryLabel = computed(() => String(content.value.secondaryCtaLabel || ''))
-const secondaryHref = computed(() => String(content.value.secondaryCtaHref || '#inquiry-form'))
-const imageUrl = computed(() => String(content.value.imageUrl || content.value.bannerUrl || ''))
+const secondaryHref = computed(() => {
+  const raw = String(content.value.secondaryCtaHref || '#inquiry-form')
+  return sanitizeSafeUrl(raw, {
+    allowRelative: true,
+    allowMailto: true,
+    allowTel: true,
+    allowHash: true,
+  }) || '#inquiry-form'
+})
+const imageUrl = computed(() => (
+  sanitizeSafeUrl(String(content.value.imageUrl || content.value.bannerUrl || ''), { allowRelative: true })
+))
 
 function handleActionClick(href: string) {
   if (href.startsWith('mailto:')) {
@@ -52,8 +71,10 @@ function handleActionClick(href: string) {
         <div class="n1-hero__actions">
           <template v-if="ctaLabel">
             <a
-              v-if="ctaHref.startsWith('http') || ctaHref.startsWith('mailto:') || ctaHref.startsWith('#')"
+              v-if="ctaHref.startsWith('http') || ctaHref.startsWith('mailto:') || ctaHref.startsWith('tel:') || ctaHref.startsWith('#')"
               :href="ctaHref"
+              :target="ctaHref.startsWith('http') ? '_blank' : undefined"
+              :rel="ctaHref.startsWith('http') ? 'noopener noreferrer' : undefined"
               class="n1-btn n1-btn--primary"
               @click="handleActionClick(ctaHref)"
             >
@@ -66,8 +87,10 @@ function handleActionClick(href: string) {
 
           <template v-if="secondaryLabel">
             <a
-              v-if="secondaryHref.startsWith('http') || secondaryHref.startsWith('mailto:') || secondaryHref.startsWith('#')"
+              v-if="secondaryHref.startsWith('http') || secondaryHref.startsWith('mailto:') || secondaryHref.startsWith('tel:') || secondaryHref.startsWith('#')"
               :href="secondaryHref"
+              :target="secondaryHref.startsWith('http') ? '_blank' : undefined"
+              :rel="secondaryHref.startsWith('http') ? 'noopener noreferrer' : undefined"
               class="n1-btn n1-btn--outline"
               @click="handleActionClick(secondaryHref)"
             >

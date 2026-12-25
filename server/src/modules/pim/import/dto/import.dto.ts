@@ -14,6 +14,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  MaxLength,
 } from 'class-validator'
 
 import { PageParamDto } from '../../../../common/dto/page.dto'
@@ -194,6 +195,12 @@ export class ImportRowPageDto extends PageParamDto {
   @IsInt({ message: '执行结果状态必须为整数' })
   @IsIn([0, 1, 2], { message: '执行结果状态只能为 0、1 或 2' })
   resultStatus?: number
+
+  @ApiPropertyOptional({ description: '按 SKU 编码模糊检索' })
+  @IsOptional()
+  @IsString({ message: '检索关键词必须为字符串' })
+  @MaxLength(100, { message: '检索关键词长度不能超过 100' })
+  keyword?: string
 }
 
 export class ImportCommitDto {

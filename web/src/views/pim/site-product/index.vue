@@ -54,7 +54,7 @@
         </el-form-item>
         <el-form-item>
           <el-button
-            v-hasPermi="'pim:product:create'"
+            v-if="canOpenWizard"
             type="primary"
             @click="openWizardForCurrentSite"
           >
@@ -75,7 +75,13 @@
     <el-card class="table-card">
       <N1Table :columns="columns" :data="tableData" :loading="loading">
         <template #productName="{ row }">
-          {{ formatI18nText(row.overrideTitleI18n) !== '-' ? formatI18nText(row.overrideTitleI18n) : formatI18nText(row.productNameI18n) }}
+          {{
+            formatI18nText(row.resolvedTitleI18n) !== '-'
+              ? formatI18nText(row.resolvedTitleI18n)
+              : formatI18nText(row.overrideTitleI18n) !== '-'
+                ? formatI18nText(row.overrideTitleI18n)
+                : formatI18nText(row.productNameI18n)
+          }}
         </template>
         <template #isPublished="{ row }">
           <el-tag :type="row.isPublished ? 'success' : 'info'" size="small">
@@ -125,7 +131,7 @@
 
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import type { CmsSiteVO } from '@/api/cms/site'
@@ -135,6 +141,7 @@ import type { PimSiteProductVO } from '@/api/pim/site-product'
 import { getSiteProductPageApi, updateSiteProductApi } from '@/api/pim/site-product'
 import N1Table from '@/components/N1Table/index.vue'
 import type { N1TableColumn } from '@/components/N1Table/types'
+import { useAuthStore } from '@/stores/auth'
 import { dateTimeFormatter } from '@/utils/format'
 import SiteProductAssignDialog from '@/views/pim/site-product/components/SiteProductAssignDialog.vue'
 import SiteProductOverrideDialog from '@/views/pim/site-product/components/SiteProductOverrideDialog.vue'
@@ -143,7 +150,7 @@ defineOptions({ name: 'PimSiteProduct' })
 
 const columns: N1TableColumn[] = [
   { field: 'spuCode', title: 'SPU 编码', minWidth: 130 },
-  { field: 'productNameI18n', title: '站点展示名称', minWidth: 200, slot: 'productName' },
+  { field: 'resolvedTitleI18n', title: '站点展示名称', minWidth: 200, slot: 'productName' },
   { field: 'siteSlug', title: '站内 Slug', minWidth: 150 },
   { field: 'sort', title: '排序', width: 80, align: 'center' },
   { field: 'isPublished', title: '状态', width: 90, slot: 'isPublished' },
@@ -167,6 +174,11 @@ const queryParam = reactive({
 const overrideDialogRef = ref<InstanceType<typeof SiteProductOverrideDialog>>()
 const assignDialogRef = ref<InstanceType<typeof SiteProductAssignDialog>>()
 const router = useRouter()
+const authStore = useAuthStore()
+
+const canOpenWizard = computed(
+  () => authStore.hasPermission('pim:product:create') && authStore.hasPermission('pim:sku:create'),
+)
 
 function openWizardForCurrentSite(): void {
   void router.push({

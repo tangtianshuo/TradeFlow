@@ -39,32 +39,55 @@ export interface CmsTemplateUpdateData {
   status?: number
 }
 
+export interface CmsTemplateBlockRefVO {
+  pageSlug: string
+  blockKey: string
+  blockType: string
+}
+
 export interface CmsTemplateImpactSiteVO {
   siteId: string
   siteCode: string
   siteName: string
   syncedTemplateVersion: number
   latestTemplateVersion: number
-  overriddenBlocksCount: number
-  syncableBlocksCount: number
-  affectedPages: string[]
+  needsSync: boolean
+  themeOverridden: boolean
+  overriddenBlocks: CmsTemplateBlockRefVO[]
+  syncableBlocks: CmsTemplateBlockRefVO[]
+  missingPages: string[]
+  missingBlocks: CmsTemplateBlockRefVO[]
 }
 
 export interface CmsTemplateImpactPreviewVO {
   templateId: string
+  templateCode: string
   templateVersion: number
+  affectedSiteCount: number
   sites: CmsTemplateImpactSiteVO[]
 }
 
 export interface CmsTemplateSyncSitesData {
   siteIds: string[]
-  forceOverwrite?: boolean
+  forceOverride?: boolean
+}
+
+export interface CmsTemplateSyncSiteDetailVO {
+  siteId: string
+  siteCode: string
+  addedPages: number
+  addedBlocks: number
+  updatedBlocks: number
+  skippedOverriddenBlocks: number
+  themeUpdated: boolean
 }
 
 export interface CmsTemplateSyncResultVO {
-  syncedSiteIds: string[]
-  skippedCount: number
-  updatedBlocksCount: number
+  templateId: string
+  templateVersion: number
+  forceOverride: boolean
+  syncedSiteCount: number
+  details: CmsTemplateSyncSiteDetailVO[]
 }
 
 /** 产品集合选品模式：1=静态选品，2=规则筛选 */

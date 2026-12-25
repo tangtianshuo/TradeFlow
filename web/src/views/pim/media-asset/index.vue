@@ -153,14 +153,14 @@
             drag
             multiple
             :auto-upload="false"
-            accept=".jpg,.jpeg,.png,.webp,.gif,.svg,.pdf"
+            accept=".jpg,.jpeg,.png,.webp,.gif,.pdf"
             :file-list="pendingFiles"
             :on-change="handleFileListChange"
             :on-remove="handleFileListChange"
             style="width: 100%"
           >
             <div class="upload-drop-hint">
-              将图片（JPG / PNG / WebP / SVG）或 PDF 拖拽到此处，或 <em>点击选择文件</em>
+              将图片（JPG / PNG / WebP / GIF）或 PDF 拖拽到此处，或 <em>点击选择文件</em>
             </div>
             <template #tip>
               <div class="el-upload__tip">
@@ -384,7 +384,10 @@ async function handleCreate(): Promise<void> {
 }
 
 onMounted(async () => {
-  const res = await getSitePageApi({ pageNo: 1, pageSize: 100 })
+  const res = await getSitePageApi({ pageNo: 1, pageSize: 100 }).catch(() => ({
+    list: [],
+    total: 0,
+  }))
   sites.value = res.list
   await loadAssets()
 })
@@ -410,7 +413,7 @@ onMounted(async () => {
   height: 48px;
   object-fit: cover;
   border-radius: 4px;
-  border: 1px solid var(--el-border-color-lighter);
+  border: 1px solid var(--n1-border);
 }
 
 .pagination-wrap {
@@ -422,21 +425,21 @@ onMounted(async () => {
 .form-tip {
   margin-left: 10px;
   font-size: 12px;
-  color: var(--el-text-color-secondary);
+  color: var(--n1-text-2);
 }
 
 .upload-drop-hint {
   padding: 16px 0;
-  color: var(--el-text-color-regular);
+  color: var(--n1-text-1);
 }
 
 .upload-drop-hint em {
-  color: var(--el-color-primary);
+  color: var(--n1-color-primary);
   font-style: normal;
 }
 
 .muted-text {
   font-size: 12px;
-  color: var(--el-text-color-placeholder);
+  color: var(--n1-text-3);
 }
 </style>

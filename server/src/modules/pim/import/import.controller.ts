@@ -19,6 +19,7 @@ import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger'
 
 import { OperateLog } from '../../../common/decorators/operate-log.decorator'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
+import { SkipSignature } from '../../../common/signature/decorators/skip-signature.decorator'
 import { RequirePermissions } from '../../system/permissions'
 import { PIM_PERMISSION_CODES } from '../permissions'
 import { ImportCommitDto, ImportPrecheckDto, ImportRowPageDto } from './dto/import.dto'
@@ -31,6 +32,8 @@ import type {
 } from './dto/import.dto'
 import { PimImportService } from './import.service'
 
+const MAX_IMPORT_UPLOAD_BYTES = 10 * 1024 * 1024
+
 @ApiTags('商品中心-批量导入')
 @Controller('pim/imports')
 export class PimImportController {
@@ -39,8 +42,9 @@ export class PimImportController {
   @ApiOperation({ summary: '上传 CSV/XLSX 解析表头与前 5 行预览' })
   @ApiConsumes('multipart/form-data')
   @OperateLog('商品中心', '解析导入表头')
+  @SkipSignature()
   @RequirePermissions(PIM_PERMISSION_CODES.IMPORT_EXECUTE)
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_IMPORT_UPLOAD_BYTES } }))
   @Post('parse-headers')
   async parseHeaders(@UploadedFileDecorator() file?: UploadedFile): Promise<ImportParseHeadersVo> {
     return this.importService.parseHeaders(file)
@@ -49,8 +53,9 @@ export class PimImportController {
   @ApiOperation({ summary: '提交列映射执行预检' })
   @ApiConsumes('multipart/form-data')
   @OperateLog('商品中心', '执行导入预检')
+  @SkipSignature()
   @RequirePermissions(PIM_PERMISSION_CODES.IMPORT_EXECUTE)
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_IMPORT_UPLOAD_BYTES } }))
   @Post('precheck')
   async precheck(
     @UploadedFileDecorator() file: UploadedFile | undefined,

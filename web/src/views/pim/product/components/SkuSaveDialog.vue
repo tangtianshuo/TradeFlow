@@ -433,7 +433,7 @@ async function handleSubmit(): Promise<void> {
       moq: form.moq,
       referencePrice: form.referencePrice ?? null,
       currency: form.currency.trim() || 'USD',
-      hsCode: form.hsCode.trim() || undefined,
+      hsCode: form.hsCode.trim() || null,
       specs: parsedSpecs,
       images,
       status: form.status,

@@ -241,12 +241,15 @@ async function handleSubmitBatch(): Promise<void> {
     ElMessage.warning('请选择站点模板')
     return
   }
+  const effectiveLocales = form.locales.length > 0 ? form.locales : ['en']
+  const defaultLocale = effectiveLocales[0] || 'en'
   const cleanSites = form.sites
     .filter(s => s.siteCode.trim() && s.primaryHost.trim())
     .map(s => ({
       siteCode: s.siteCode.trim(),
       siteName: s.siteName?.trim() || s.siteCode.trim(),
       primaryHost: normalizeDomainHost(s.primaryHost),
+      defaultLocale,
     }))
   if (cleanSites.length === 0) {
     ElMessage.warning('请至少填写 1 个完整的站点编码与主域名')
@@ -258,8 +261,7 @@ async function handleSubmitBatch(): Promise<void> {
       clientBatchKey: form.clientBatchKey.trim() || generateClientBatchKey(),
       templateId: form.templateId,
       collectionId: form.collectionId,
-      locales: form.locales.length > 0 ? form.locales : ['en'],
-      defaultLocale: form.locales[0] || 'en',
+      locales: effectiveLocales,
       sites: cleanSites,
     })
     batchResult.value = result
