@@ -2,13 +2,13 @@
   作者: Void
   创建: 2026-12-11
 
-  描述: 产品主档（SPU）详情与下属 SKU 管理抽屉：支持新增 SKU、编辑 SKU、改码、启停与查看版本历史
+  描述: 产品主档（SPU）详情、动态技术参数概览与下属 SKU 管理抽屉
 -->
 <template>
   <el-drawer
     v-model="visible"
-    :title="`产品详情 — ${product?.spuCode ?? ''}`"
-    size="820px"
+    :title="`产品详情与规格 — ${product?.spuCode ?? ''}`"
+    size="880px"
   >
     <div v-loading="loading" class="detail-drawer-body">
       <el-descriptions
@@ -23,21 +23,86 @@
         <el-descriptions-item label="品牌 / 系列">
           {{ product.brandName || '-' }}
         </el-descriptions-item>
+        <el-descriptions-item label="产品型号 / 厂商编码">
+          {{ [product.model, product.manufacturerModel].filter(Boolean).join(' / ') || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="主材质（筛选联动）">
+          {{ product.material || '-' }}
+        </el-descriptions-item>
         <el-descriptions-item label="中文名称">
           {{ product.nameI18n?.['zh-CN'] || '-' }}
         </el-descriptions-item>
         <el-descriptions-item label="英文名称">
           {{ product.nameI18n?.en || '-' }}
         </el-descriptions-item>
+        <el-descriptions-item label="应用场景">
+          <template v-if="product.applications?.length">
+            <el-tag
+              v-for="app in product.applications"
+              :key="app"
+              size="small"
+              type="info"
+              class="app-tag"
+            >
+              {{ app }}
+            </el-tag>
+          </template>
+          <span v-else>-</span>
+        </el-descriptions-item>
         <el-descriptions-item label="状态">
           <el-tag :type="getPimItemStatusMeta(product.status).tagType" size="small">
             {{ getPimItemStatusMeta(product.status).label }}
           </el-tag>
         </el-descriptions-item>
-        <el-descriptions-item label="类目">
-          {{ product.categoryName || product.categoryId || '-' }}
-        </el-descriptions-item>
       </el-descriptions>
+
+      <el-collapse v-if="product && (product.parameters?.length || product.featuresI18n?.length)">
+        <el-collapse-item
+          v-if="product.parameters?.length"
+          :title="`产品级技术参数表（共 ${product.parameters.length} 项，前 2 项展示在商品卡片）`"
+          name="params"
+        >
+          <el-table :data="product.parameters" border size="small">
+            <el-table-column label="#" width="78">
+              <template #default="{ $index }">
+                <span>#{{ $index + 1 }}</span>
+                <el-tag v-if="$index < 2" size="small" type="success" style="margin-left: 4px">
+                  卡
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="参数名 (中 / 英)" min-width="180">
+              <template #default="{ row }">
+                {{ row.name?.['zh-CN'] || '-' }} / {{ row.name?.en || '-' }}
+              </template>
+            </el-table-column>
+            <el-table-column label="参数值 (中 / 英)" min-width="200">
+              <template #default="{ row }">
+                {{ row.value?.['zh-CN'] || row.value?.en || '-' }}
+                <span v-if="row.value?.en && row.value?.['zh-CN'] && row.value.en !== row.value['zh-CN']">
+                  ({{ row.value.en }})
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="unit" label="单位" width="80" />
+          </el-table>
+        </el-collapse-item>
+
+        <el-collapse-item
+          v-if="product.featuresI18n?.length"
+          :title="`首屏核心卖点清单（共 ${product.featuresI18n.length} 条）`"
+          name="features"
+        >
+          <ul class="feature-preview-list">
+            <li v-for="(feat, idx) in product.featuresI18n" :key="idx">
+              <div>{{ feat['zh-CN'] || '-' }}</div>
+              <div class="feature-en-sub">
+                {{ feat.en || '-' }}
+              </div>
+            </li>
+          </ul>
+        </el-collapse-item>
+      </el-collapse>
 
       <div class="sku-toolbar">
         <span class="sku-section-title">下属 SKU 列表（{{ product?.skus?.length ?? 0 }}）</span>
@@ -60,6 +125,9 @@
       >
         <template #name="{ row }">
           {{ formatI18nText(row.nameI18n) }}
+        </template>
+        <template #specsSummary="{ row }">
+          {{ formatSkuSpecsSummary(row.specs) }}
         </template>
         <template #price="{ row }">
           {{ formatReferencePrice(row.referencePrice, row.currency) }}
@@ -122,6 +190,7 @@ import type { PimProductVO, PimSkuVO } from '@/api/pim/product'
 import {
   PIM_ITEM_STATUS,
   formatReferencePrice,
+  formatSkuSpecsSummary,
   getPimItemStatusMeta,
   getProductDetailApi,
   updateSkuStatusApi,
@@ -138,14 +207,15 @@ const emit = defineEmits<{
 }>()
 
 const columns: N1TableColumn[] = [
-  { field: 'skuCode', title: 'SKU 编码', minWidth: 140 },
-  { field: 'nameI18n', title: '规格名称', minWidth: 150, slot: 'name' },
-  { field: 'unit', title: '单位', width: 70 },
-  { field: 'moq', title: 'MOQ', width: 70 },
-  { field: 'referencePrice', title: '参考价', minWidth: 110, slot: 'price' },
-  { field: 'currentVersionNo', title: '版本', width: 70, slot: 'version' },
-  { field: 'status', title: '状态', width: 85, slot: 'status' },
-  { field: 'action', title: '操作', width: 220, fixed: 'right', slot: 'action' },
+  { field: 'skuCode', title: 'SKU 编码', minWidth: 135 },
+  { field: 'nameI18n', title: '规格名称', minWidth: 135, slot: 'name' },
+  { field: 'specs', title: '变体属性', minWidth: 170, slot: 'specsSummary' },
+  { field: 'unit', title: '单位', width: 65 },
+  { field: 'moq', title: 'MOQ', width: 65 },
+  { field: 'referencePrice', title: '参考价', minWidth: 105, slot: 'price' },
+  { field: 'currentVersionNo', title: '版本', width: 65, slot: 'version' },
+  { field: 'status', title: '状态', width: 78, slot: 'status' },
+  { field: 'action', title: '操作', width: 215, fixed: 'right', slot: 'action' },
 ]
 
 const visible = ref(false)
@@ -188,6 +258,24 @@ defineExpose({ open, reload })
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.app-tag {
+  margin-right: 6px;
+  margin-bottom: 4px;
+}
+
+.feature-preview-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.feature-en-sub {
+  font-size: 12px;
+  color: var(--n1-text-2);
 }
 
 .sku-toolbar {

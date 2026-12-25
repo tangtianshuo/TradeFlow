@@ -6,7 +6,7 @@
  */
 import { Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import { Not } from 'typeorm'
+import { In, Not } from 'typeorm'
 import type { Repository } from 'typeorm'
 
 import { businessError } from '../../../common/exceptions/business-error'
@@ -16,6 +16,7 @@ import { PimProductEntity } from '../entities/pim-product.entity'
 import { PimSkuEntity } from '../entities/pim-sku.entity'
 import { PimErrorCode } from '../error-codes'
 import { PIM_PRODUCT_STATUS } from '../pim.constants'
+import type { I18nText, ProductParameterItem } from '../pim.constants'
 import type {
   ProductCreateDto,
   ProductDetailVo,
@@ -45,7 +46,7 @@ export class PimProductService {
     const keyword = dto.keyword?.trim()
     if (keyword) {
       qb.andWhere(
-        '(product.spuCode ILIKE :kw OR product.brandName ILIKE :kw OR "product"."name_i18n"::text ILIKE :kw)',
+        '(product.spuCode ILIKE :kw OR product.brandName ILIKE :kw OR product.model ILIKE :kw OR product.manufacturerModel ILIKE :kw OR product.material ILIKE :kw OR "product"."name_i18n"::text ILIKE :kw)',
         { kw: `%${keyword}%` },
       )
     }
@@ -61,7 +62,12 @@ export class PimProductService {
       .take(dto.pageSize)
       .getManyAndCount()
 
-    return { list: list.map(item => this.toVo(item)), total }
+    const skuCountMap = await this.loadSkuCountMap(list.map(item => item.id))
+
+    return {
+      list: list.map(item => this.toVo(item, skuCountMap.get(item.id) ?? 0)),
+      total,
+    }
   }
 
   /** 产品详情（附下属 SKU 列表） */
@@ -72,7 +78,7 @@ export class PimProductService {
       order: { createTime: 'ASC', skuCode: 'ASC' },
     })
     return {
-      ...this.toVo(product),
+      ...this.toVo(product, skus.length),
       skus: skus.map(sku => this.toSkuVo(sku)),
     }
   }
@@ -90,8 +96,14 @@ export class PimProductService {
         nameI18n: dto.nameI18n,
         summaryI18n: dto.summaryI18n ?? {},
         descriptionI18n: dto.descriptionI18n ?? {},
-        brandName: dto.brandName?.trim() ?? null,
-        coverImageKey: dto.coverImageKey?.trim() ?? null,
+        brandName: this.trimOrNull(dto.brandName),
+        model: this.trimOrNull(dto.model),
+        manufacturerModel: this.trimOrNull(dto.manufacturerModel),
+        material: this.trimOrNull(dto.material),
+        featuresI18n: this.normalizeFeatures(dto.featuresI18n),
+        applications: this.normalizeApplications(dto.applications),
+        parameters: this.normalizeParameters(dto.parameters),
+        coverImageKey: this.trimOrNull(dto.coverImageKey),
         status: dto.status ?? PIM_PRODUCT_STATUS.DRAFT,
       }),
     )
@@ -101,21 +113,40 @@ export class PimProductService {
   /** 编辑产品主档 */
   async update(id: string, dto: ProductUpdateDto): Promise<void> {
     const product = await this.getExistsProduct(id)
-    const spuCode = dto.spuCode.trim()
-    await this.validateSpuCodeAvailable(spuCode, product.id)
+    if (dto.spuCode !== undefined) {
+      const spuCode = dto.spuCode.trim()
+      if (spuCode) {
+        await this.validateSpuCodeAvailable(spuCode, product.id)
+        product.spuCode = spuCode
+      }
+    }
 
     const targetCategoryId = dto.categoryId === undefined ? product.categoryId : dto.categoryId
     await this.validateCategoryExists(targetCategoryId)
 
-    product.spuCode = spuCode
     product.categoryId = targetCategoryId ?? null
-    product.nameI18n = dto.nameI18n
-    product.summaryI18n = dto.summaryI18n ?? product.summaryI18n
-    product.descriptionI18n = dto.descriptionI18n ?? product.descriptionI18n
+    if (dto.nameI18n !== undefined)
+      product.nameI18n = dto.nameI18n
+    if (dto.summaryI18n !== undefined)
+      product.summaryI18n = dto.summaryI18n
+    if (dto.descriptionI18n !== undefined)
+      product.descriptionI18n = dto.descriptionI18n
     if (dto.brandName !== undefined)
-      product.brandName = dto.brandName?.trim() ?? null
+      product.brandName = this.trimOrNull(dto.brandName)
+    if (dto.model !== undefined)
+      product.model = this.trimOrNull(dto.model)
+    if (dto.manufacturerModel !== undefined)
+      product.manufacturerModel = this.trimOrNull(dto.manufacturerModel)
+    if (dto.material !== undefined)
+      product.material = this.trimOrNull(dto.material)
+    if (dto.featuresI18n !== undefined)
+      product.featuresI18n = this.normalizeFeatures(dto.featuresI18n)
+    if (dto.applications !== undefined)
+      product.applications = this.normalizeApplications(dto.applications)
+    if (dto.parameters !== undefined)
+      product.parameters = this.normalizeParameters(dto.parameters)
     if (dto.coverImageKey !== undefined)
-      product.coverImageKey = dto.coverImageKey?.trim() ?? null
+      product.coverImageKey = this.trimOrNull(dto.coverImageKey)
     if (dto.status !== undefined)
       product.status = dto.status
 
@@ -136,6 +167,75 @@ export class PimProductService {
       })
     }
     return product
+  }
+
+  private trimOrNull(val: string | null | undefined): string | null {
+    if (typeof val !== 'string')
+      return null
+    const trimmed = val.trim()
+    return trimmed.length > 0 ? trimmed : null
+  }
+
+  private normalizeI18nMap(raw: Record<string, unknown> | null | undefined): I18nText {
+    if (!raw || typeof raw !== 'object')
+      return {}
+    const out: I18nText = {}
+    for (const [k, v] of Object.entries(raw)) {
+      if (typeof v === 'string') {
+        const trimmed = v.trim()
+        if (trimmed)
+          out[k.trim()] = trimmed
+      }
+    }
+    return out
+  }
+
+  private normalizeFeatures(raw: I18nText[] | undefined): I18nText[] {
+    if (!Array.isArray(raw))
+      return []
+    return raw
+      .map(item => this.normalizeI18nMap(item))
+      .filter(item => Object.keys(item).length > 0)
+  }
+
+  private normalizeApplications(raw: string[] | undefined): string[] {
+    if (!Array.isArray(raw))
+      return []
+    return [...new Set(raw.map(item => (typeof item === 'string' ? item.trim() : '')).filter(Boolean))]
+  }
+
+  private normalizeParameters(raw: ProductParameterItem[] | undefined): ProductParameterItem[] {
+    if (!Array.isArray(raw))
+      return []
+    const result: ProductParameterItem[] = []
+    for (const row of raw) {
+      if (!row || typeof row !== 'object')
+        continue
+      const name = this.normalizeI18nMap(row.name)
+      const value = this.normalizeI18nMap(row.value)
+      const unit = typeof row.unit === 'string' ? row.unit.trim() : ''
+      if (Object.keys(name).length === 0 && Object.keys(value).length === 0)
+        continue
+      result.push({
+        name,
+        value,
+        ...(unit ? { unit } : {}),
+      })
+    }
+    return result
+  }
+
+  private async loadSkuCountMap(productIds: string[]): Promise<Map<string, number>> {
+    const map = new Map<string, number>()
+    if (productIds.length === 0)
+      return map
+    const skus = await this.skuRepository.find({
+      select: ['id', 'productId'],
+      where: { productId: In(productIds) },
+    })
+    for (const sku of skus)
+      map.set(sku.productId, (map.get(sku.productId) ?? 0) + 1)
+    return map
   }
 
   private async validateSpuCodeAvailable(spuCode: string, excludeId?: string): Promise<void> {
@@ -160,7 +260,7 @@ export class PimProductService {
     }
   }
 
-  private toVo(product: PimProductEntity): ProductVo {
+  private toVo(product: PimProductEntity, skuCount?: number): ProductVo {
     return {
       id: product.id,
       spuCode: product.spuCode,
@@ -169,7 +269,14 @@ export class PimProductService {
       summaryI18n: product.summaryI18n ?? {},
       descriptionI18n: product.descriptionI18n ?? {},
       brandName: product.brandName,
+      model: product.model ?? null,
+      manufacturerModel: product.manufacturerModel ?? null,
+      material: product.material ?? null,
+      featuresI18n: product.featuresI18n ?? [],
+      applications: product.applications ?? [],
+      parameters: product.parameters ?? [],
       coverImageKey: product.coverImageKey,
+      ...(skuCount !== undefined ? { skuCount } : {}),
       status: product.status,
       createTime: product.createTime,
       updateTime: product.updateTime,

@@ -227,6 +227,11 @@ export class SiteUpdateDto {
   @MaxLength(120, { message: '站点名称不能超过 120 个字符' })
   name?: string
 
+  @ApiPropertyOptional({ description: '源模板 ID' })
+  @IsOptional()
+  @IsUUID('all', { message: '模板 ID 格式不正确' })
+  templateId?: string | null
+
   @ApiPropertyOptional({ description: '默认产品集合 ID' })
   @IsOptional()
   @IsUUID('all', { message: '产品集合 ID 格式不正确' })

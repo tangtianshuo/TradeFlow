@@ -358,6 +358,8 @@ export class CmsSiteService {
 
     if (dto.name !== undefined)
       site.name = dto.name.trim()
+    if (dto.templateId !== undefined)
+      site.templateId = dto.templateId
     if (dto.defaultCollectionId !== undefined)
       site.defaultCollectionId = dto.defaultCollectionId
     if (dto.locales !== undefined) {
@@ -374,17 +376,17 @@ export class CmsSiteService {
       }
     }
     if (dto.themeConfig !== undefined)
-      site.themeConfig = dto.themeConfig
+      site.themeConfig = { ...(site.themeConfig ?? {}), ...dto.themeConfig }
     if (dto.contactConfig !== undefined)
-      site.contactConfig = dto.contactConfig
+      site.contactConfig = { ...(site.contactConfig ?? {}), ...dto.contactConfig }
     if (dto.navigationI18n !== undefined)
-      site.navigationI18n = dto.navigationI18n
+      site.navigationI18n = { ...(site.navigationI18n ?? {}), ...dto.navigationI18n }
     if (dto.seoDefaultsI18n !== undefined)
-      site.seoDefaultsI18n = dto.seoDefaultsI18n
+      site.seoDefaultsI18n = { ...(site.seoDefaultsI18n ?? {}), ...dto.seoDefaultsI18n }
     if (dto.urlLocaleMode !== undefined)
       site.urlLocaleMode = dto.urlLocaleMode
     if (dto.siteConfig !== undefined)
-      site.siteConfig = dto.siteConfig
+      site.siteConfig = { ...(site.siteConfig ?? {}), ...dto.siteConfig }
 
     const saved = await this.siteRepository.save(site)
     const domains = await this.domainRepository.find({

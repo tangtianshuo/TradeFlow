@@ -192,6 +192,19 @@ export interface CmsSiteDomainVO {
   createTime: number
 }
 
+export interface CmsSiteHeroSlideConfig {
+  enabled: boolean
+  imageUrl: string | null
+  imageFilename?: string | null
+  imageWidth?: number | null
+  imageHeight?: number | null
+  imageAltI18n?: Record<string, string>
+  categorySlug?: string | null
+  categoryNameI18n?: Record<string, string>
+  titleI18n: Record<string, string>
+  descriptionI18n: Record<string, string>
+}
+
 export interface CmsSiteVO {
   id: string
   code: string
@@ -205,6 +218,7 @@ export interface CmsSiteVO {
   siteConfig?: {
     trustedDomains?: string[]
     autoReceipt?: boolean
+    heroSlides?: CmsSiteHeroSlideConfig[]
     shopConfig?: { enabled?: boolean; label?: string; url?: string }
     oemConfig?: { label?: string; details?: string }
     [key: string]: unknown

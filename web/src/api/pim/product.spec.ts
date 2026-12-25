@@ -15,10 +15,13 @@ import {
 } from '@/api/pim/import'
 import {
   PIM_ITEM_STATUS,
+  buildSkuSpecsPayload,
   formatReferencePrice,
+  formatSkuSpecsSummary,
   getPimItemStatusMeta,
   getSkuVersionsApi,
   isSkuSelectableForSite,
+  parseSkuSpecRows,
   renameSkuCodeApi,
 } from '@/api/pim/product'
 import { batchAssignSiteProductsApi } from '@/api/pim/site-product'
@@ -116,5 +119,46 @@ describe('PIM 商品中心业务规则与工具函数', () => {
       'POST /pim/media-tasks/media-1/retry',
       'POST /pim/site-products/batch-assign',
     ])
+  })
+
+  it('SKU 变体规格可视化解析与序列化应同步维护平铺键值与双语 _parameters 且保留额外元数据', () => {
+    const legacySpecs = {
+      Color: 'Green',
+      'Cap material': 'Silicone',
+      customMeta: { cartonQty: 24 },
+      _parameters: [
+        { labelI18n: { en: 'Color', 'zh-CN': '颜色' }, value: 'Green', unit: '' },
+        { labelI18n: { en: 'Cap material', 'zh-CN': '杯盖材质' }, value: 'Silicone', unit: '' },
+      ],
+    }
+
+    const parsed = parseSkuSpecRows(legacySpecs)
+    expect(parsed.rows).toEqual([
+      { labelEn: 'Color', labelZh: '颜色', value: 'Green', unit: '' },
+      { labelEn: 'Cap material', labelZh: '杯盖材质', value: 'Silicone', unit: '' },
+    ])
+    expect(parsed.extraFields).toEqual({ customMeta: { cartonQty: 24 } })
+    expect(formatSkuSpecsSummary(legacySpecs, 'zh-CN')).toBe('颜色: Green · 杯盖材质: Silicone')
+
+    const rebuilt = buildSkuSpecsPayload(
+      [
+        ...parsed.rows,
+        { labelEn: 'Capacity', labelZh: '容量', value: '450', unit: 'mL' },
+        { labelEn: '  ', labelZh: '', value: '', unit: '' },
+      ],
+      parsed.extraFields,
+    )
+
+    expect(rebuilt).toEqual({
+      customMeta: { cartonQty: 24 },
+      Color: 'Green',
+      'Cap material': 'Silicone',
+      Capacity: '450',
+      _parameters: [
+        { labelI18n: { en: 'Color', 'zh-CN': '颜色' }, value: 'Green', unit: '' },
+        { labelI18n: { en: 'Cap material', 'zh-CN': '杯盖材质' }, value: 'Silicone', unit: '' },
+        { labelI18n: { en: 'Capacity', 'zh-CN': '容量' }, value: '450', unit: 'mL' },
+      ],
+    })
   })
 })

@@ -13,7 +13,7 @@
             <el-form-item label="关键词">
               <el-input
                 v-model="productQuery.keyword"
-                placeholder="SPU 编码 / 中英文名称"
+                placeholder="SPU 编码 / 名称 / 型号 / 材质"
                 clearable
                 @keyup.enter="handleProductQuery"
               />
@@ -119,6 +119,15 @@
         <template #nameEn="{ row }">
           {{ row.nameI18n?.en || '-' }}
         </template>
+        <template #specOverview="{ row }">
+          <span>{{ [row.material, row.manufacturerModel || row.model].filter(Boolean).join(' · ') || '-' }}</span>
+        </template>
+        <template #paramCount="{ row }">
+          <el-tag v-if="row.parameters?.length" size="small" type="info">
+            {{ row.parameters.length }} 项
+          </el-tag>
+          <span v-else>-</span>
+        </template>
         <template #status="{ row }">
           <el-tag :type="getPimItemStatusMeta(row.status).tagType" size="small">
             {{ getPimItemStatusMeta(row.status).label }}
@@ -193,6 +202,9 @@
         </template>
         <template #name="{ row }">
           {{ formatI18nText(row.nameI18n) }}
+        </template>
+        <template #skuSpecs="{ row }">
+          {{ formatSkuSpecsSummary(row.specs) }}
         </template>
         <template #price="{ row }">
           {{ formatReferencePrice(row.referencePrice, row.currency) }}
@@ -287,6 +299,7 @@ import {
   PIM_ITEM_STATUS_OPTIONS,
   deleteProductApi,
   formatReferencePrice,
+  formatSkuSpecsSummary,
   getPimItemStatusMeta,
   getProductPageApi,
   getSkuPageApi,
@@ -305,19 +318,21 @@ import SkuVersionDrawer from '@/views/pim/product/components/SkuVersionDrawer.vu
 defineOptions({ name: 'PimProduct' })
 
 const productColumns: N1TableColumn[] = [
-  { field: 'spuCode', title: 'SPU 编码', minWidth: 140 },
-  { field: 'nameZh', title: '中文名称', minWidth: 170, slot: 'nameZh' },
-  { field: 'nameEn', title: '英文名称', minWidth: 180, slot: 'nameEn' },
-  { field: 'brandName', title: '品牌', width: 120 },
-  { field: 'skuCount', title: 'SKU 数', width: 85, align: 'center' },
+  { field: 'spuCode', title: 'SPU 编码', minWidth: 135 },
+  { field: 'nameZh', title: '中文名称', minWidth: 165, slot: 'nameZh' },
+  { field: 'nameEn', title: '英文名称', minWidth: 175, slot: 'nameEn' },
+  { field: 'specOverview', title: '主材质 / 型号', minWidth: 165, slot: 'specOverview' },
+  { field: 'paramCount', title: '技术参数', width: 92, align: 'center', slot: 'paramCount' },
+  { field: 'skuCount', title: 'SKU 数', width: 80, align: 'center' },
   { field: 'status', title: '状态', width: 85, slot: 'status' },
-  { field: 'createTime', title: '创建时间', minWidth: 165, formatter: dateTimeFormatter },
+  { field: 'createTime', title: '创建时间', minWidth: 160, formatter: dateTimeFormatter },
   { field: 'action', title: '操作', width: 270, fixed: 'right', slot: 'action' },
 ]
 
 const skuColumns: N1TableColumn[] = [
-  { field: 'skuCode', title: 'SKU 编码（含别名命中）', minWidth: 220, slot: 'skuCode' },
-  { field: 'nameI18n', title: '规格名称', minWidth: 170, slot: 'name' },
+  { field: 'skuCode', title: 'SKU 编码（含别名命中）', minWidth: 200, slot: 'skuCode' },
+  { field: 'nameI18n', title: '规格名称', minWidth: 150, slot: 'name' },
+  { field: 'specs', title: '变体属性', minWidth: 180, slot: 'skuSpecs' },
   { field: 'unit', title: '单位', width: 70 },
   { field: 'moq', title: 'MOQ', width: 70 },
   { field: 'referencePrice', title: '参考价', minWidth: 115, slot: 'price' },

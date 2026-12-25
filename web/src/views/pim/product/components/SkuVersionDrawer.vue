@@ -67,6 +67,9 @@
           <el-descriptions-item label="变更备注">
             {{ activeSnapshot.changeNote || '-' }}
           </el-descriptions-item>
+          <el-descriptions-item label="变体规格可读摘要" :span="2">
+            {{ formatSkuSpecsSummary(activeSnapshot.specSnapshot) }}
+          </el-descriptions-item>
           <el-descriptions-item label="规格快照 JSON" :span="2">
             <pre class="json-block">{{ JSON.stringify(activeSnapshot.specSnapshot, null, 2) }}</pre>
           </el-descriptions-item>
@@ -85,6 +88,7 @@ import { ref } from 'vue'
 import type { PimSkuVO, PimSkuVersionVO } from '@/api/pim/product'
 import {
   formatReferencePrice,
+  formatSkuSpecsSummary,
   getSkuVersionDetailApi,
   getSkuVersionsApi,
 } from '@/api/pim/product'

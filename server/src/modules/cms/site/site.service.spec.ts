@@ -188,4 +188,56 @@ describe('CmsSiteService', () => {
       }),
     )
   })
+
+  it('更新站点局部 siteConfig 时应非破坏性保留原有的 heroSlides 与品牌扩展文案', async () => {
+    siteRepo.findOne.mockResolvedValueOnce({
+      id: 'site-1',
+      code: 'poenyhome',
+      name: 'Poenyhome',
+      locales: ['en', 'zh-CN'],
+      defaultLocale: 'en',
+      siteConfig: {
+        publicBrandNameI18n: { en: 'POENYHOME', 'zh-CN': '宝尼家居' },
+        heroSlides: [
+          {
+            enabled: true,
+            imageUrl: '/media/hero-1.webp',
+            titleI18n: { en: 'Insulated Drinkware', 'zh-CN': '保温器皿' },
+            descriptionI18n: { en: 'OEM/ODM', 'zh-CN': '定制生产' },
+          },
+        ],
+        trustedDomains: ['alibaba.com'],
+      },
+      contactConfig: { email: 'info@poenyhome.com', phone: '+86-512-0000' },
+      themeConfig: {},
+      navigationI18n: {},
+      seoDefaultsI18n: {},
+    } as unknown as CmsSiteEntity)
+
+    const updated = await service.update(
+      'site-1',
+      {
+        siteConfig: {
+          trustedDomains: ['alibaba.com', 'tiktok.com'],
+          autoReceipt: true,
+        },
+        contactConfig: {
+          email: 'sales@poenyhome.com',
+        },
+      },
+      'user-1',
+    )
+
+    expect(updated.siteConfig.trustedDomains).toEqual(['alibaba.com', 'tiktok.com'])
+    expect(updated.siteConfig.autoReceipt).toBe(true)
+    expect(updated.siteConfig.publicBrandNameI18n).toEqual({
+      en: 'POENYHOME',
+      'zh-CN': '宝尼家居',
+    })
+    expect(updated.siteConfig.heroSlides).toHaveLength(1)
+    expect(updated.contactConfig).toEqual({
+      email: 'sales@poenyhome.com',
+      phone: '+86-512-0000',
+    })
+  })
 })
