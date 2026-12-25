@@ -5,9 +5,10 @@
  * 描述: Poenyhome 专属 OEM/ODM 定制说明与定制询盘表单页（/{locale}/oem-odm）
 -->
 <script setup lang="ts">
-import { computed, useAsyncData, useHead } from '#imports'
+import { computed, useAsyncData, useHead, useRoute } from '#imports'
 import BlockRenderer from '~/components/BlockRenderer.vue'
 import InquiryForm from '~/components/InquiryForm.vue'
+import LegacyRouteDispatcher from '~/components/legacy/LegacyRouteDispatcher.vue'
 import {
   useStorefrontApiBase,
   useStorefrontContext,
@@ -16,10 +17,12 @@ import {
 import type { ApiEnvelope, StorefrontPageResponse } from '~/types/storefront'
 import { unwrapApiResponse } from '~/utils/api'
 import { getUiText } from '~/utils/i18n'
+import { isLegacyBrandSite } from '~/utils/legacy/brand-and-catalog'
 import { buildLocalizedCanonicalUrl, buildLocalizedHreflangLinks } from '~/utils/seo'
 
 defineOptions({ name: 'StorefrontLocalizedOemOdmPage' })
 
+const route = useRoute()
 const {
   site,
   locale,
@@ -31,10 +34,13 @@ const {
   resolveLink,
 } = useStorefrontContext()
 
+const localeParam = computed(() => String(route.params.locale || ''))
+const useLegacy = computed(() => isLegacyBrandSite(site.value))
+
 const { data: cmsPage } = await useAsyncData(
   () => `storefront-oem-odm-${site.value?.id}-${locale.value}-${previewToken.value || 'pub'}`,
   async () => {
-    if (!site.value?.id)
+    if (useLegacy.value || !site.value?.id)
       return null
     const apiBase = useStorefrontApiBase()
     const query: Record<string, string> = {
@@ -147,38 +153,43 @@ const pageDescription = computed(() => (
   oemConfig.value?.details || getUiText(locale.value, 'oemOdmSubtitle')
 ))
 
-useHead({
-  title: () => pageTitle.value,
-  meta: () => {
-    const tags: Array<{ name?: string, property?: string, content: string }> = [
-      { name: 'description', content: pageDescription.value },
-      { property: 'og:title', content: pageTitle.value },
-      { property: 'og:description', content: pageDescription.value },
-    ]
-    if (isPreview.value) {
-      tags.push({ name: 'robots', content: 'noindex, nofollow' })
+useHead(() => {
+  if (useLegacy.value)
+    return {}
+  const tags: Array<{ name?: string, property?: string, content: string }> = [
+    { name: 'description', content: pageDescription.value },
+    { property: 'og:title', content: pageTitle.value },
+    { property: 'og:description', content: pageDescription.value },
+  ]
+  if (isPreview.value) {
+    tags.push({ name: 'robots', content: 'noindex, nofollow' })
+  }
+  const links: Array<{ rel: string, href: string, hreflang?: string }> = []
+  if (canonicalUrl.value) {
+    links.push({ rel: 'canonical', href: canonicalUrl.value })
+  }
+  for (const item of hreflangLinks.value) {
+    const href = item.url ?? item.href
+    const hreflang = item.locale ?? item.hreflang
+    if (href && hreflang) {
+      links.push({ rel: 'alternate', hreflang, href })
     }
-    return tags
-  },
-  link: () => {
-    const links: Array<{ rel: string, href: string, hreflang?: string }> = []
-    if (canonicalUrl.value) {
-      links.push({ rel: 'canonical', href: canonicalUrl.value })
-    }
-    for (const item of hreflangLinks.value) {
-      const href = item.url ?? item.href
-      const hreflang = item.locale ?? item.hreflang
-      if (href && hreflang) {
-        links.push({ rel: 'alternate', hreflang, href })
-      }
-    }
-    return links
-  },
+  }
+  return {
+    title: pageTitle.value,
+    meta: tags,
+    link: links,
+  }
 })
 </script>
 
 <template>
-  <main class="n1-container n1-oem">
+  <LegacyRouteDispatcher
+    v-if="useLegacy"
+    :locale-param="localeParam"
+    :segments="['oem-odm']"
+  />
+  <main v-else class="n1-container n1-oem">
     <section class="n1-card n1-oem__hero">
       <span class="n1-badge">OEM / ODM</span>
       <h1 class="n1-oem__title">

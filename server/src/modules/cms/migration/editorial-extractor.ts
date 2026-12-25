@@ -6,7 +6,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import * as ts from 'typescript'
+import type * as TsModule from 'typescript'
 
 import { CMS_PAGE_TYPE } from '../cms.constants'
 import type { LegacyEditorialPageRecord } from './bundle-schema'
@@ -47,6 +47,8 @@ function renderFaqQuestions(questions: RawFaqQuestion[] = [], locale: 'en' | 'zh
 
 /** 将外部 ESM/TS 数据文件安全转译为 CJS 并在隔离作用域中求值，不受外部 package.json "type":"module" 限制 */
 function loadTsDataModule(filePath: string): Record<string, unknown> {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const ts = require('typescript') as typeof TsModule
   const source = readFileSync(filePath, 'utf8')
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: {

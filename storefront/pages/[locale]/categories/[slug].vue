@@ -7,6 +7,7 @@
 <script setup lang="ts">
 import { computed, createError, useAsyncData, useHead, useRoute } from '#imports'
 import InquiryForm from '~/components/InquiryForm.vue'
+import LegacyRouteDispatcher from '~/components/legacy/LegacyRouteDispatcher.vue'
 import { useInquiryCart } from '~/composables/useInquiryCart'
 import {
   useStorefrontApiBase,
@@ -22,6 +23,7 @@ import type {
 import { sanitizeRichTextHtml, storefrontFailure, unwrapApiResponse } from '~/utils/api'
 import { catalogQuery, galleryFor, inquiryItem, productTitleFor } from '~/utils/catalog'
 import { getUiText, pickI18nText } from '~/utils/i18n'
+import { isLegacyBrandSite } from '~/utils/legacy/brand-and-catalog'
 import { buildLocalizedCanonicalUrl, buildLocalizedHreflangLinks } from '~/utils/seo'
 
 defineOptions({ name: 'StorefrontLocalizedCategoryPage' })
@@ -39,12 +41,14 @@ const {
 } = useStorefrontContext()
 const { addItem, hasSku } = useInquiryCart()
 
+const localeParam = computed(() => String(route.params.locale || ''))
 const categorySlug = computed(() => decodeURIComponent(String(route.params.slug || '')).trim())
+const useLegacy = computed(() => isLegacyBrandSite(site.value))
 
 const { data: categoriesData, error: categoriesError } = await useAsyncData(
   () => `storefront-categories-${site.value?.id}-${previewToken.value || 'pub'}`,
   async () => {
-    if (!site.value?.id)
+    if (useLegacy.value || !site.value?.id)
       return [] as StorefrontCategory[]
     const apiBase = useStorefrontApiBase()
     const query: Record<string, string> = { siteId: site.value.id }
@@ -70,7 +74,7 @@ const currentCategory = computed<StorefrontCategory | null>(() => {
   return allCategories.value.find(cat => cat.slug.toLowerCase() === lower) ?? null
 })
 
-if (!currentCategory.value) {
+if (!useLegacy.value && !currentCategory.value) {
   throw createError({ statusCode: 404, statusMessage: 'Category Not Found' })
 }
 
@@ -85,7 +89,7 @@ const siblingCategories = computed<StorefrontCategory[]>(() => (
 const { data: productsData, error: productsError } = await useAsyncData(
   () => `storefront-category-products-${site.value?.id}-${categorySlug.value}-${locale.value}-${previewToken.value || 'pub'}`,
   async () => {
-    if (!site.value?.id)
+    if (useLegacy.value || !site.value?.id)
       return { list: [], total: 0 }
     const apiBase = useStorefrontApiBase()
     const query = catalogQuery(site.value.id, locale.value, 1, 100)
@@ -203,43 +207,50 @@ const hreflangLinks = computed(() => buildLocalizedHreflangLinks({
   usePrefix: isLocalePrefixMode.value,
 }))
 
-useHead({
-  title: () => seoMeta.value?.title || `${categoryName.value} - ${site.value?.name || 'TradeFlow'}`,
-  meta: () => {
-    const tags: Array<{ name?: string, property?: string, content: string }> = []
-    const desc = seoMeta.value?.description || categoryDescription.value
-    if (desc) {
-      tags.push({ name: 'description', content: desc })
-      tags.push({ property: 'og:description', content: desc })
+useHead(() => {
+  if (useLegacy.value)
+    return {}
+  const tags: Array<{ name?: string, property?: string, content: string }> = []
+  const desc = seoMeta.value?.description || categoryDescription.value
+  if (desc) {
+    tags.push({ name: 'description', content: desc })
+    tags.push({ property: 'og:description', content: desc })
+  }
+  tags.push({ property: 'og:title', content: seoMeta.value?.title || categoryName.value })
+  if (seoMeta.value?.ogImage || currentCategory.value?.imageUrl) {
+    tags.push({ property: 'og:image', content: seoMeta.value?.ogImage || currentCategory.value?.imageUrl || '' })
+  }
+  if (isPreview.value) {
+    tags.push({ name: 'robots', content: 'noindex, nofollow' })
+  }
+
+  const links: Array<{ rel: string, href: string, hreflang?: string }> = []
+  if (canonicalUrl.value) {
+    links.push({ rel: 'canonical', href: canonicalUrl.value })
+  }
+  for (const item of hreflangLinks.value) {
+    const href = item.url ?? item.href
+    const hreflang = item.locale ?? item.hreflang
+    if (href && hreflang) {
+      links.push({ rel: 'alternate', hreflang, href })
     }
-    tags.push({ property: 'og:title', content: seoMeta.value?.title || categoryName.value })
-    if (seoMeta.value?.ogImage || currentCategory.value?.imageUrl) {
-      tags.push({ property: 'og:image', content: seoMeta.value?.ogImage || currentCategory.value?.imageUrl || '' })
-    }
-    if (isPreview.value) {
-      tags.push({ name: 'robots', content: 'noindex, nofollow' })
-    }
-    return tags
-  },
-  link: () => {
-    const links: Array<{ rel: string, href: string, hreflang?: string }> = []
-    if (canonicalUrl.value) {
-      links.push({ rel: 'canonical', href: canonicalUrl.value })
-    }
-    for (const item of hreflangLinks.value) {
-      const href = item.url ?? item.href
-      const hreflang = item.locale ?? item.hreflang
-      if (href && hreflang) {
-        links.push({ rel: 'alternate', hreflang, href })
-      }
-    }
-    return links
-  },
+  }
+
+  return {
+    title: seoMeta.value?.title || `${categoryName.value} - ${site.value?.name || 'TradeFlow'}`,
+    meta: tags,
+    link: links,
+  }
 })
 </script>
 
 <template>
-  <main class="n1-container n1-category">
+  <LegacyRouteDispatcher
+    v-if="useLegacy"
+    :locale-param="localeParam"
+    :segments="['categories', categorySlug]"
+  />
+  <main v-else class="n1-container n1-category">
     <nav class="n1-breadcrumb" aria-label="Breadcrumb">
       <NuxtLink :to="resolveLink('/')">
         {{ getUiText(locale, 'home') }}

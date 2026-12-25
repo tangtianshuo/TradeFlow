@@ -18,6 +18,7 @@ import type {
   LegacyCategoryRecord,
   LegacyEditorialPageRecord,
   LegacyExternalLinkRecord,
+  LegacyHeroSlideRecord,
   LegacyInquiryRecord,
   LegacyMediaRecord,
   LegacyMigrationBundle,
@@ -25,6 +26,7 @@ import type {
   LegacySiteContentRecord,
   LegacySiteProductRecord,
   LegacySiteRecord,
+  LegacySkuParameterItem,
   LegacySkuRecord,
 } from './bundle-schema'
 import { extractHardcodedEditorialPages } from './editorial-extractor'
@@ -209,13 +211,21 @@ async function main() {
         ? await safeQuery(runner, 'SELECT * FROM site_products WHERE site_id = ANY($1::int[]) ORDER BY sort_order, id', [siteIds])
         : []
       const spIds = spRows.map(r => Number(r.id))
-      const [spLocaleRows, spRelRows, spPublicLocaleRows] = spIds.length > 0
+      const [spLocaleRows, spRelRows, spPublicLocaleRows, spFaqRows] = spIds.length > 0
         ? await Promise.all([
             safeQuery(runner, 'SELECT * FROM site_products_locales WHERE _parent_id = ANY($1::int[])', [spIds]),
             safeQuery(runner, 'SELECT * FROM site_products_rels WHERE parent_id = ANY($1::int[]) ORDER BY "order"', [spIds]),
             safeQuery(runner, 'SELECT * FROM site_products_public_locales WHERE parent_id = ANY($1::int[]) ORDER BY "order"', [spIds]),
+            safeQuery(runner, 'SELECT * FROM site_products_faq WHERE _parent_id = ANY($1::int[]) ORDER BY _order, id', [spIds]),
           ])
-        : [[], [], []]
+        : [[], [], [], []]
+
+      const spFaqIds = spFaqRows.map(r => asStr(r.id)).filter(Boolean)
+      const spFaqLocaleRows = spFaqIds.length > 0
+        ? await safeQuery(runner, 'SELECT * FROM site_products_faq_locales WHERE _parent_id::text = ANY($1::text[])', [spFaqIds])
+        : []
+      const spFaqQuestionMap = collectLocaleMap(spFaqLocaleRows, '_parent_id', 'question')
+      const spFaqAnswerMap = collectLocaleMap(spFaqLocaleRows, '_parent_id', 'answer')
 
       const spTitleMap = collectLocaleMap(spLocaleRows, '_parent_id', 'title')
       const spSummaryMap = collectLocaleMap(spLocaleRows, '_parent_id', 'summary')
@@ -235,6 +245,15 @@ async function main() {
         const publicLocales = spPublicLocaleRows
           .filter(l => String(l.parent_id) === spid)
           .map(l => String(l.value))
+        const faqI18n = spFaqRows
+          .filter(f => String(f._parent_id) === spid)
+          .map((f) => {
+            const fid = asStr(f.id)
+            const question = spFaqQuestionMap.get(fid) ?? (strOrNull(f.question) ? { en: asStr(f.question) } : {})
+            const answer = spFaqAnswerMap.get(fid) ?? (strOrNull(f.answer) ? { en: asStr(f.answer) } : {})
+            return { question, answer }
+          })
+          .filter(item => Object.keys(item.question).length > 0 && Object.keys(item.answer).length > 0)
         return {
           legacyId: spid,
           siteLegacyId: String(r.site_id),
@@ -248,7 +267,7 @@ async function main() {
           categoryLegacyIds,
           enabledSkuLegacyIds,
           publicLocales: publicLocales.length > 0 ? publicLocales : ['en'],
-          faqI18n: [],
+          faqI18n,
           homePromoted: Boolean(r.home_promoted),
           whatsappOverride: strOrNull(r.whatsapp_override),
           whatsappOverrideRegion: strOrNull(r.whatsapp_override_region),
@@ -257,20 +276,55 @@ async function main() {
         }
       })
 
-      // 4. Products & SKUs
+      // 4. Products & SKUs（含 parameters / features / applications / skus_parameters 子表）
       const productIds = [...new Set(spRows.map(r => Number(r.product_id)))]
-      const [prodRows, prodLocaleRows, prodRelRows, skuRows] = productIds.length > 0
+      const [
+        prodRows,
+        prodLocaleRows,
+        prodRelRows,
+        prodParamRows,
+        prodFeatureRows,
+        prodAppRows,
+        skuRows,
+      ] = productIds.length > 0
         ? await Promise.all([
             safeQuery(runner, 'SELECT * FROM products WHERE id = ANY($1::int[]) ORDER BY id', [productIds]),
             safeQuery(runner, 'SELECT * FROM products_locales WHERE _parent_id = ANY($1::int[])', [productIds]),
             safeQuery(runner, 'SELECT * FROM products_rels WHERE parent_id = ANY($1::int[]) ORDER BY "order"', [productIds]),
+            safeQuery(runner, 'SELECT * FROM products_parameters WHERE _parent_id = ANY($1::int[]) ORDER BY _order, id', [productIds]),
+            safeQuery(runner, 'SELECT * FROM products_features WHERE _parent_id = ANY($1::int[]) ORDER BY _order, id', [productIds]),
+            safeQuery(runner, 'SELECT * FROM products_applications WHERE parent_id = ANY($1::int[]) ORDER BY "order", id', [productIds]),
             safeQuery(runner, 'SELECT * FROM skus WHERE product_id = ANY($1::int[]) ORDER BY id', [productIds]),
           ])
-        : [[], [], [], []]
+        : [[], [], [], [], [], [], []]
+
+      const prodParamIds = prodParamRows.map(r => asStr(r.id)).filter(Boolean)
+      const prodFeatureIds = prodFeatureRows.map(r => asStr(r.id)).filter(Boolean)
+      const skuIds = skuRows.map(r => Number(r.id))
+      const [prodParamLocaleRows, prodFeatureLocaleRows, skuParamRows] = await Promise.all([
+        prodParamIds.length > 0
+          ? safeQuery(runner, 'SELECT * FROM products_parameters_locales WHERE _parent_id::text = ANY($1::text[])', [prodParamIds])
+          : Promise.resolve([]),
+        prodFeatureIds.length > 0
+          ? safeQuery(runner, 'SELECT * FROM products_features_locales WHERE _parent_id::text = ANY($1::text[])', [prodFeatureIds])
+          : Promise.resolve([]),
+        skuIds.length > 0
+          ? safeQuery(runner, 'SELECT * FROM skus_parameters WHERE _parent_id = ANY($1::int[]) ORDER BY _order, id', [skuIds])
+          : Promise.resolve([]),
+      ])
+
+      const skuParamIds = skuParamRows.map(r => asStr(r.id)).filter(Boolean)
+      const skuParamLocaleRows = skuParamIds.length > 0
+        ? await safeQuery(runner, 'SELECT * FROM skus_parameters_locales WHERE _parent_id::text = ANY($1::text[])', [skuParamIds])
+        : []
 
       const prodNameMap = collectLocaleMap(prodLocaleRows, '_parent_id', 'name')
       const prodSummaryMap = collectLocaleMap(prodLocaleRows, '_parent_id', 'summary')
       const prodDescMap = collectLocaleMap(prodLocaleRows, '_parent_id', 'description')
+      const prodParamLabelMap = collectLocaleMap(prodParamLocaleRows, '_parent_id', 'label')
+      const prodParamValueLocaleMap = collectLocaleMap(prodParamLocaleRows, '_parent_id', 'value')
+      const prodFeatureTextMap = collectLocaleMap(prodFeatureLocaleRows, '_parent_id', 'text')
+      const skuParamLabelMap = collectLocaleMap(skuParamLocaleRows, '_parent_id', 'label')
 
       const products: LegacyProductRecord[] = prodRows.map((r) => {
         const pid = String(r.id)
@@ -281,6 +335,39 @@ async function main() {
         const documentMediaLegacyIds = rels
           .filter(rel => asStr(rel.path) === 'documents' && rel.media_id != null)
           .map(rel => asStr(rel.media_id))
+
+        const featuresI18n = prodFeatureRows
+          .filter(f => String(f._parent_id) === pid)
+          .map((f) => {
+            const fid = asStr(f.id)
+            return prodFeatureTextMap.get(fid) ?? (strOrNull(f.text) ? { en: asStr(f.text) } : {})
+          })
+          .filter(item => Object.keys(item).length > 0)
+
+        const applications = prodAppRows
+          .filter(a => String(a.parent_id) === pid)
+          .map(a => asStr(a.value).trim())
+          .filter(Boolean)
+
+        const parameters = prodParamRows
+          .filter(pr => String(pr._parent_id) === pid)
+          .map((pr) => {
+            const prid = asStr(pr.id)
+            const name = prodParamLabelMap.get(prid) ?? (strOrNull(pr.label) ? { en: asStr(pr.label) } : {})
+            const rawVal = asStr(pr.value).trim()
+            const localizedVal = prodParamValueLocaleMap.get(prid)
+            const value = localizedVal && Object.keys(localizedVal).length > 0
+              ? localizedVal
+              : (rawVal ? { en: rawVal, 'zh-CN': rawVal } : {})
+            const unit = asStr(pr.unit).trim()
+            return {
+              name,
+              value,
+              ...(unit ? { unit } : {}),
+            }
+          })
+          .filter(item => Object.keys(item.name).length > 0 && Object.keys(item.value).length > 0)
+
         return {
           legacyId: pid,
           sourceKey: strOrNull(r.source_key),
@@ -292,34 +379,82 @@ async function main() {
           manufacturerModel: strOrNull(r.manufacturer_model),
           productBrand: strOrNull(r.product_brand),
           material: strOrNull(r.material),
-          featuresI18n: [],
-          applications: [],
-          parameters: [],
+          featuresI18n,
+          applications,
+          parameters,
           galleryMediaLegacyIds,
           documentMediaLegacyIds,
           published: asStr(r._status, 'published') === 'published',
         }
       })
 
-      const skus: LegacySkuRecord[] = skuRows.map(r => ({
-        legacyId: String(r.id),
-        productLegacyId: String(r.product_id),
-        code: String(r.code).trim().toUpperCase(),
-        enabled: Boolean(r.enabled ?? true),
-        parameters: {},
-      }))
+      const skus: LegacySkuRecord[] = skuRows.map((r) => {
+        const sid = String(r.id)
+        const parameterList: LegacySkuParameterItem[] = skuParamRows
+          .filter(sp => String(sp._parent_id) === sid)
+          .map((sp) => {
+            const spid = asStr(sp.id)
+            const labelI18n = skuParamLabelMap.get(spid) ?? (strOrNull(sp.label) ? { en: asStr(sp.label) } : {})
+            return {
+              labelI18n,
+              value: asStr(sp.value).trim(),
+              unit: asStr(sp.unit).trim(),
+            }
+          })
+          .filter(item => Object.keys(item.labelI18n).length > 0 && item.value.length > 0)
 
-      // 5. SiteContents
+        const parameters: Record<string, unknown> = {}
+        for (const item of parameterList) {
+          const enKey = item.labelI18n.en ?? Object.values(item.labelI18n)[0]
+          if (enKey)
+            parameters[enKey] = item.value
+        }
+        if (parameterList.length > 0)
+          parameters._parameters = parameterList
+
+        return {
+          legacyId: sid,
+          productLegacyId: String(r.product_id),
+          code: String(r.code).trim().toUpperCase(),
+          enabled: Boolean(r.enabled ?? true),
+          parameters,
+          parameterList,
+        }
+      })
+
+      // 5. SiteContents（含 site_content_hero_slides 轮播子表）
       const scRows = siteIds.length > 0
         ? await safeQuery(runner, 'SELECT * FROM site_content WHERE site_id = ANY($1::int[]) ORDER BY id', [siteIds])
         : []
       const scIds = scRows.map(r => Number(r.id))
-      const scLocaleRows = scIds.length > 0
-        ? await safeQuery(runner, 'SELECT * FROM site_content_locales WHERE _parent_id = ANY($1::int[])', [scIds])
+      const [scLocaleRows, scSlideRows] = scIds.length > 0
+        ? await Promise.all([
+            safeQuery(runner, 'SELECT * FROM site_content_locales WHERE _parent_id = ANY($1::int[])', [scIds]),
+            safeQuery(runner, 'SELECT * FROM site_content_hero_slides WHERE _parent_id = ANY($1::int[]) ORDER BY _order, id', [scIds]),
+          ])
+        : [[], []]
+
+      const scSlideIds = scSlideRows.map(r => asStr(r.id)).filter(Boolean)
+      const scSlideLocaleRows = scSlideIds.length > 0
+        ? await safeQuery(runner, 'SELECT * FROM site_content_hero_slides_locales WHERE _parent_id::text = ANY($1::text[])', [scSlideIds])
         : []
+      const scSlideTitleMap = collectLocaleMap(scSlideLocaleRows, '_parent_id', 'title')
+      const scSlideDescMap = collectLocaleMap(scSlideLocaleRows, '_parent_id', 'description')
 
       const siteContents: LegacySiteContentRecord[] = scRows.map((r) => {
         const scid = String(r.id)
+        const heroSlides: LegacyHeroSlideRecord[] = scSlideRows
+          .filter(sl => String(sl._parent_id) === scid)
+          .map((sl) => {
+            const slid = asStr(sl.id)
+            return {
+              enabled: sl.enabled !== false,
+              imageMediaLegacyId: asIdOrNull(sl.image_id),
+              categoryLegacyId: asIdOrNull(sl.category_id),
+              titleI18n: scSlideTitleMap.get(slid) ?? (strOrNull(sl.title) ? { en: asStr(sl.title) } : {}),
+              descriptionI18n: scSlideDescMap.get(slid) ?? (strOrNull(sl.description) ? { en: asStr(sl.description) } : {}),
+            }
+          })
         return {
           legacyId: scid,
           siteLegacyId: String(r.site_id),
@@ -336,6 +471,7 @@ async function main() {
           contactI18n: collectLocaleMap(scLocaleRows, '_parent_id', 'contact').get(scid) ?? {},
           privacyI18n: collectLocaleMap(scLocaleRows, '_parent_id', 'privacy').get(scid) ?? {},
           termsI18n: collectLocaleMap(scLocaleRows, '_parent_id', 'terms').get(scid) ?? {},
+          heroSlides,
         }
       })
 
@@ -365,6 +501,8 @@ async function main() {
           sha256: hashed.sha256,
           altI18n: mediaAltMap.get(mid) ?? {},
           isPublic: Boolean(r.is_public),
+          width: r.width != null ? Number(r.width) : null,
+          height: r.height != null ? Number(r.height) : null,
           locale: strOrNull(r.language),
           version: strOrNull(r.version),
         }

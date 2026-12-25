@@ -32,6 +32,7 @@ import { CmsSiteEntity } from '../entities/cms-site.entity'
 interface CliArgs {
   bundlePath: string
   apply: boolean
+  updateExisting: boolean
   siteSlug?: string
   mediaDir?: string
   reportPath?: string
@@ -41,6 +42,7 @@ interface CliArgs {
 function parseArgs(argv: string[]): CliArgs {
   let bundlePath = ''
   let apply = false
+  let updateExisting = false
   let siteSlug: string | undefined
   let mediaDir: string | undefined
   let reportPath: string | undefined
@@ -51,6 +53,8 @@ function parseArgs(argv: string[]): CliArgs {
       bundlePath = argv[++i]
     else if (argv[i] === '--apply')
       apply = true
+    else if (argv[i] === '--update-existing')
+      updateExisting = true
     else if (argv[i] === '--dry-run')
       apply = false
     else if (argv[i] === '--site' && argv[i + 1])
@@ -66,7 +70,7 @@ function parseArgs(argv: string[]): CliArgs {
   if (!bundlePath)
     throw new Error('请通过 --bundle <path> 指定迁移包 JSON 路径')
 
-  return { bundlePath, apply, siteSlug, mediaDir, reportPath, batchId }
+  return { bundlePath, apply, updateExisting, siteSlug, mediaDir, reportPath, batchId }
 }
 
 async function main() {
@@ -123,6 +127,7 @@ async function main() {
       importBatchId: args.batchId,
       dryRun: false,
       mediaSourceDir: args.mediaDir,
+      updateExisting: args.updateExisting,
     })
 
     const payload = JSON.stringify(report, null, 2)

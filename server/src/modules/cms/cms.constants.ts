@@ -16,7 +16,21 @@ export const CMS_URL_LOCALE_MODE = {
 
 export type CmsUrlLocaleMode = (typeof CMS_URL_LOCALE_MODE)[keyof typeof CMS_URL_LOCALE_MODE]
 
-/** 站点扩展业务配置（品牌名、WhatsApp、外链白名单、Poenyhome 转化配置等） */
+/** 站点首页轮播帧配置 */
+export interface SiteHeroSlideConfig {
+  enabled: boolean
+  imageUrl: string | null
+  imageFilename?: string | null
+  imageWidth?: number | null
+  imageHeight?: number | null
+  imageAltI18n?: CmsI18nText
+  categorySlug?: string | null
+  categoryNameI18n?: CmsI18nText
+  titleI18n: CmsI18nText
+  descriptionI18n: CmsI18nText
+}
+
+/** 站点扩展业务配置（品牌名、WhatsApp、外链白名单、首页轮播、双图文案、Poenyhome 转化配置等） */
 export interface SiteExtendedConfig {
   publicBrandNameI18n?: CmsI18nText
   organizationNameI18n?: CmsI18nText
@@ -24,6 +38,13 @@ export interface SiteExtendedConfig {
   whatsappRegion?: string
   trustedDomains?: string[]
   autoReceipt?: boolean
+  headlineI18n?: CmsI18nText
+  introI18n?: CmsI18nText
+  aboutI18n?: CmsI18nText
+  contactI18n?: CmsI18nText
+  privacyI18n?: CmsI18nText
+  termsI18n?: CmsI18nText
+  heroSlides?: SiteHeroSlideConfig[]
   shopConfig?: {
     enabled?: boolean
     label?: string
@@ -91,7 +112,7 @@ export interface SnapshotCatalogProduct {
   material: string | null
   featuresI18n: CmsI18nText[]
   applications: string[]
-  parameters: { name: CmsI18nText, value: CmsI18nText }[]
+  parameters: { name: CmsI18nText, value: CmsI18nText, unit?: string }[]
   coverImageUrl: string | null
   gallery: { url: string, altI18n: CmsI18nText, legacyPublicPath: string | null }[]
   documents: { url: string, altI18n: CmsI18nText, locale: string | null, version: string | null, legacyPublicPath: string | null }[]

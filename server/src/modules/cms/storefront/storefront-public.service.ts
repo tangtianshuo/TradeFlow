@@ -53,6 +53,14 @@ import type {
   StorefrontResolveVo,
 } from './dto/storefront.dto'
 
+/** SafetyBackpack 历史 sentra-* -> safetybackpack-* 产品 slug 兼容映射 */
+function resolveLegacySafetySlug(slug: string): string | null {
+  const match = /^sentra-(fir|ppe|res)-(\d{3})$/i.exec(slug)
+  if (!match)
+    return null
+  return `safetybackpack-${match[1].toLowerCase()}-${match[2]}`
+}
+
 @Injectable()
 export class StorefrontPublicService {
   constructor(
@@ -346,6 +354,8 @@ export class StorefrontPublicService {
           name: site.name,
           locales: site.locales ?? ['en'],
           defaultLocale: site.defaultLocale,
+          urlLocaleMode: site.urlLocaleMode ?? CMS_URL_LOCALE_MODE.QUERY,
+          siteConfig: site.siteConfig ?? {},
           themeConfig: site.themeConfig ?? {},
           contactConfig: site.contactConfig ?? {},
           navigationI18n: site.navigationI18n ?? {},
@@ -381,6 +391,8 @@ export class StorefrontPublicService {
         name: snapshot.site.name,
         locales: snapshot.site.locales,
         defaultLocale: snapshot.site.defaultLocale,
+        urlLocaleMode: snapshot.site.urlLocaleMode ?? site.urlLocaleMode ?? CMS_URL_LOCALE_MODE.QUERY,
+        siteConfig: snapshot.site.siteConfig ?? site.siteConfig ?? {},
         themeConfig: snapshot.site.themeConfig,
         contactConfig: snapshot.site.contactConfig,
         navigationI18n: snapshot.site.navigationI18n,
@@ -587,12 +599,16 @@ export class StorefrontPublicService {
     const site = await this.assertPublicSiteAccessible(dto.siteId, dto.previewToken)
     const isPreview = Boolean(dto.previewToken?.trim())
     const trimmedSlug = slug.trim()
+    const mappedSafetySlug = site.code === 'safetybackpack' ? resolveLegacySafetySlug(trimmedSlug) : null
 
     if (!isPreview) {
       const catalog = await this.loadActiveCatalogSnapshot(site)
       if (catalog) {
         const matched = catalog.products.find(
-          p => p.siteSlug === trimmedSlug || p.spuCode === trimmedSlug,
+          p =>
+            p.siteSlug === trimmedSlug
+            || p.spuCode === trimmedSlug
+            || (mappedSafetySlug !== null && p.siteSlug === mappedSafetySlug),
         )
         if (!matched)
           throw businessError('站点商品不存在', { status: 404 })
@@ -908,12 +924,28 @@ export class StorefrontPublicService {
       spuCode: product.spuCode,
       siteSlug: sp.siteSlug ?? product.spuCode,
       brandName: product.brandName,
+      model: product.model ?? null,
+      manufacturerModel: product.manufacturerModel ?? null,
+      material: product.material ?? null,
+      featuresI18n: product.featuresI18n ?? [],
+      applications: product.applications ?? [],
+      parameters: product.parameters ?? [],
       coverImageKey: product.coverImageKey?.startsWith('public/') ? product.coverImageKey : null,
       coverImageUrl: this.publicImageUrl(product.coverImageKey),
+      gallery: [],
+      documents: [],
       titleI18n: sp.overrideTitleI18n ?? product.nameI18n ?? {},
       summaryI18n: sp.overrideSummaryI18n ?? product.summaryI18n ?? {},
       descriptionI18n: sp.overrideDescriptionI18n ?? product.descriptionI18n ?? {},
       seoI18n: sp.overrideSeoI18n ?? null,
+      publicLocales: sp.publicLocales ?? [],
+      faqI18n: sp.faqI18n ?? [],
+      homePromoted: sp.homePromoted ?? false,
+      whatsappOverride: sp.whatsappOverride ?? null,
+      whatsappOverrideRegion: sp.whatsappOverrideRegion ?? null,
+      categoryIds: [],
+      externalLinks: [],
+      sort: sp.sort ?? 0,
       skus: skus.map(sku => ({
         id: sku.id,
         skuCode: sku.skuCode,
@@ -964,12 +996,28 @@ export class StorefrontPublicService {
       spuCode: item.spuCode,
       siteSlug: item.siteSlug,
       brandName: item.brandName,
+      model: item.model,
+      manufacturerModel: item.manufacturerModel,
+      material: item.material,
+      featuresI18n: item.featuresI18n,
+      applications: item.applications,
+      parameters: item.parameters,
       coverImageKey: null,
       coverImageUrl: item.coverImageUrl,
+      gallery: item.gallery,
+      documents: item.documents,
       titleI18n: item.titleI18n,
       summaryI18n: item.summaryI18n,
       descriptionI18n: item.descriptionI18n,
       seoI18n: item.seoI18n,
+      publicLocales: item.publicLocales,
+      faqI18n: item.faqI18n,
+      homePromoted: item.homePromoted,
+      whatsappOverride: item.whatsappOverride,
+      whatsappOverrideRegion: item.whatsappOverrideRegion,
+      categoryIds: item.categoryIds,
+      externalLinks: item.externalLinks,
+      sort: item.sort,
       skus: item.skus.map(sku => ({
         id: sku.id,
         skuCode: sku.skuCode,

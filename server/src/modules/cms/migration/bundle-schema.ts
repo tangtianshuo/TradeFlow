@@ -49,10 +49,16 @@ export interface LegacyProductRecord {
   material: string | null
   featuresI18n: Record<string, string>[]
   applications: string[]
-  parameters: { name: Record<string, string>, value: Record<string, string> }[]
+  parameters: { name: Record<string, string>, value: Record<string, string>, unit?: string }[]
   galleryMediaLegacyIds: string[]
   documentMediaLegacyIds: string[]
   published: boolean
+}
+
+export interface LegacySkuParameterItem {
+  labelI18n: Record<string, string>
+  value: string
+  unit: string
 }
 
 export interface LegacySkuRecord {
@@ -61,6 +67,7 @@ export interface LegacySkuRecord {
   code: string
   enabled: boolean
   parameters: Record<string, unknown>
+  parameterList?: LegacySkuParameterItem[]
 }
 
 export interface LegacySiteProductRecord {
@@ -94,6 +101,8 @@ export interface LegacyMediaRecord {
   sha256: string
   altI18n: Record<string, string>
   isPublic: boolean
+  width?: number | null
+  height?: number | null
   locale?: string | null
   version?: string | null
 }
@@ -136,6 +145,14 @@ export interface LegacyInquiryRecord {
   createdAt: string
 }
 
+export interface LegacyHeroSlideRecord {
+  enabled: boolean
+  imageMediaLegacyId: string | null
+  categoryLegacyId: string | null
+  titleI18n: Record<string, string>
+  descriptionI18n: Record<string, string>
+}
+
 export interface LegacySiteContentRecord {
   legacyId: string
   siteLegacyId: string
@@ -152,6 +169,7 @@ export interface LegacySiteContentRecord {
   contactI18n: Record<string, string>
   privacyI18n: Record<string, string>
   termsI18n: Record<string, string>
+  heroSlides?: LegacyHeroSlideRecord[]
 }
 
 export interface LegacyEditorialPageRecord {

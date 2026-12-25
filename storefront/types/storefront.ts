@@ -59,6 +59,19 @@ export interface StorefrontSeoDefaults {
   analyticsId?: string
 }
 
+export interface StorefrontHeroSlideConfig {
+  enabled: boolean
+  imageUrl: string | null
+  imageFilename?: string | null
+  imageWidth?: number | null
+  imageHeight?: number | null
+  imageAltI18n?: I18nMap
+  categorySlug?: string | null
+  categoryNameI18n?: I18nMap
+  titleI18n: I18nMap
+  descriptionI18n: I18nMap
+}
+
 export interface StorefrontSiteExtendedConfig {
   publicBrandNameI18n?: I18nMap
   organizationNameI18n?: I18nMap
@@ -66,6 +79,13 @@ export interface StorefrontSiteExtendedConfig {
   whatsappRegion?: string
   trustedDomains?: string[]
   autoReceipt?: boolean
+  headlineI18n?: I18nMap
+  introI18n?: I18nMap
+  aboutI18n?: I18nMap
+  contactI18n?: I18nMap
+  privacyI18n?: I18nMap
+  termsI18n?: I18nMap
+  heroSlides?: StorefrontHeroSlideConfig[]
   shopConfig?: {
     enabled?: boolean
     label?: string
@@ -86,6 +106,7 @@ export interface StorefrontSiteInfo {
   locales: string[]
   defaultLocale: string
   urlLocaleMode?: StorefrontUrlLocaleMode
+  siteConfig?: StorefrontSiteExtendedConfig
   themeConfig?: StorefrontThemeConfig
   contactConfig?: StorefrontContactConfig
   extendedConfig?: StorefrontSiteExtendedConfig
@@ -97,6 +118,7 @@ export type ResolveStatus = 'OK' | 'REDIRECT' | 'NOT_FOUND'
 
 export interface StorefrontResolveResponse {
   status: ResolveStatus
+  primaryHost?: string
   redirectToPrimaryUrl?: string | null
   isPreview?: boolean
   releaseVersion?: number | null
@@ -192,6 +214,21 @@ export interface StorefrontProductGalleryItem {
   legacyPublicPath?: string | null
 }
 
+export interface StorefrontProductDocumentItem {
+  url: string
+  altI18n?: I18nMap
+  locale?: string | null
+  version?: string | null
+  legacyPublicPath?: string | null
+}
+
+export interface StorefrontProductExternalLink {
+  platform: string
+  kind: string
+  url: string
+  skuId: string | null
+}
+
 export interface StorefrontProductFaqItem {
   question: I18nMap
   answer: I18nMap
@@ -200,6 +237,7 @@ export interface StorefrontProductFaqItem {
 export interface StorefrontProductParameter {
   name: I18nMap
   value: I18nMap
+  unit?: string
 }
 
 export interface StorefrontCategory {
@@ -224,16 +262,26 @@ export interface StorefrontProductSummary {
   titleI18n: I18nMap
   summaryI18n?: I18nMap
   descriptionI18n?: I18nMap
+  seoI18n?: Record<string, StorefrontSeoMeta> | null
   brandName?: string | null
   model?: string | null
+  manufacturerModel?: string | null
   material?: string | null
+  applications?: string[]
   coverImageKey?: string | null
   coverImageUrl?: string | null
   categoryIds?: string[]
   gallery?: StorefrontProductGalleryItem[]
+  documents?: StorefrontProductDocumentItem[]
+  publicLocales?: string[]
   faqI18n?: StorefrontProductFaqItem[]
+  homePromoted?: boolean
+  whatsappOverride?: string | null
+  whatsappOverrideRegion?: string | null
+  externalLinks?: StorefrontProductExternalLink[]
   parameters?: StorefrontProductParameter[]
   featuresI18n?: I18nMap[]
+  sort?: number
   skus: StorefrontSku[]
 }
 
@@ -243,7 +291,6 @@ export interface StorefrontProductListResponse {
 }
 
 export interface StorefrontProductDetailResponse extends StorefrontProductSummary {
-  seoI18n?: Record<string, StorefrontSeoMeta> | null
   canonical?: string
   hreflang?: HreflangLink[]
 }

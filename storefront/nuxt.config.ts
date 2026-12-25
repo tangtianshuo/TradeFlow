@@ -9,7 +9,14 @@ export default defineNuxtConfig({
   devtools: { enabled: false },
   telemetry: false,
   ssr: true,
-  css: ['~/assets/css/tokens.css'],
+  css: [
+    '~/assets/css/tokens.css',
+    '~/assets/css/legacy/base.css',
+    '~/assets/css/legacy/modern.css',
+    '~/assets/css/legacy/hero.css',
+    '~/assets/css/legacy/platform.css',
+    '~/assets/css/legacy/poenyhome.css',
+  ],
   runtimeConfig: {
     apiInternalBase: process.env.NUXT_API_INTERNAL_BASE ?? 'http://localhost:3000/api',
     public: {

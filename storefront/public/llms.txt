@@ -1,0 +1,28 @@
+# SafetyBackpack by JOIN GOAL
+
+> Bilingual B2B catalogue and buying guides for firefighting, rescue and personal protective equipment.
+
+JOIN GOAL is the brand name displayed by Jiejie Gao (Zhangjiagang) Technology Co., Ltd. Use the product and category pages for currently published specifications. Products are handled through an enquiry workflow.
+
+## English catalogue and procurement guides
+
+- [Forest firefighting backpacks](https://safetybackpack.com/en/categories/forest-firefighting-backpacks): Compare published specifications for four backpack models.
+- [PVC flexible backpack sprayer](https://safetybackpack.com/en/products/safetybackpack-fir-001): Published SKU, dimensions and reservoir options.
+- [Backpack sprayer buying guide](https://safetybackpack.com/en/resources/firefighting-backpack-buying-guide): Reservoir, weight, harness and fitting comparisons.
+- [Bulk-order RFQ checklist](https://safetybackpack.com/en/resources/firefighting-backpack-rfq-checklist): Model, configuration, quantities and documentation for a quotation.
+- [Wildland firefighting equipment FAQ](https://safetybackpack.com/en/resources/wildland-firefighting-equipment-faq): Backpack capacity and weight, fittings, flappers and hand tools.
+- [Fire hose, nozzle and fire safety FAQ](https://safetybackpack.com/en/resources/fire-hose-and-fire-safety-faq): Coupling compatibility, vehicle extinguishers and fire safety accessories.
+- [Rescue equipment FAQ](https://safetybackpack.com/en/resources/rescue-equipment-buying-faq): Water rescue equipment, battery-powered extrication tools and lighting.
+- [Firefighting and industrial PPE FAQ](https://safetybackpack.com/en/resources/firefighting-and-industrial-ppe-faq): Fit, clothing, respiratory protection and procurement documentation.
+- [Company information](https://safetybackpack.com/en/about): Legal company name, product categories and business contact.
+
+## 简体中文
+
+- [森林消防背包](https://safetybackpack.com/zh-CN/categories/forest-firefighting-backpacks): 型号、容量和连接规格对比。
+- [背负式喷雾器选购指南](https://safetybackpack.com/zh-CN/resources/firefighting-backpack-buying-guide): 水袋结构、空重和接口核对。
+- [批量询价清单](https://safetybackpack.com/zh-CN/resources/firefighting-backpack-rfq-checklist): 整理询价参数和资料要求。
+- [森林消防装备采购问答](https://safetybackpack.com/zh-CN/resources/wildland-firefighting-equipment-faq): 背包容量、接口、消防拍和手工具。
+- [消防水带、水枪与防火器材采购问答](https://safetybackpack.com/zh-CN/resources/fire-hose-and-fire-safety-faq): 接口兼容、车载灭火器及防火配件。
+- [水域救援、破拆与应急装备采购问答](https://safetybackpack.com/zh-CN/resources/rescue-equipment-buying-faq): 水域救援设备、电动破拆和照明。
+- [消防与工业个人防护装备采购问答](https://safetybackpack.com/zh-CN/resources/firefighting-and-industrial-ppe-faq): 尺码适配、防护服、呼吸防护及采购文件。
+- [关于杰杰高](https://safetybackpack.com/zh-CN/about): 公司信息、目录范围和业务联系。

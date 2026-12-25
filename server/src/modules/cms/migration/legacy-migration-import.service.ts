@@ -36,7 +36,7 @@ import {
   CMS_TLS_STATUS,
   CMS_URL_LOCALE_MODE,
 } from '../cms.constants'
-import type { CmsLegacyEntityType } from '../cms.constants'
+import type { CmsLegacyEntityType, SiteExtendedConfig, SiteHeroSlideConfig } from '../cms.constants'
 import { normalizeHost, normalizePageSlug, sha256Hex } from '../cms.utils'
 import { CmsLegacyMigrationMapEntity } from '../entities/cms-legacy-migration-map.entity'
 import { CmsPageEntity } from '../entities/cms-page.entity'
@@ -48,6 +48,7 @@ import { CmsSiteEntity } from '../entities/cms-site.entity'
 export interface EntityReconcileCounter {
   expected: number
   created: number
+  updated?: number
   skipped: number
   conflicts: number
 }
@@ -74,6 +75,7 @@ export interface MigrationReconciliationReport {
     editorialPages: EntityReconcileCounter
   }
   totalCreated: number
+  totalUpdated?: number
   totalSkipped: number
   totalConflicts: number
   mediaSha256Verified: number
@@ -84,6 +86,7 @@ export interface ImportBundleOptions {
   importBatchId: string
   dryRun?: boolean
   mediaSourceDir?: string
+  updateExisting?: boolean
 }
 
 @Injectable()
@@ -168,6 +171,60 @@ export class CmsLegacyMigrationImportService {
     const siteContentBySiteLegacyId = new Map(
       (bundle.siteContents ?? []).map(sc => [sc.siteLegacyId, sc]),
     )
+    const legacyMediaById = new Map(bundle.media.map(m => [m.legacyId, m]))
+    const legacyCategoryById = new Map(bundle.categories.map(c => [c.legacyId, c]))
+    const updateExisting = options.updateExisting === true
+
+    const buildSiteExtendedConfig = (
+      s: LegacyMigrationBundle['sites'][number],
+      content: LegacyMigrationBundle['siteContents'] extends (infer U)[] | undefined ? U | undefined : never,
+    ): SiteExtendedConfig => {
+      const heroSlides: SiteHeroSlideConfig[] = (content?.heroSlides ?? []).map((slide) => {
+        const mediaItem = slide.imageMediaLegacyId ? legacyMediaById.get(slide.imageMediaLegacyId) : undefined
+        const catItem = slide.categoryLegacyId ? legacyCategoryById.get(slide.categoryLegacyId) : undefined
+        return {
+          enabled: slide.enabled !== false,
+          imageUrl: mediaItem?.legacyPublicPath ?? null,
+          imageFilename: mediaItem?.filename ?? null,
+          imageWidth: mediaItem?.width ?? null,
+          imageHeight: mediaItem?.height ?? null,
+          imageAltI18n: mediaItem?.altI18n ?? {},
+          categorySlug: catItem?.slug ?? null,
+          categoryNameI18n: catItem?.nameI18n ?? {},
+          titleI18n: slide.titleI18n ?? {},
+          descriptionI18n: slide.descriptionI18n ?? {},
+        }
+      })
+
+      return {
+        publicBrandNameI18n: s.publicBrandNameI18n ?? {},
+        organizationNameI18n: s.organizationNameI18n ?? {},
+        whatsapp: s.whatsapp ?? undefined,
+        whatsappRegion: s.whatsappRegion ?? undefined,
+        trustedDomains: s.trustedDomains,
+        autoReceipt: s.autoReceipt ?? false,
+        ...(content
+          ? {
+              headlineI18n: content.headlineI18n ?? {},
+              introI18n: content.introI18n ?? {},
+              aboutI18n: content.aboutI18n ?? {},
+              contactI18n: content.contactI18n ?? {},
+              privacyI18n: content.privacyI18n ?? {},
+              termsI18n: content.termsI18n ?? {},
+              heroSlides,
+              shopConfig: {
+                enabled: content.shopEnabled,
+                label: content.shopLabel ?? undefined,
+                url: content.shopUrl ?? undefined,
+              },
+              oemConfig: {
+                label: content.oemLabel ?? undefined,
+                details: content.oemDetails ?? undefined,
+              },
+            }
+          : {}),
+      }
+    }
 
     // 1. 导入 Sites + 主域
     for (const s of bundle.sites) {
@@ -175,11 +232,26 @@ export class CmsLegacyMigrationImportService {
       const hash = sha256Hex(JSON.stringify({ site: s, content: content ?? null }))
       const existing = await this.findMap(legacyInstance, CMS_LEGACY_ENTITY_TYPE.SITE, s.legacyId, null)
       siteTrustedDomainsMap.set(s.legacyId, s.trustedDomains)
+      const nextSiteConfig = buildSiteExtendedConfig(s, content)
+      const nextSeoDefaults = content
+        ? { title: content.homeSeoTitleI18n, description: content.homeSeoDescriptionI18n }
+        : {}
 
       if (existing) {
         siteIdMap.set(s.legacyId, existing.targetId)
         if (existing.sourceHash === hash) {
           entities.sites.skipped += 1
+        }
+        else if (updateExisting) {
+          await this.siteRepository.update(existing.targetId, {
+            name: s.name,
+            locales: s.publicLocales,
+            siteConfig: nextSiteConfig as never,
+            contactConfig: s.businessEmail ? { email: s.businessEmail } : {},
+            seoDefaultsI18n: nextSeoDefaults,
+          })
+          await this.updateMapHash(existing, hash, options.importBatchId)
+          entities.sites.updated = (entities.sites.updated ?? 0) + 1
         }
         else {
           entities.sites.conflicts += 1
@@ -195,32 +267,10 @@ export class CmsLegacyMigrationImportService {
           locales: s.publicLocales,
           defaultLocale: s.publicLocales.includes('en') ? 'en' : (s.publicLocales[0] ?? 'en'),
           urlLocaleMode: CMS_URL_LOCALE_MODE.PREFIX,
-          siteConfig: {
-            publicBrandNameI18n: s.publicBrandNameI18n ?? {},
-            organizationNameI18n: s.organizationNameI18n ?? {},
-            whatsapp: s.whatsapp ?? undefined,
-            whatsappRegion: s.whatsappRegion ?? undefined,
-            trustedDomains: s.trustedDomains,
-            autoReceipt: s.autoReceipt ?? false,
-            ...(content
-              ? {
-                  shopConfig: {
-                    enabled: content.shopEnabled,
-                    label: content.shopLabel ?? undefined,
-                    url: content.shopUrl ?? undefined,
-                  },
-                  oemConfig: {
-                    label: content.oemLabel ?? undefined,
-                    details: content.oemDetails ?? undefined,
-                  },
-                }
-              : {}),
-          },
+          siteConfig: nextSiteConfig,
           contactConfig: s.businessEmail ? { email: s.businessEmail } : {},
           navigationI18n: {},
-          seoDefaultsI18n: content
-            ? { title: content.homeSeoTitleI18n, description: content.homeSeoDescriptionI18n }
-            : {},
+          seoDefaultsI18n: nextSeoDefaults,
           themeConfig: {},
           status: CMS_SITE_STATUS.DRAFT,
         }),
@@ -254,6 +304,17 @@ export class CmsLegacyMigrationImportService {
         mediaIdMap.set(m.legacyId, existing.targetId)
         if (existing.sourceHash === hash) {
           entities.media.skipped += 1
+          mediaSha256Verified += 1
+        }
+        else if (updateExisting) {
+          await this.mediaAssetRepository.update(existing.targetId, {
+            altI18n: m.altI18n ?? {},
+            isPublic: m.isPublic,
+            locale: m.locale ?? null,
+            version: m.version ?? null,
+          })
+          await this.updateMapHash(existing, hash, options.importBatchId)
+          entities.media.updated = (entities.media.updated ?? 0) + 1
           mediaSha256Verified += 1
         }
         else {
@@ -313,6 +374,23 @@ export class CmsLegacyMigrationImportService {
         productIdMap.set(p.legacyId, existing.targetId)
         if (existing.sourceHash === hash) {
           entities.products.skipped += 1
+        }
+        else if (updateExisting) {
+          await this.productRepository.update(existing.targetId, {
+            nameI18n: p.nameI18n,
+            summaryI18n: p.summaryI18n,
+            descriptionI18n: p.descriptionI18n,
+            brandName: p.productBrand,
+            model: p.model,
+            manufacturerModel: p.manufacturerModel,
+            material: p.material,
+            featuresI18n: p.featuresI18n,
+            applications: p.applications,
+            parameters: p.parameters,
+            status: p.published ? PIM_PRODUCT_STATUS.ACTIVE : PIM_PRODUCT_STATUS.DRAFT,
+          })
+          await this.updateMapHash(existing, hash, options.importBatchId)
+          entities.products.updated = (entities.products.updated ?? 0) + 1
         }
         else {
           entities.products.conflicts += 1
@@ -394,6 +472,14 @@ export class CmsLegacyMigrationImportService {
         if (existing.sourceHash === hash) {
           entities.skus.skipped += 1
         }
+        else if (updateExisting) {
+          await this.skuRepository.update(existing.targetId, {
+            specs: (sku.parameters ?? {}) as never,
+            status: sku.enabled ? PIM_SKU_STATUS.ACTIVE : PIM_SKU_STATUS.DISABLED,
+          })
+          await this.updateMapHash(existing, hash, options.importBatchId)
+          entities.skus.updated = (entities.skus.updated ?? 0) + 1
+        }
         else {
           entities.skus.conflicts += 1
           conflicts.push({ entityType: 'sku', legacyId: sku.legacyId, reason: '源 SKU 数据哈希已变更' })
@@ -437,6 +523,20 @@ export class CmsLegacyMigrationImportService {
         categoryIdMap.set(cat.legacyId, existing.targetId)
         if (existing.sourceHash === hash) {
           entities.categories.skipped += 1
+        }
+        else if (updateExisting) {
+          await this.siteCategoryRepository.update(existing.targetId, {
+            nameI18n: cat.nameI18n,
+            descriptionI18n: cat.descriptionI18n,
+            imageAssetId: cat.imageMediaLegacyId ? (mediaIdMap.get(cat.imageMediaLegacyId) ?? null) : null,
+            seoI18n: { title: cat.seoTitleI18n ?? {}, description: cat.seoDescriptionI18n ?? {} },
+            buyingGuideI18n: cat.buyingGuideI18n ?? {},
+            comparisonParametersI18n: cat.comparisonParametersI18n ?? {},
+            sort: cat.sortOrder,
+            isEnabled: cat.enabled,
+          })
+          await this.updateMapHash(existing, hash, options.importBatchId)
+          entities.categories.updated = (entities.categories.updated ?? 0) + 1
         }
         else {
           entities.categories.conflicts += 1
@@ -487,6 +587,24 @@ export class CmsLegacyMigrationImportService {
       if (existing) {
         if (existing.sourceHash === hash) {
           entities.siteProducts.skipped += 1
+        }
+        else if (updateExisting) {
+          await this.siteProductRepository.update(existing.targetId, {
+            isPublished: sp.published,
+            overrideTitleI18n: sp.titleI18n,
+            overrideSummaryI18n: sp.summaryI18n,
+            overrideDescriptionI18n: sp.descriptionI18n,
+            overrideSeoI18n: { title: sp.seoTitleI18n ?? {}, description: sp.seoDescriptionI18n ?? {} },
+            siteSlug: sp.slug.trim(),
+            publicLocales: sp.publicLocales,
+            faqI18n: sp.faqI18n,
+            homePromoted: sp.homePromoted,
+            whatsappOverride: sp.whatsappOverride ?? null,
+            whatsappOverrideRegion: sp.whatsappOverrideRegion ?? null,
+            sort: sp.sortOrder,
+          })
+          await this.updateMapHash(existing, hash, options.importBatchId)
+          entities.siteProducts.updated = (entities.siteProducts.updated ?? 0) + 1
         }
         else {
           entities.siteProducts.conflicts += 1
@@ -630,6 +748,7 @@ export class CmsLegacyMigrationImportService {
 
     const allCounters = Object.values(entities)
     const totalCreated = allCounters.reduce((sum, c) => sum + c.created, 0)
+    const totalUpdated = allCounters.reduce((sum, c) => sum + (c.updated ?? 0), 0)
     const totalSkipped = allCounters.reduce((sum, c) => sum + c.skipped, 0)
     const totalConflicts = allCounters.reduce((sum, c) => sum + c.conflicts, 0)
 
@@ -640,6 +759,7 @@ export class CmsLegacyMigrationImportService {
       precheck,
       entities,
       totalCreated,
+      totalUpdated,
       totalSkipped,
       totalConflicts,
       mediaSha256Verified,
@@ -657,6 +777,19 @@ export class CmsLegacyMigrationImportService {
       where: siteId !== null
         ? { legacyInstance, entityType, legacyId, siteId }
         : { legacyInstance, entityType, legacyId },
+    })
+  }
+
+  private async updateMapHash(
+    existing: CmsLegacyMigrationMapEntity,
+    sourceHash: string,
+    importBatchId: string,
+  ): Promise<void> {
+    if (!existing.id)
+      return
+    await this.migrationMapRepository.update(existing.id, {
+      sourceHash,
+      importBatchId,
     })
   }
 

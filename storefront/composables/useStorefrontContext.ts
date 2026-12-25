@@ -30,6 +30,7 @@ import type {
   StorefrontSiteInfo,
 } from '~/types/storefront'
 import { storefrontFailure, unwrapApiResponse } from '~/utils/api'
+import { isLegacyBrandSite } from '~/utils/legacy/brand-and-catalog'
 import {
   appendPreviewTokenToPath,
   buildLocalePrefixedPath,
@@ -278,13 +279,20 @@ export async function resolveStorefrontForRoute(to: RouteLocationNormalized) {
     )
 
     const normalizedNav = normalizeNavigation(resolved.navigation)
+    const mergedExtendedConfig = resolved.site.siteConfig ?? resolved.site.extendedConfig ?? {}
+    const normalizedSite: StorefrontSiteInfo = {
+      ...resolved.site,
+      primaryHost: resolved.primaryHost || resolved.site.primaryHost || host,
+      siteConfig: mergedExtendedConfig,
+      extendedConfig: mergedExtendedConfig,
+    }
 
     contextState.value = {
       host,
       previewToken: incomingPreviewToken,
       isPreview: Boolean(resolved.isPreview),
       releaseVersion: resolved.releaseVersion ?? null,
-      site: resolved.site,
+      site: normalizedSite,
       navigation: normalizedNav,
       supportedLocales,
     }
@@ -296,6 +304,18 @@ export async function resolveStorefrontForRoute(to: RouteLocationNormalized) {
     if (event) {
       setResponseHeader(event, 'X-Robots-Tag', 'noindex, nofollow')
       setResponseHeader(event, 'Cache-Control', 'private, no-store')
+    }
+  }
+
+  if (isLegacyBrandSite(ctx.site)) {
+    if (to.path === '/') {
+      const qsIndex = to.fullPath.indexOf('?')
+      const qs = qsIndex >= 0 ? to.fullPath.slice(qsIndex) : ''
+      return navigateTo(`/en${qs}`, { redirectCode: 308 })
+    }
+    const firstSeg = to.path.split('/').filter(Boolean)[0] ?? ''
+    if (!ctx.supportedLocales.includes(firstSeg as StorefrontLocale)) {
+      throw createError({ statusCode: 404, statusMessage: 'Not Found' })
     }
   }
 

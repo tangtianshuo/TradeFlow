@@ -12,6 +12,7 @@ export type I18nText = Record<string, string>
 export interface ProductParameterItem {
   name: I18nText
   value: I18nText
+  unit?: string
 }
 
 /** 站点商品单品双语 FAQ 项 */

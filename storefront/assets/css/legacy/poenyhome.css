@@ -1,0 +1,78 @@
+.poenyhome {
+  --ink: #252a22;
+  --navy: #31392c;
+  --red: #43513a;
+  --muted: #525c4c;
+  --line: #d7d8ca;
+  --pale: #efeee3;
+  background: #faf8f1;
+  color: var(--ink);
+}
+.poenyhome .poeny-wordmark { font-size: clamp(1.6rem, 3vw, 2.25rem); font-weight: 700; letter-spacing: -.04em; }
+.poenyhome .nav { justify-content: center; }
+.poenyhome .btn { border-radius: .6rem; }
+.poenyhome .btn:hover { background: #35422d; border-color: #35422d; }
+.poenyhome .btn-outline:hover { color: #fff; }
+
+.hero-carousel--drinkware {
+  min-height: max(27rem, 41.65vw);
+  background: #e5e4cc;
+  color: var(--ink);
+}
+.hero-carousel--drinkware .hero-shade { background: linear-gradient(90deg, #f8f5ecb8, #f8f5ec48 37%, transparent 66%); }
+.hero-carousel--drinkware .hero-frame { object-position: 68% center; }
+.hero-carousel--drinkware .hero-frame.is-previous { visibility: visible; }
+.hero-carousel--drinkware .hero-frame.is-transitioning { z-index: 1; animation: poeny-crossfade .3s cubic-bezier(.78, 0, .22, 1) both; }
+.hero-carousel--drinkware .hero-title { color: var(--ink); font-size: clamp(2.75rem, 5.6vw, 5.6rem); }
+.hero-carousel--drinkware .hero-intro > p { color: #394533; }
+.hero-carousel--drinkware .hero-bottom button { color: var(--navy); }
+.hero-carousel--drinkware .hero-pagination button::before { background: #31392c66; }
+.hero-carousel--drinkware .hero-pagination button[aria-current=true]::before { background: var(--navy); }
+.hero-carousel--drinkware :focus-visible { outline-color: var(--navy); }
+@keyframes poeny-crossfade { from { opacity: 0; } to { opacity: 1; } }
+
+.poeny-oem-banner { background: #e7ebdf; padding-block: clamp(1.2rem, 3vw, 2.1rem); }
+.poeny-oem-banner .wrap { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem 2rem; }
+.poeny-oem-banner h2 { font-size: clamp(1.55rem, 2.7vw, 2.4rem); }
+.poeny-oem-section { padding-top: clamp(1rem, 3vw, 2.25rem); }
+.poeny-oem-section .poeny-oem-heading { background: transparent; padding: 0; margin: 0 0 1.5rem; }
+.poeny-oem-heading p { max-width: 65ch; }
+.poenyhome .poeny-oem-standalone { grid-template-columns: minmax(0, 46rem); }
+.poenyhome .enquiry-form select { min-height: 46px; width: 100%; padding: 0 .65rem; border: 1px solid #aab9a4; background: #fff; }
+.poenyhome .quote-item--reference { grid-template-columns: 60px minmax(0, 1fr) 44px; }
+.poenyhome .poeny-footer .footer-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.poenyhome .poeny-footer .footer-col:last-child { display: flex; }
+
+.poeny-shop-float {
+  position: fixed;
+  z-index: 30;
+  inset: auto max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) auto;
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  min-height: 48px;
+  max-width: calc(100% - 2rem);
+  padding: .6rem 1.05rem;
+  border: 1px solid #fff;
+  border-radius: 999px;
+  background: #31392c;
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 .3rem 1.2rem #22281f34;
+}
+.poeny-shop-float:hover { background: #46553b; }
+.poenyhome:has(dialog[open]) .poeny-shop-float { display: none; }
+.poenyhome:has(.poeny-shop-float) .footer-bottom { padding-bottom: 4.75rem; }
+
+@media (max-width: 900px) {
+  .hero-carousel--drinkware { min-height: 0; }
+  .hero-carousel--drinkware .hero-title { font-size: clamp(2rem, 7vw, 3.6rem); }
+}
+@media (max-width: 650px) {
+  .hero-carousel--drinkware .hero-frames { aspect-ratio: 960 / 808; }
+  .hero-carousel--drinkware .hero-frame { object-position: center; }
+  .poenyhome .poeny-footer .footer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-carousel--drinkware .hero-frame.is-transitioning { animation: none; }
+}

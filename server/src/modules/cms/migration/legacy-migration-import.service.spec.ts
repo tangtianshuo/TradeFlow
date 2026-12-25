@@ -284,4 +284,64 @@ describe('CmsLegacyMigrationImportService (P2 隔离迁移预演、计数哈希�
     expect(report.entities.products.conflicts).toBe(1)
     expect(report.conflicts[0]).toMatchObject({ entityType: 'product', legacyId: 'p1' })
   })
+
+  it('开启 updateExisting 时幂等原地补齐子表参数、轮播图与 SKU 规格且不新增 UUID', async () => {
+    const { service, stores } = createService()
+    const bundle = createPilotBundle()
+    await service.importBundle(bundle, { importBatchId: 'p2-run-1', dryRun: false })
+    const originalSiteId = stores.sites.store[0].id
+    const originalProdId = stores.products.store[0].id
+
+    const enriched = createPilotBundle()
+    enriched.media[0].width = 1942
+    enriched.media[0].height = 809
+    enriched.siteContents![0].heroSlides = [
+      {
+        enabled: true,
+        imageMediaLegacyId: 'm1',
+        categoryLegacyId: 'c2',
+        titleI18n: { en: 'Summer Tumblers' },
+        descriptionI18n: { en: 'Keep cold 24h' },
+      },
+    ]
+    enriched.products[0].parameters = [
+      { name: { en: 'Capacity' }, value: { en: '450', 'zh-CN': '450' }, unit: 'mL' },
+    ]
+    enriched.skus[0].parameters = {
+      Color: 'Black',
+      'Cap material': 'Silicone',
+      _parameters: [
+        { labelI18n: { en: 'Color' }, value: 'Black', unit: '' },
+        { labelI18n: { en: 'Cap material' }, value: 'Silicone', unit: '' },
+      ],
+    }
+
+    const updatedReport = await service.importBundle(enriched, {
+      importBatchId: 'p2-run-enrich',
+      dryRun: false,
+      updateExisting: true,
+    })
+
+    expect(updatedReport.passed).toBe(true)
+    expect(updatedReport.totalCreated).toBe(0)
+    expect(updatedReport.totalConflicts).toBe(0)
+    expect((updatedReport.totalUpdated ?? 0) >= 3).toBe(true)
+    expect(stores.sites.store).toHaveLength(1)
+    expect(stores.sites.store[0].id).toBe(originalSiteId)
+    expect(stores.sites.store[0].siteConfig.heroSlides).toEqual([
+      expect.objectContaining({
+        enabled: true,
+        imageUrl: '/api/media/file/tumbler-01.jpg',
+        imageWidth: 1942,
+        imageHeight: 809,
+        categorySlug: 'tumblers',
+      }),
+    ])
+    expect(stores.products.store[0].id).toBe(originalProdId)
+    expect(stores.products.store[0].parameters[0]).toEqual({
+      name: { en: 'Capacity' },
+      value: { en: '450', 'zh-CN': '450' },
+      unit: 'mL',
+    })
+  })
 })
