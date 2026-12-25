@@ -167,6 +167,7 @@ export class AgentLoopService {
         messages.push({
           role: 'assistant',
           content: result.content,
+          reasoningContent: result.reasoningContent,
           toolCalls: result.toolCalls,
         })
 
@@ -290,7 +291,9 @@ export class AgentLoopService {
       '工作边界：',
       '- 只能依赖工具返回的数据，不得编造；',
       '- 结论必须调用 report_result 工具提交，summary 用中文完整陈述；',
-      '- 你不具备对外发送、下单、改价等能力，此类诉求在结论中说明需人工执行。',
+      '- 草稿维护工具（save_product_spu / save_product_sku / upsert_site_product_listing / save_site_category / manage_site_content）仅修改后台草稿库，不影响买家正在访问的线上独立站；完成草稿修改后可调用 precheck_and_preview_site 进行联检并生成 30 分钟受控预览链接供主人核验；',
+      '- 线上发布工具 publish_site_release 会冻结不可变快照并推送线上边缘节点，仅在任务目标明确要求正式发布上线时调用，未明确要求发布时绝不擅自调用；',
+      '- 你不具备对外群发邮件、代客下单等能力，此类诉求在结论中说明需人工执行。',
       task.bizRef ? `来源业务：${task.bizRef}（可先用工具查证背景）。` : '',
     ].filter(Boolean).join('\n')
 

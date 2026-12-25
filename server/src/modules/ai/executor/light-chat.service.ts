@@ -8,10 +8,11 @@ import { Injectable, Logger } from '@nestjs/common'
 
 import { AI_CHAT_LIGHT_STEP_LIMIT } from '../ai.constants'
 import { AiBudgetService } from './ai-budget.service'
-import { AiToolRegistry, TOOL_PERMISSION_MAP } from './ai-tool.registry'
+import { AiToolRegistry } from './ai-tool.registry'
 import type { ToolContext } from './ai-tool.registry'
 import { DeepseekClient } from './deepseek.client'
 import type { LoopMessage } from './deepseek.client'
+import { LIGHT_CHAT_SAFE_TOOL_NAMES } from './ops-pim-cms.tools'
 import { businessError } from '../../../common/exceptions/business-error'
 import { AiWorkerEntity } from '../entities/ai-worker.entity'
 import { AiErrorCode } from '../error-codes'
@@ -54,14 +55,19 @@ export class LightChatService {
     let tokenOutput = 0
 
     for (let step = 0; step < AI_CHAT_LIGHT_STEP_LIMIT; step++) {
-      const tools = (await this.toolRegistry.authorized(worker.id)).filter(tool => Object.hasOwn(TOOL_PERMISSION_MAP, tool.spec.name))
+      const tools = (await this.toolRegistry.authorized(worker.id)).filter(tool => LIGHT_CHAT_SAFE_TOOL_NAMES.has(tool.spec.name))
       const toolMap = new Map(tools.map(tool => [tool.spec.name, tool]))
       const result = await this.budgetService.run(worker, () => this.client.chat(modelConfig, messages, tools.map(tool => tool.spec)))
       tokenInput += result.usage.promptTokens
       tokenOutput += result.usage.completionTokens
 
       if (result.toolCalls.length > 0) {
-        messages.push({ role: 'assistant', content: result.content, toolCalls: result.toolCalls })
+        messages.push({
+          role: 'assistant',
+          content: result.content,
+          reasoningContent: result.reasoningContent,
+          toolCalls: result.toolCalls,
+        })
         for (const call of result.toolCalls) {
           const tool = toolMap.get(call.name)
           if (!tool) {

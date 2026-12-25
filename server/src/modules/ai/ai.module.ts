@@ -45,12 +45,18 @@ import { AiTaskController } from './task/task.controller'
 import { AiTaskService } from './task/task.service'
 import { AiWorkerController } from './worker/worker.controller'
 import { AiWorkerService } from './worker/worker.service'
+import { OutboxTaskEntity } from '../../worker/entities/outbox-task.entity'
+import { CmsModule } from '../cms/cms.module'
+import { CmsSiteEntity } from '../cms/entities/cms-site.entity'
 import { CrmContactEntity } from '../crm/entities/crm-contact.entity'
 import { CrmInquiryEntity } from '../crm/entities/crm-inquiry.entity'
 import { GrowthAiProviderEntity } from '../growth/entities/growth-ai-provider.entity'
 import { ProspectEvidence } from '../growth/prospect/prospect.entity'
 import { OrderSalesOrderEntity } from '../order/entities/order-sales-order.entity'
 import { PimProductEntity } from '../pim/entities/pim-product.entity'
+import { PimSiteProductEntity } from '../pim/entities/pim-site-product.entity'
+import { PimSkuEntity } from '../pim/entities/pim-sku.entity'
+import { PimModule } from '../pim/pim.module'
 import { RolePermissionEntity } from '../system/entities/role-permission.entity'
 import { RoleEntity } from '../system/entities/role.entity'
 import { UserRoleEntity } from '../system/entities/user-role.entity'
@@ -74,17 +80,21 @@ const AI_ENTITIES = [
   RoleEntity,
   RolePermissionEntity,
   UserRoleEntity,
-  // 内置只读工具依赖的业务实体仓储
+  // 内置工具依赖的业务实体仓储
   GrowthAiProviderEntity,
   ProspectEvidence,
   OrderSalesOrderEntity,
   CrmContactEntity,
   CrmInquiryEntity,
   PimProductEntity,
+  PimSkuEntity,
+  PimSiteProductEntity,
+  CmsSiteEntity,
+  OutboxTaskEntity,
 ]
 
 @Module({
-  imports: [NotificationModule, TypeOrmModule.forFeature(AI_ENTITIES)],
+  imports: [NotificationModule, PimModule, CmsModule, TypeOrmModule.forFeature(AI_ENTITIES)],
   controllers: [AiWorkerController, AiTaskController, AiApprovalController, AiCredentialController, AiChatController, AiStreamController, AiSkillController, McpController],
   providers: [
     AiWorkerService,

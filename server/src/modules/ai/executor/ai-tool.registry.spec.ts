@@ -1,8 +1,11 @@
 import { describe, expect, it, jest } from '@jest/globals'
 
-import { AiToolRegistry, ScriptPendingApprovalError } from './ai-tool.registry'
+import { AiToolRegistry, ScriptPendingApprovalError, TOOL_PERMISSION_MAP } from './ai-tool.registry'
+import { CMS_PERMISSION_CODES } from '../../cms/permissions'
 import { GROWTH_PERMISSION_CODES } from '../../growth/permissions'
 import { ORDER_PERMISSION_CODES } from '../../order/permissions'
+import { PIM_PERMISSION_CODES } from '../../pim/permissions'
+import { SYSTEM_PERMISSION_CODES } from '../../system/permissions'
 import { DATA_SCOPE_SELF } from '../../system/system.constants'
 import { AI_APPROVAL_KIND_CODE_EXEC } from '../ai.constants'
 
@@ -137,5 +140,31 @@ describe('run_script 代码执行工具', () => {
     expect(await tool.execute({ script: 'echo', language: 'python', purpose: 'x' }, ctx)).toMatchObject({ ok: false })
     expect(await tool.execute({ script: 'a'.repeat(64_001), language: 'bash', purpose: 'x' }, ctx)).toMatchObject({ ok: false })
     expect(approvals.createPending).not.toHaveBeenCalled()
+  })
+})
+
+describe('站群运维、商品上架维护与独立站内容工具门禁', () => {
+  it('按权限点精准门控运维、PIM 与 CMS 工具集，并拦截无任务上下文或未确认的线上发布', async () => {
+    const { codes, registry } = makeDeps()
+    expect(TOOL_PERMISSION_MAP.inspect_sites_ops).toBe(CMS_PERMISSION_CODES.SITE_QUERY)
+    expect(TOOL_PERMISSION_MAP.inspect_outbox_tasks).toBe(SYSTEM_PERMISSION_CODES.OUTBOX_QUERY)
+    expect(TOOL_PERMISSION_MAP.save_product_spu).toBe(PIM_PERMISSION_CODES.PRODUCT_UPDATE)
+    expect(TOOL_PERMISSION_MAP.upsert_site_product_listing).toBe(PIM_PERMISSION_CODES.SITE_PRODUCT_UPDATE)
+    expect(TOOL_PERMISSION_MAP.manage_site_content).toBe(CMS_PERMISSION_CODES.SITE_UPDATE)
+
+    codes.add(CMS_PERMISSION_CODES.SITE_QUERY)
+    codes.add(CMS_PERMISSION_CODES.SITE_PUBLISH)
+    codes.add(PIM_PERMISSION_CODES.PRODUCT_UPDATE)
+
+    const authorized = await registry.authorized('w')
+    const names = authorized.map(t => t.spec.name)
+    expect(names).toEqual(expect.arrayContaining(['inspect_sites_ops', 'publish_site_release', 'save_product_spu', 'report_result']))
+    expect(names).not.toContain('manage_site_content')
+
+    const publishTool = authorized.find(t => t.spec.name === 'publish_site_release')!
+    expect(await publishTool.execute({ siteIdOrCode: 'poenyhome', releaseNote: 'v5', confirmPublish: true }, { taskId: '', workerId: 'w', bizRef: null }))
+      .toMatchObject({ ok: false, error: expect.stringContaining('正式派单任务') })
+    expect(await publishTool.execute({ siteIdOrCode: 'poenyhome', releaseNote: 'v5', confirmPublish: false }, { taskId: 'task-1', workerId: 'w', bizRef: null }))
+      .toMatchObject({ ok: false, error: expect.stringContaining('confirmPublish') })
   })
 })

@@ -98,6 +98,7 @@ const CMS_ENTITIES = [
     CmsSiteCategoryService,
     SitePublishCheckerRegistry,
     CmsPageService,
+    CmsPublishService,
     CmsSitePublishHandler,
     CmsDomainVerifyHandler,
     CmsLegacyMigrationImportService,

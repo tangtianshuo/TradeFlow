@@ -224,10 +224,12 @@ export interface GrowthAiDraftApplyData {
   targetId: string
 }
 
-/** 获取 AI 模型提供商配置列表（API Key 仅返掩码） */
+/** 获取 AI 模型提供商配置列表（API Key 仅返掩码，兼容后端分页包裹结构） */
 export async function getAiProviderListApi(): Promise<GrowthAiProviderVO[]> {
-  const { data } = await http.get<GrowthAiProviderVO[]>('/growth/ai-providers')
-  return data!
+  const { data } = await http.get<GrowthAiProviderVO[] | PageResult<GrowthAiProviderVO>>('/growth/ai-providers', {
+    params: { pageNo: 1, pageSize: 50 },
+  })
+  return Array.isArray(data) ? data : (data?.list ?? [])
 }
 
 /** 新增 AI 模型配置 */

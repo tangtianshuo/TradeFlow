@@ -34,6 +34,22 @@
           />
         </el-select>
       </el-form-item>
+      <el-form-item label="绑定模型">
+        <el-select
+          v-model="form.modelProviderId"
+          clearable
+          placeholder="留空 = 自动使用默认启用模型"
+          style="width: 100%"
+        >
+          <el-option
+            v-for="provider in providerOptions"
+            :key="provider.id"
+            :label="`${provider.name}（${provider.modelName}${provider.isDefault ? ' · 默认' : ''}）`"
+            :value="provider.id"
+          />
+        </el-select>
+        <span class="form-tip">可为不同员工指定不同模型配置（如 DeepSeek-V4.1-Flash）</span>
+      </el-form-item>
       <el-form-item label="月度预算">
         <el-input-number
           v-model="form.monthlyBudget"
@@ -90,6 +106,7 @@ import { ElMessage, type FormInstance } from 'element-plus'
 import { computed, reactive, ref } from 'vue'
 
 import { createAiWorkerApi, getAiWorkerDetailApi, grantAiWorkerApi, updateAiWorkerApi } from '@/api/ai/worker'
+import { getAiProviderListApi, type GrowthAiProviderVO } from '@/api/growth/ai-draft'
 import { getUserPage } from '@/api/system/user'
 import { useAuthStore } from '@/stores/auth'
 
@@ -102,6 +119,7 @@ const isEdit = ref(false)
 const editId = ref<string | null>(null)
 const formRef = ref<FormInstance>()
 const ownerOptions = ref<{ id: string, nickname: string }[]>([])
+const providerOptions = ref<GrowthAiProviderVO[]>([])
 /** 原始授权清单（编辑时判断是否需要重绑） */
 const originalCodes = ref<string[]>([])
 
@@ -109,6 +127,7 @@ const form = reactive({
   name: '',
   roleDesc: '',
   ownerUserId: '',
+  modelProviderId: '' as string,
   monthlyBudget: undefined as number | undefined,
   status: true,
   enableCodeExec: false,
@@ -132,6 +151,7 @@ function open(id?: string): void {
   form.name = ''
   form.roleDesc = ''
   form.ownerUserId = ''
+  form.modelProviderId = ''
   form.monthlyBudget = undefined
   form.status = true
   form.enableCodeExec = false
@@ -139,7 +159,8 @@ function open(id?: string): void {
   form.permissionCodes = []
   originalCodes.value = []
   visible.value = true
-  loadOwners()
+  void loadOwners()
+  void loadProviders()
   if (id)
     void loadDetail(id)
 }
@@ -149,10 +170,16 @@ async function loadOwners(): Promise<void> {
   ownerOptions.value = result.list.map(user => ({ id: user.id, nickname: user.nickname }))
 }
 
+async function loadProviders(): Promise<void> {
+  const list = await getAiProviderListApi().catch(() => [])
+  providerOptions.value = list.filter(item => item.status === 1)
+}
+
 async function loadDetail(id: string): Promise<void> {
   const detail = await getAiWorkerDetailApi(id)
   form.name = detail.name
   form.roleDesc = detail.roleDesc
+  form.modelProviderId = detail.modelProviderId ?? ''
   form.monthlyBudget = detail.monthlyBudget ?? undefined
   form.status = detail.status
   form.enableCodeExec = detail.enableCodeExec
@@ -173,6 +200,7 @@ async function handleSubmit(): Promise<void> {
       await updateAiWorkerApi(editId.value, {
         name: form.name.trim(),
         roleDesc: form.roleDesc,
+        modelProviderId: form.modelProviderId || null,
         monthlyBudget: form.monthlyBudget ?? null,
         status: form.status,
         enableCodeExec: form.enableCodeExec,
@@ -191,6 +219,7 @@ async function handleSubmit(): Promise<void> {
         name: form.name.trim(),
         roleDesc: form.roleDesc,
         ownerUserId: form.ownerUserId,
+        modelProviderId: form.modelProviderId || null,
         monthlyBudget: form.monthlyBudget ?? null,
         enableCodeExec: form.enableCodeExec,
         enableTaskOrchestration: form.enableTaskOrchestration,

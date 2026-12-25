@@ -3,7 +3,7 @@
  * 创建: 2026-12-16
  *
  * 描述: DeepSeek 模型客户端：解析增长运营 AI 模型配置（复用 growth_ai_provider）并调用 OpenAI 兼容
- * chat completions（含 tool calls），阶段一 agent loop 的模型出口
+ * chat completions（含 tool calls 与 DeepSeek-V4.1-Flash thinking 模式 reasoning_content 多轮回传）
  */
 import { Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
@@ -22,10 +22,11 @@ export interface ModelConfig {
   model: string
 }
 
-/** OpenAI 兼容消息（内部形态，client 负责序列化） */
+/** OpenAI 兼容消息（内部形态，client 负责序列化；reasoningContent 用于 DeepSeek thinking 模式工具循环回传） */
 export interface LoopMessage {
   role: 'system' | 'user' | 'assistant' | 'tool'
   content: string | null
+  reasoningContent?: string | null
   toolCalls?: { id: string, name: string, arguments: string }[]
   toolCallId?: string
 }
@@ -39,6 +40,7 @@ export interface ToolSpec {
 
 export interface ChatResult {
   content: string | null
+  reasoningContent?: string | null
   toolCalls: { id: string, name: string, arguments: string }[]
   finishReason: string
   usage: { promptTokens: number, completionTokens: number }
@@ -51,6 +53,7 @@ interface OpenAiChatResponse {
     finish_reason?: string
     message?: {
       content?: string | null
+      reasoning_content?: string | null
       tool_calls?: { id?: string, function?: { name?: string, arguments?: string } }[]
     }
   }[]
@@ -130,6 +133,7 @@ export class DeepseekClient {
       }))
       return {
         content: choice?.message?.content ?? null,
+        reasoningContent: choice?.message?.reasoning_content ?? null,
         toolCalls,
         finishReason: choice?.finish_reason ?? 'stop',
         usage: {
@@ -151,13 +155,16 @@ export class DeepseekClient {
     }
   }
 
-  /** 内部消息形态 → OpenAI wire 形态 */
+  /** 内部消息形态 → OpenAI wire 形态（保留 DeepSeek thinking 模式所需的 reasoning_content） */
   private serializeMessages(messages: LoopMessage[]): unknown[] {
     return messages.map((message) => {
       if (message.role === 'assistant' && message.toolCalls) {
         return {
           role: 'assistant',
-          content: message.content,
+          content: message.content ?? '',
+          ...(message.reasoningContent !== undefined && message.reasoningContent !== null
+            ? { reasoning_content: message.reasoningContent }
+            : {}),
           tool_calls: message.toolCalls.map(call => ({
             id: call.id,
             type: 'function',

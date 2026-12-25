@@ -5,13 +5,19 @@
  * 描述: AI 内置工具注册表：阶段一只读工具（订单 / 客户 / 商品查询）与收尾工具，
  * 任务和对话按实时授权裁剪工具与查询范围
  */
-import { Injectable } from '@nestjs/common'
+import { Injectable, Optional } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { createHash } from 'node:crypto'
 import type { Repository } from 'typeorm'
 
 import type { ToolSpec } from './deepseek.client'
+import { buildOpsPimCmsTools, OPS_PIM_CMS_TOOL_PERMISSIONS } from './ops-pim-cms.tools'
 import { businessError } from '../../../common/exceptions/business-error'
+import { OutboxTaskEntity } from '../../../worker/entities/outbox-task.entity'
+import { CmsSiteCategoryService } from '../../cms/category/site-category.service'
+import { CmsSiteEntity } from '../../cms/entities/cms-site.entity'
+import { CmsPublishService } from '../../cms/publish/publish.service'
+import { CmsSiteService } from '../../cms/site/site.service'
 import { CrmAccountEntity } from '../../crm/entities/crm-account.entity'
 import { CrmContactEntity } from '../../crm/entities/crm-contact.entity'
 import { CrmInquiryEntity } from '../../crm/entities/crm-inquiry.entity'
@@ -23,7 +29,12 @@ import { OrderSalesOrderEntity } from '../../order/entities/order-sales-order.en
 import { applyOrderScope } from '../../order/order-scope'
 import { ORDER_PERMISSION_CODES } from '../../order/permissions'
 import { PimProductEntity } from '../../pim/entities/pim-product.entity'
+import { PimSiteProductEntity } from '../../pim/entities/pim-site-product.entity'
+import { PimSkuEntity } from '../../pim/entities/pim-sku.entity'
 import { PIM_PERMISSION_CODES } from '../../pim/permissions'
+import { PimProductService } from '../../pim/product/product.service'
+import { PimSiteProductService } from '../../pim/site-product/site-product.service'
+import { PimSkuService } from '../../pim/sku/sku.service'
 import { SiteScopeService } from '../../system/scope/site-scope.service'
 import type { DataScopeContext } from '../../system/scope/site-scope.service'
 import {
@@ -62,13 +73,14 @@ export interface AiTool {
 /** 收尾工具名：执行即产出任务结论并结束 loop */
 export const REPORT_TOOL_NAME = 'report_result'
 
-/** 查询工具 → 所需权限点映射（可见性判定与技能工具目录共用同一出处） */
+/** 工具 → 所需权限点映射（可见性判定与技能工具目录共用同一出处） */
 export const TOOL_PERMISSION_MAP: Record<string, string> = {
   lookup_prospects: GROWTH_PERMISSION_CODES.PROSPECT_QUERY,
   query_orders: ORDER_PERMISSION_CODES.ORDER_QUERY,
   lookup_customers: CRM_PERMISSION_CODES.ACCOUNT_QUERY,
   lookup_inquiries: CRM_PERMISSION_CODES.INQUIRY_QUERY,
   search_products: PIM_PERMISSION_CODES.PRODUCT_QUERY,
+  ...OPS_PIM_CMS_TOOL_PERMISSIONS,
 }
 
 const QUERY_LIMIT = 10
@@ -98,6 +110,30 @@ export class AiToolRegistry {
     private readonly sandbox: AiSandboxClient,
     @InjectRepository(ProspectEvidence)
     private readonly prospectEvidence: Repository<ProspectEvidence>,
+    @Optional()
+    @InjectRepository(PimSkuEntity)
+    private readonly skuRepository?: Repository<PimSkuEntity>,
+    @Optional()
+    @InjectRepository(PimSiteProductEntity)
+    private readonly siteProductRepository?: Repository<PimSiteProductEntity>,
+    @Optional()
+    @InjectRepository(CmsSiteEntity)
+    private readonly siteRepository?: Repository<CmsSiteEntity>,
+    @Optional()
+    @InjectRepository(OutboxTaskEntity)
+    private readonly outboxRepository?: Repository<OutboxTaskEntity>,
+    @Optional()
+    private readonly pimProductService?: PimProductService,
+    @Optional()
+    private readonly pimSkuService?: PimSkuService,
+    @Optional()
+    private readonly pimSiteProductService?: PimSiteProductService,
+    @Optional()
+    private readonly cmsSiteService?: CmsSiteService,
+    @Optional()
+    private readonly cmsSiteCategoryService?: CmsSiteCategoryService,
+    @Optional()
+    private readonly cmsPublishService?: CmsPublishService,
   ) {}
 
   /** 声明与执行分别校验，防止模型返回未声明工具或调用期间撤权。 */
@@ -285,11 +321,11 @@ export class AiToolRegistry {
       {
         spec: {
           name: 'search_products',
-          description: '按关键词搜索商品主档（匹配编码或品牌），返回商品概要。用于报价、选品参考。',
+          description: '按关键词搜索商品主档（匹配 SPU 编码、中英文名称、品牌、型号、厂商型号或材质），返回商品概要。如需查看完整技术参数与 SKU 列表，请继用 get_product_detail。',
           parameters: {
             type: 'object',
             properties: {
-              keyword: { type: 'string', description: '商品编码或品牌关键词' },
+              keyword: { type: 'string', description: 'SPU 编码、产品名称、品牌、型号或材质关键词（留空返回最近商品）' },
             },
           },
         },
@@ -299,18 +335,41 @@ export class AiToolRegistry {
             .orderBy('product.createTime', 'DESC')
             .take(QUERY_LIMIT)
           const keyword = typeof args.keyword === 'string' ? args.keyword.trim() : ''
-          if (keyword)
-            qb.where('product.spuCode ILIKE :kw OR product.brandName ILIKE :kw', { kw: `%${keyword}%` })
+          if (keyword) {
+            qb.where(
+              '(product.spuCode ILIKE :kw OR product.brandName ILIKE :kw OR product.model ILIKE :kw OR product.manufacturerModel ILIKE :kw OR product.material ILIKE :kw OR CAST(product.nameI18n AS text) ILIKE :kw)',
+              { kw: `%${keyword}%` },
+            )
+          }
           const products = await qb.getMany()
           return {
             products: products.map(product => ({
+              id: product.id,
               spuCode: product.spuCode,
+              nameI18n: product.nameI18n,
               brandName: product.brandName,
+              model: product.model,
+              manufacturerModel: product.manufacturerModel,
+              material: product.material,
+              parameterCount: (product.parameters ?? []).length,
               status: product.status,
             })),
           }
         },
       },
+      ...buildOpsPimCmsTools({
+        productRepository: this.productRepository,
+        skuRepository: this.skuRepository,
+        siteProductRepository: this.siteProductRepository,
+        siteRepository: this.siteRepository,
+        outboxRepository: this.outboxRepository,
+        pimProductService: this.pimProductService,
+        pimSkuService: this.pimSkuService,
+        pimSiteProductService: this.pimSiteProductService,
+        cmsSiteService: this.cmsSiteService,
+        cmsSiteCategoryService: this.cmsSiteCategoryService,
+        cmsPublishService: this.cmsPublishService,
+      }),
       {
         spec: {
           name: AI_SCRIPT_TOOL_NAME,

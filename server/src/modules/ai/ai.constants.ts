@@ -126,7 +126,7 @@ export const AI_MESSAGE_CONTENT_TYPE = {
 } as const
 
 /** 单聊轻对话步数上限（小型工具循环，非任务型多步） */
-export const AI_CHAT_LIGHT_STEP_LIMIT = 6
+export const AI_CHAT_LIGHT_STEP_LIMIT = 8
 
 /** 流通道 ticket 有效期（毫秒），一次性消费 */
 export const AI_STREAM_TICKET_TTL_MS = 60_000
