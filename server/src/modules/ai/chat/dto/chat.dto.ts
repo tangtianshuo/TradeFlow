@@ -6,8 +6,10 @@
  */
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -95,4 +97,37 @@ export class MessageSendDto {
   @MinLength(1, { message: '消息内容不能为空' })
   @MaxLength(4000, { message: '消息长度不能超过 4000 个字符' })
   content: string
+
+  @ApiPropertyOptional({ description: '随消息附带的已解析附件 ID 列表（最多 5 个）' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @IsUUID('all', { each: true })
+  attachmentIds?: string[]
+}
+
+export class ConversationDispatchTaskDto {
+  @ApiPropertyOptional({ description: '任务标题（不传则自动截取目标首行）' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  title?: string
+
+  @ApiProperty({ description: '任务目标说明', minLength: 1, maxLength: 4000 })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(4000)
+  goal: string
+
+  @ApiPropertyOptional({ description: '关联的已解析附件 ID 列表（解析正文自动注入任务上下文）' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @IsUUID('all', { each: true })
+  attachmentIds?: string[]
+
+  @ApiPropertyOptional({ description: '完成后是否需人工审批（默认 false）' })
+  @IsOptional()
+  @IsBoolean()
+  requireApproval?: boolean
 }

@@ -2,7 +2,7 @@
  * 作者: Void
  * 创建: 2026-12-16
  *
- * 描述: AI 员工路由模块：员工管理、任务中心、任务详情（hidden）与凭据保管库
+ * 描述: AI 员工路由模块：智能对话工作台、员工管理、任务中心、任务详情（hidden）、凭据保管库与技能管理
  */
 import type { RouteRecordRaw } from 'vue-router'
 
@@ -10,9 +10,15 @@ export const aiRoutes: RouteRecordRaw[] = [
   {
     path: 'ai',
     name: 'Ai',
-    redirect: '/ai/worker',
+    redirect: '/ai/workbench',
     meta: { title: 'AI员工', icon: 'ai' },
     children: [
+      {
+        path: 'workbench',
+        name: 'AiWorkbench',
+        component: () => import('@/views/ai/workbench/index.vue'),
+        meta: { title: '智能对话工作台', icon: 'ai', permission: 'ai:chat:query', keepAlive: true },
+      },
       {
         path: 'worker',
         name: 'AiWorker',

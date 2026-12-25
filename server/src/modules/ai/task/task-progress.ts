@@ -52,7 +52,12 @@ export async function publishTaskState(manager: EntityManager, task: AiTaskEntit
   }
   const summary = `${worker.name} · ${task.title}（${labels[task.status]}）`
   await notifyStream(manager, worker.ownerUserId, {
-    type: pending ? 'approval.pending' : 'task.changed', taskId: task.id, summary,
+    type: pending ? 'approval.pending' : 'task.changed',
+    taskId: task.id,
+    conversationId: task.conversationId ?? undefined,
+    status: task.status,
+    stepCount: task.stepCount,
+    summary,
   })
   if (!task.conversationId)
     return

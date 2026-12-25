@@ -17,9 +17,12 @@ import { AiErrorCode } from '../error-codes'
 
 /** 推送事件形态（载荷只含 id 与摘要，详情由前端按需拉取） */
 export interface StreamEvent {
-  type: 'message.created' | 'task.changed' | 'approval.pending'
+  type: 'message.created' | 'task.changed' | 'approval.pending' | 'task.progress'
   conversationId?: string
   taskId?: string
+  status?: number
+  stepCount?: number
+  tool?: string
   summary: string
 }
 

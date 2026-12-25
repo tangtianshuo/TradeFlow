@@ -9,6 +9,8 @@ import { TypeOrmModule } from '@nestjs/typeorm'
 
 import { AiApprovalController } from './approval/approval.controller'
 import { AiApprovalService } from './approval/approval.service'
+import { AiAttachmentController } from './attachment/ai-attachment.controller'
+import { AiAttachmentService } from './attachment/ai-attachment.service'
 import { AiChatController } from './chat/chat.controller'
 import { AiChatService } from './chat/chat.service'
 import { AiCredentialController } from './credential/credential.controller'
@@ -95,10 +97,21 @@ const AI_ENTITIES = [
 
 @Module({
   imports: [NotificationModule, PimModule, CmsModule, TypeOrmModule.forFeature(AI_ENTITIES)],
-  controllers: [AiWorkerController, AiTaskController, AiApprovalController, AiCredentialController, AiChatController, AiStreamController, AiSkillController, McpController],
+  controllers: [
+    AiWorkerController,
+    AiTaskController,
+    AiApprovalController,
+    AiCredentialController,
+    AiChatController,
+    AiAttachmentController,
+    AiStreamController,
+    AiSkillController,
+    McpController,
+  ],
   providers: [
     AiWorkerService,
     AiChatService,
+    AiAttachmentService,
     AiSkillService,
     AiTaskService,
     AiApprovalService,

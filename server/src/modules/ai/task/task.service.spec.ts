@@ -134,4 +134,35 @@ describe('AiTaskService（状态机与派单入队）', () => {
     expect(() => service.assertTransition(AI_TASK_STATUS.DRAFT, AI_TASK_STATUS.COMPLETED)).toThrow()
     expect(() => service.assertTransition(AI_TASK_STATUS.RUNNING, AI_TASK_STATUS.DRAFT)).toThrow()
   })
+
+  it('appendEvent 记录 tool_call 时应尽力向全局流推送 task.progress 事件', async () => {
+    tasks.push(buildTask({ status: AI_TASK_STATUS.RUNNING, stepCount: 3, conversationId: '00000000-0000-4000-8000-000000002099' }))
+    const notifyMock = jest.fn(() => Promise.resolve([]))
+    await service.appendEvent(
+      TASK_ID,
+      { tool: 'inspect_sites_ops', arguments: '{}' },
+      'tool_call',
+      {
+        query: notifyMock,
+        getRepository: (entity: unknown) => {
+          if (entity === AiTaskEntity)
+            return (service as unknown as { taskRepository: object }).taskRepository
+          if (entity === AiWorkerEntity)
+            return (service as unknown as { workerRepository: object }).workerRepository
+          return (service as unknown as { eventRepository: object }).eventRepository
+        },
+      } as never,
+    )
+    expect(notifyMock).toHaveBeenCalledTimes(1)
+    const rawPayload = (notifyMock.mock.calls[0] as unknown as [string, string[]])[1][0]
+    const parsed = JSON.parse(rawPayload) as { userId: string, event: Record<string, unknown> }
+    expect(parsed.userId).toBe('owner')
+    expect(parsed.event).toMatchObject({
+      type: 'task.progress',
+      taskId: TASK_ID,
+      conversationId: '00000000-0000-4000-8000-000000002099',
+      stepCount: 3,
+      tool: 'inspect_sites_ops',
+    })
+  })
 })

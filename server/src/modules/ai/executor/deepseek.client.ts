@@ -22,13 +22,24 @@ export interface ModelConfig {
   model: string
 }
 
+/** 多模态消息内容分片（兼容 OpenAI / DeepSeek Vision wire 格式） */
+export type LoopContentPart
+  = | { type: 'text', text: string }
+    | { type: 'image_url', image_url: { url: string } }
+
 /** OpenAI 兼容消息（内部形态，client 负责序列化；reasoningContent 用于 DeepSeek thinking 模式工具循环回传） */
 export interface LoopMessage {
   role: 'system' | 'user' | 'assistant' | 'tool'
-  content: string | null
+  content: string | LoopContentPart[] | null
   reasoningContent?: string | null
   toolCalls?: { id: string, name: string, arguments: string }[]
   toolCallId?: string
+}
+
+/** 流式增量回调 */
+export interface ChatStreamCallbacks {
+  onReasoningDelta?: (delta: string) => void
+  onTextDelta?: (delta: string) => void
 }
 
 /** 工具声明（JSON Schema） */
@@ -58,6 +69,22 @@ interface OpenAiChatResponse {
     }
   }[]
   usage?: { prompt_tokens?: number, completion_tokens?: number }
+}
+
+interface OpenAiChatStreamChunk {
+  choices?: {
+    finish_reason?: string | null
+    delta?: {
+      content?: string | null
+      reasoning_content?: string | null
+      tool_calls?: {
+        index?: number
+        id?: string
+        function?: { name?: string, arguments?: string }
+      }[]
+    }
+  }[]
+  usage?: { prompt_tokens?: number, completion_tokens?: number } | null
 }
 
 @Injectable()
@@ -155,13 +182,184 @@ export class DeepseekClient {
     }
   }
 
-  /** 内部消息形态 → OpenAI wire 形态（保留 DeepSeek thinking 模式所需的 reasoning_content） */
+  /** OpenAI 兼容流式 chat completions（跨 TCP 分片按行解析 SSE，实时回调思维链与正文增量并完整聚合 tool_calls） */
+  async chatStream(
+    config: ModelConfig,
+    messages: LoopMessage[],
+    tools: ToolSpec[],
+    callbacks?: ChatStreamCallbacks,
+  ): Promise<ChatResult> {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), MODEL_REQUEST_TIMEOUT_MS)
+
+    try {
+      const response = await fetch(`${config.baseUrl}/chat/completions`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${config.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: config.model,
+          stream: true,
+          stream_options: { include_usage: true },
+          messages: this.serializeMessages(messages),
+          ...(tools.length > 0 ? { tools: this.serializeTools(tools), tool_choice: 'auto' } : {}),
+        }),
+      })
+
+      if (!response.ok) {
+        const errorText = await response.text().catch(() => '')
+        throw businessError(`${AiErrorCode.EXECUTOR_MODEL_FAILED.message}（HTTP ${response.status}）：${errorText.slice(0, 200)}`, {
+          code: AiErrorCode.EXECUTOR_MODEL_FAILED,
+        })
+      }
+
+      if (!response.body) {
+        throw businessError(`${AiErrorCode.EXECUTOR_MODEL_FAILED.message}：流式响应体为空`, {
+          code: AiErrorCode.EXECUTOR_MODEL_FAILED,
+        })
+      }
+
+      const streamBody = response.body as ReadableStream<Uint8Array>
+      const reader = streamBody.getReader()
+      const decoder = new TextDecoder('utf-8')
+      let lineBuffer = ''
+      let contentText = ''
+      let hasContent = false
+      let reasoningText = ''
+      let hasReasoning = false
+      let finishReason = 'stop'
+      let promptTokens = 0
+      let completionTokens = 0
+      const toolCallMap = new Map<number, { id: string, name: string, arguments: string }>()
+
+      const processLine = (rawLine: string): boolean => {
+        const line = rawLine.trim()
+        if (!line.startsWith('data:'))
+          return false
+        const payload = line.slice(5).trim()
+        if (!payload)
+          return false
+        if (payload === '[DONE]')
+          return true
+
+        let chunk: OpenAiChatStreamChunk
+        try {
+          chunk = JSON.parse(payload) as OpenAiChatStreamChunk
+        }
+        catch {
+          return false
+        }
+
+        if (chunk.usage) {
+          if (typeof chunk.usage.prompt_tokens === 'number')
+            promptTokens = chunk.usage.prompt_tokens
+          if (typeof chunk.usage.completion_tokens === 'number')
+            completionTokens = chunk.usage.completion_tokens
+        }
+
+        const choice = chunk.choices?.[0]
+        if (choice?.finish_reason)
+          finishReason = choice.finish_reason
+
+        const delta = choice?.delta
+        if (!delta)
+          return false
+
+        if (typeof delta.reasoning_content === 'string' && delta.reasoning_content.length > 0) {
+          hasReasoning = true
+          reasoningText += delta.reasoning_content
+          callbacks?.onReasoningDelta?.(delta.reasoning_content)
+        }
+
+        if (typeof delta.content === 'string' && delta.content.length > 0) {
+          hasContent = true
+          contentText += delta.content
+          callbacks?.onTextDelta?.(delta.content)
+        }
+
+        if (Array.isArray(delta.tool_calls)) {
+          for (const call of delta.tool_calls) {
+            const idx = call.index ?? 0
+            let entry = toolCallMap.get(idx)
+            if (!entry) {
+              entry = { id: '', name: '', arguments: '' }
+              toolCallMap.set(idx, entry)
+            }
+            if (call.id && entry.id !== call.id)
+              entry.id += call.id
+            if (call.function?.name)
+              entry.name += call.function.name
+            if (call.function?.arguments)
+              entry.arguments += call.function.arguments
+          }
+        }
+        return false
+      }
+
+      let streamDone = false
+      while (!streamDone) {
+        const { done, value } = await reader.read()
+        if (done) {
+          lineBuffer += decoder.decode()
+          if (lineBuffer.trim())
+            processLine(lineBuffer)
+          break
+        }
+        lineBuffer += decoder.decode(value, { stream: true })
+        let nlIdx = lineBuffer.indexOf('\n')
+        while (nlIdx >= 0) {
+          const singleLine = lineBuffer.slice(0, nlIdx)
+          lineBuffer = lineBuffer.slice(nlIdx + 1)
+          if (processLine(singleLine)) {
+            streamDone = true
+            break
+          }
+          nlIdx = lineBuffer.indexOf('\n')
+        }
+      }
+
+      if (streamDone)
+        await reader.cancel().catch(() => undefined)
+
+      const toolCalls = [...toolCallMap.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([, entry]) => ({
+          id: entry.id,
+          name: entry.name,
+          arguments: entry.arguments || '{}',
+        }))
+
+      return {
+        content: hasContent ? contentText : null,
+        reasoningContent: hasReasoning ? reasoningText : null,
+        toolCalls,
+        finishReason,
+        usage: { promptTokens, completionTokens },
+      }
+    }
+    catch (err: unknown) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw businessError(`${AiErrorCode.EXECUTOR_MODEL_FAILED.message}：请求超时（>${MODEL_REQUEST_TIMEOUT_MS}ms）`, {
+          code: AiErrorCode.EXECUTOR_MODEL_FAILED,
+        })
+      }
+      throw err
+    }
+    finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /** 内部消息形态 → OpenAI wire 形态（保留 DeepSeek thinking 模式所需的 reasoning_content 及多模态分片数组） */
   private serializeMessages(messages: LoopMessage[]): unknown[] {
     return messages.map((message) => {
       if (message.role === 'assistant' && message.toolCalls) {
         return {
           role: 'assistant',
-          content: message.content ?? '',
+          content: typeof message.content === 'string' ? message.content : '',
           ...(message.reasoningContent !== undefined && message.reasoningContent !== null
             ? { reasoning_content: message.reasoningContent }
             : {}),
@@ -173,7 +371,11 @@ export class DeepseekClient {
         }
       }
       if (message.role === 'tool') {
-        return { role: 'tool', tool_call_id: message.toolCallId, content: message.content }
+        return {
+          role: 'tool',
+          tool_call_id: message.toolCallId,
+          content: typeof message.content === 'string' ? message.content : '',
+        }
       }
       return { role: message.role, content: message.content }
     })

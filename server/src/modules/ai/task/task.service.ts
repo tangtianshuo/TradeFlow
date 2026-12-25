@@ -28,6 +28,8 @@ import { AiTaskEventEntity } from '../entities/ai-task-event.entity'
 import { AiTaskEntity } from '../entities/ai-task.entity'
 import { AiWorkerEntity } from '../entities/ai-worker.entity'
 import { AiErrorCode } from '../error-codes'
+import { getToolLabel } from '../executor/ai-card-extractor'
+import { notifyStream } from '../stream/ai-stream.service'
 import { AiWorkerService } from '../worker/worker.service'
 import type { TaskCreateDto, TaskDetailVo, TaskPageDto, TaskVo } from './dto/task.dto'
 
@@ -260,6 +262,45 @@ export class AiTaskService {
     await events.save(
       events.create({ taskId, seq, eventType: typeCodes[eventType], payload }),
     )
+    if (eventType === 'tool_call' || eventType === 'system') {
+      await this.publishProgressSafely(taskId, payload, eventType, manager).catch(() => undefined)
+    }
+  }
+
+  /** 尽力推送实时步骤进度（不影响主任务事务与既有测试） */
+  private async publishProgressSafely(
+    taskId: string,
+    payload: Record<string, unknown>,
+    eventType: 'tool_call' | 'system',
+    manager?: EntityManager,
+  ): Promise<void> {
+    const em = manager ?? this.dataSource.manager
+    if (typeof em?.query !== 'function')
+      return
+    const taskRepo = manager?.getRepository(AiTaskEntity) ?? this.taskRepository
+    const task = await taskRepo.findOne({ where: { id: taskId } })
+    if (!task)
+      return
+    const workerRepo = manager?.getRepository(AiWorkerEntity) ?? this.workerRepository
+    const worker = await workerRepo.findOne({ where: { id: task.workerId } })
+    if (!worker?.ownerUserId)
+      return
+
+    const tool = typeof payload.tool === 'string' ? payload.tool : undefined
+    const rawMsg = typeof payload.message === 'string' ? payload.message.trim() : ''
+    const summary = eventType === 'tool_call' && tool
+      ? `正在执行：${getToolLabel(tool)}`
+      : (rawMsg.length > 0 ? rawMsg.slice(0, 120) : `${worker.name} · ${task.title}`)
+
+    await notifyStream(em, worker.ownerUserId, {
+      type: 'task.progress',
+      taskId,
+      conversationId: task.conversationId ?? undefined,
+      status: task.status,
+      stepCount: task.stepCount,
+      tool,
+      summary,
+    })
   }
 
   /** 按主键查任务：不存在（含已软删）抛错 */

@@ -279,4 +279,142 @@ describe('AiChatService（单聊会话与消息）', () => {
     expect(notice).toContain('员工回复失败')
     expect(messages).toHaveLength(2)
   })
+
+  it('会话内直派任务 dispatchTask 应注入附件解析全文、同事务入队 Outbox 并回贴 TASK_CARD', async () => {
+    conversations.push(buildConversation())
+    members.push({ conversationId: CONV_ID, memberType: AI_MEMBER_TYPE.WORKER, memberId: WORKER_ID })
+
+    const attachmentId = '00000000-0000-4000-8000-000000009001'
+    const attachmentStub = {
+      resolveForOwner: jest.fn(() => [
+        {
+          meta: {
+            id: attachmentId,
+            fileName: 'new-products.csv',
+            mimeType: 'text/csv',
+            size: 512,
+            kind: 'spreadsheet' as const,
+            summary: '3 列 · 2 行数据',
+            columns: ['spuCode', 'nameEn', 'capacity'],
+            rowCount: 2,
+          },
+          ownerUserId: OWNER_ID,
+          extractedText: '| spuCode | nameEn | capacity |\n| --- | --- | --- |\n| SPU-901 | Titanium Mug | 450mL |',
+          expiresAt: Date.now() + 60_000,
+        },
+      ]),
+    }
+    ;(service as unknown as { attachmentService: unknown }).attachmentService = attachmentStub
+
+    const result = await service.dispatchTask(
+      CONV_ID,
+      {
+        goal: '按表格新建 SPU-901 并上架到 poenyhome',
+        attachmentIds: [attachmentId],
+      },
+      OWNER_ID,
+    )
+
+    expect(result.taskId).toBe('task-1')
+    expect(tasks).toHaveLength(1)
+    const savedTask = tasks[0] as { goal?: string, conversationId?: string }
+    expect(savedTask.conversationId).toBe(CONV_ID)
+    expect(savedTask.goal).toContain('--- 随附文件解析数据 ---')
+    expect(savedTask.goal).toContain('SPU-901')
+
+    expect(result.userMessage.content).toMatchObject({
+      text: '按表格新建 SPU-901 并上架到 poenyhome',
+      cards: [expect.objectContaining({ kind: 'file_parse', attachmentId })],
+    })
+    expect(result.taskCard).toMatchObject({
+      contentType: AI_MESSAGE_CONTENT_TYPE.TASK_CARD,
+      taskRef: 'task-1',
+      content: expect.objectContaining({
+        taskId: 'task-1',
+        workerId: WORKER_ID,
+        statusCode: AI_TASK_STATUS.DRAFT,
+        status: '待领取',
+      }),
+    })
+  })
+
+  it('streamMessage 应输出 user_message / reasoning_delta / tool_start / tool_end / text_delta / done 完整 SSE 帧序列并持久化回复与卡片', async () => {
+    conversations.push(buildConversation())
+    members.push({ conversationId: CONV_ID, memberType: AI_MEMBER_TYPE.WORKER, memberId: WORKER_ID })
+
+    ;(service as unknown as { lightChatService: Record<string, unknown> }).lightChatService = {
+      reply: lightReply,
+      replyStream: jest.fn((_worker: unknown, _input: unknown, hooks: {
+        onReasoningDelta?: (d: string) => void
+        onToolStart?: (e: unknown) => void
+        onToolEnd?: (e: unknown) => void
+        onTextDelta?: (d: string) => void
+      }) => {
+        hooks.onReasoningDelta?.('正在核查站群健康...')
+        hooks.onToolStart?.({ stepId: 'step-1', tool: 'inspect_sites_ops', label: '巡检独立站群状态', argsSummary: '' })
+        const card = { kind: 'site_ops', summary: { totalSites: 2 }, sites: [] }
+        hooks.onToolEnd?.({
+          stepId: 'step-1',
+          tool: 'inspect_sites_ops',
+          label: '巡检独立站群状态',
+          status: 'succeeded',
+          durationMs: 42,
+          resultSummary: '巡检 2 个站点（0 异常）',
+          cards: [card],
+        })
+        hooks.onTextDelta?.('双站均正常运行。')
+        return Promise.resolve({
+          text: '双站均正常运行。',
+          reasoning: '正在核查站群健康...',
+          steps: [
+            {
+              stepId: 'step-1',
+              tool: 'inspect_sites_ops',
+              label: '巡检独立站群状态',
+              argsSummary: '',
+              status: 'succeeded',
+              durationMs: 42,
+              resultSummary: '巡检 2 个站点（0 异常）',
+            },
+          ],
+          cards: [card],
+          tokenInput: 150,
+          tokenOutput: 45,
+        })
+      }),
+    }
+
+    const chunks: string[] = []
+    let ended = false
+    const mockRes = {
+      writableEnded: false,
+      destroyed: false,
+      writeHead: jest.fn(),
+      write: jest.fn((chunk: string) => {
+        chunks.push(chunk)
+        return true
+      }),
+      end: jest.fn(() => {
+        ended = true
+        mockRes.writableEnded = true
+      }),
+    }
+
+    await service.streamMessage(CONV_ID, { content: '巡检独立站状态' }, OWNER_ID, mockRes as never)
+
+    expect(ended).toBe(true)
+    const fullStream = chunks.join('')
+    expect(fullStream).toContain('event: user_message\n')
+    expect(fullStream).toContain('event: reasoning_delta\n')
+    expect(fullStream).toContain('event: tool_start\n')
+    expect(fullStream).toContain('event: tool_end\n')
+    expect(fullStream).toContain('event: text_delta\n')
+    expect(fullStream).toContain('event: done\n')
+    expect(messages).toHaveLength(2)
+    expect(messages[1]?.content).toMatchObject({
+      text: '双站均正常运行。',
+      reasoning: '正在核查站群健康...',
+      cards: [{ kind: 'site_ops' }],
+    })
+  })
 })

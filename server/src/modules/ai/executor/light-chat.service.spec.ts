@@ -129,4 +129,107 @@ describe('LightChatService（单聊轻对话小循环）', () => {
     await expect(buildService(lookupTool).reply(buildWorker(), 'x')).rejects.toThrow()
     expect(chat).toHaveBeenCalledTimes(AI_CHAT_LIGHT_STEP_LIMIT)
   })
+
+  it('replyStream 应注入多轮历史与多模态图片/表格上下文，并实时回调思维链、工具步骤与类型卡片', async () => {
+    const chatStream = jest.fn<DeepseekClient['chatStream']>()
+      .mockImplementationOnce((_cfg, _msgs, _tools, cbs) => {
+        cbs?.onReasoningDelta?.('先巡检站点运行状态')
+        return Promise.resolve({
+          content: null,
+          reasoningContent: '先巡检站点运行状态',
+          toolCalls: [{ id: 'c_ops', name: 'inspect_sites_ops', arguments: '{"abnormalOnly":false}' }],
+          finishReason: 'tool_calls',
+          usage: { promptTokens: 80, completionTokens: 25 },
+        })
+      })
+      .mockImplementationOnce((_cfg, _msgs, _tools, cbs) => {
+        cbs?.onTextDelta?.('巡检完毕，双站正常。')
+        return Promise.resolve({
+          content: '巡检完毕，双站正常。',
+          reasoningContent: null,
+          toolCalls: [],
+          finishReason: 'stop',
+          usage: { promptTokens: 120, completionTokens: 18 },
+        })
+      })
+
+    const opsTool: AiTool = {
+      spec: { name: 'inspect_sites_ops', description: '运维巡检', parameters: { type: 'object' } },
+      execute: () => Promise.resolve({
+        summary: { totalSites: 2, abnormalSites: 0 },
+        sites: [{ id: 's1', code: 'poenyhome', isAbnormal: false }],
+      }),
+    }
+
+    const client = {
+      resolveModelConfig: jest.fn(() => Promise.resolve(RESOLVE)),
+      chat,
+      chatStream,
+    } as unknown as DeepseekClient
+    const budgetService = {
+      run: jest.fn((_worker: unknown, call: () => unknown) => call()),
+    } as unknown as AiBudgetService
+    const svc = new LightChatService(client, makeToolRegistry(opsTool), budgetService)
+
+    const events: string[] = []
+    const res = await svc.replyStream(
+      buildWorker(),
+      {
+        userText: '核对这张图并巡检站点',
+        history: [{ role: 'user', text: '上一轮问题' }, { role: 'assistant', text: '上一轮回答' }],
+        attachments: [
+          {
+            meta: {
+              id: 'a1',
+              fileName: 'spec.csv',
+              mimeType: 'text/csv',
+              size: 100,
+              kind: 'spreadsheet',
+              summary: '2 列 · 1 行',
+            },
+            ownerUserId: 'u1',
+            extractedText: '| SPU | Name |\n| --- | --- |\n| S1 | Cup |',
+            expiresAt: Date.now() + 60_000,
+          },
+          {
+            meta: {
+              id: 'a2',
+              fileName: 'cup.png',
+              mimeType: 'image/png',
+              size: 120,
+              kind: 'image',
+              summary: '图片 · 400×400',
+            },
+            ownerUserId: 'u1',
+            extractedText: '[图片]',
+            imageDataUrl: 'data:image/png;base64,AAA=',
+            expiresAt: Date.now() + 60_000,
+          },
+        ],
+      },
+      {
+        onReasoningDelta: d => events.push(`reasoning:${d}`),
+        onToolStart: e => events.push(`start:${e.tool}:${e.label}`),
+        onToolEnd: e => events.push(`end:${e.tool}:${e.status}:${e.cards.length}`),
+        onTextDelta: d => events.push(`text:${d}`),
+      },
+    )
+
+    expect(res.text).toBe('巡检完毕，双站正常。')
+    expect(res.reasoning).toBe('先巡检站点运行状态')
+    expect(res.steps).toHaveLength(1)
+    expect(res.cards).toHaveLength(1)
+    expect(res.cards[0]?.kind).toBe('site_ops')
+    expect(events).toEqual([
+      'reasoning:先巡检站点运行状态',
+      'start:inspect_sites_ops:巡检独立站群状态',
+      'end:inspect_sites_ops:succeeded:1',
+      'text:巡检完毕，双站正常。',
+    ])
+
+    const sentMsgs = chatStream.mock.calls[0]?.[1] ?? []
+    // system + 2 history + 1 multimodal user
+    expect(sentMsgs).toHaveLength(4)
+    expect(Array.isArray(sentMsgs[3]?.content)).toBe(true)
+  })
 })
