@@ -15,6 +15,6 @@ const safeJson = computed(() => JSON.stringify(props.data).replaceAll('<', '\\u0
 </script>
 
 <template>
-  <!-- eslint-disable-next-line vue/no-v-text-v-html-on-component -->
-  <component :is="'script'" type="application/ld+json" v-text="safeJson" />
+  <!-- eslint-disable-next-line vue/no-v-html, vue/no-v-text-v-html-on-component -->
+  <component :is="'script'" type="application/ld+json" v-html="safeJson" />
 </template>

@@ -242,6 +242,7 @@ async function main() {
         const enabledSkuLegacyIds = rels
           .filter(rel => rel.skus_id != null)
           .map(rel => String(rel.skus_id))
+          .sort((a, b) => Number(b) - Number(a))
         const publicLocales = spPublicLocaleRows
           .filter(l => String(l.parent_id) === spid)
           .map(l => String(l.value))
@@ -294,7 +295,7 @@ async function main() {
             safeQuery(runner, 'SELECT * FROM products_parameters WHERE _parent_id = ANY($1::int[]) ORDER BY _order, id', [productIds]),
             safeQuery(runner, 'SELECT * FROM products_features WHERE _parent_id = ANY($1::int[]) ORDER BY _order, id', [productIds]),
             safeQuery(runner, 'SELECT * FROM products_applications WHERE parent_id = ANY($1::int[]) ORDER BY "order", id', [productIds]),
-            safeQuery(runner, 'SELECT * FROM skus WHERE product_id = ANY($1::int[]) ORDER BY id', [productIds]),
+            safeQuery(runner, 'SELECT * FROM skus WHERE product_id = ANY($1::int[]) ORDER BY id DESC', [productIds]),
           ])
         : [[], [], [], [], [], [], []]
 

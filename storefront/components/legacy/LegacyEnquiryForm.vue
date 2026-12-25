@@ -132,7 +132,7 @@ const unavailable = computed(() => (
   items.value.filter(item => !props.products.some(p => p.skus.some(s => s.id === item.skuId)))
 ))
 
-const showSelection = computed(() => !props.oem || items.value.length > 0)
+const showSelection = computed(() => !props.oem || !loaded.value || items.value.length > 0)
 const layoutClass = computed(() => (
   props.oem && !showSelection.value
     ? 'contact-layout enquiry-layout poeny-oem-standalone'

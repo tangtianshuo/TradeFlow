@@ -603,6 +603,16 @@ export class CmsLegacyMigrationImportService {
             whatsappOverrideRegion: sp.whatsappOverrideRegion ?? null,
             sort: sp.sortOrder,
           })
+          for (let idx = 0; idx < sp.enabledSkuLegacyIds.length; idx += 1) {
+            const skuId = skuIdMap.get(sp.enabledSkuLegacyIds[idx])
+            if (skuId) {
+              const wlRow = await this.siteProductSkuRepository.findOne({
+                where: { siteProductId: existing.targetId, skuId },
+              })
+              if (wlRow?.id)
+                await this.siteProductSkuRepository.update(wlRow.id, { sort: idx })
+            }
+          }
           await this.updateMapHash(existing, hash, options.importBatchId)
           entities.siteProducts.updated = (entities.siteProducts.updated ?? 0) + 1
         }

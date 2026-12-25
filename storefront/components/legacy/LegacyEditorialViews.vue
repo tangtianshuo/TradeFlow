@@ -15,7 +15,6 @@ import {
   companyName,
   editorialPageCopy,
   hasJoinGoalEditorial,
-  isPoenyhomeSite,
   publicBrand,
   siteBusinessEmail,
 } from '~/utils/legacy/brand-and-catalog'
@@ -44,7 +43,6 @@ const props = defineProps<{
 
 const zh = computed(() => props.locale === 'zh-CN')
 const t = computed(() => legacyDictionary(props.locale))
-const drinkware = computed(() => isPoenyhomeSite(props.site))
 const joinGoalEditorial = computed(() => hasJoinGoalEditorial(props.site, props.locale))
 const brand = computed(() => publicBrand(props.site, props.locale))
 const orgName = computed(() => companyName(props.site, props.locale))
@@ -452,7 +450,7 @@ const standardPolicyCopy = computed(() => {
         </article>
       </div>
     </section>
-    <LegacyCta v-if="!drinkware" :locale="locale" />
+    <LegacyCta :locale="locale" />
   </template>
 
   <!-- 7. Generic Resources Page -->
@@ -488,7 +486,7 @@ const standardPolicyCopy = computed(() => {
         </NuxtLink>
       </div>
     </section>
-    <LegacyCta v-if="!drinkware" :locale="locale" />
+    <LegacyCta :locale="locale" />
   </template>
 
   <!-- 8. Privacy / Terms / Generic About Page -->
@@ -503,6 +501,6 @@ const standardPolicyCopy = computed(() => {
           : 'We use your contact details, message and selected products to handle and respond to your enquiry. Your browser stores the enquiry list and form draft before submission.' }}
       </p>
     </section>
-    <LegacyCta v-if="!drinkware" :locale="locale" />
+    <LegacyCta :locale="locale" />
   </template>
 </template>
