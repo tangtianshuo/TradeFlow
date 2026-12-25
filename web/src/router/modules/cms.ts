@@ -26,6 +26,18 @@ export const cmsRoutes: RouteRecordRaw[] = [
         meta: { title: '页面与区块编排', icon: 'operate-log', permission: 'cms:page:query', keepAlive: true },
       },
       {
+        path: 'category',
+        name: 'CmsSiteCategory',
+        component: () => import('@/views/cms/category/index.vue'),
+        meta: { title: '站点分类树', icon: 'dict', permission: 'cms:category:query', keepAlive: true },
+      },
+      {
+        path: 'external-link',
+        name: 'CmsExternalLink',
+        component: () => import('@/views/cms/external-link/index.vue'),
+        meta: { title: '站点商品外链', icon: 'online', permission: 'pim:site-product:query', keepAlive: true },
+      },
+      {
         path: 'template',
         name: 'CmsTemplate',
         component: () => import('@/views/cms/template/index.vue'),

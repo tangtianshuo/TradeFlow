@@ -37,6 +37,12 @@ export const pimRoutes: RouteRecordRaw[] = [
         component: () => import('@/views/pim/site-product/index.vue'),
         meta: { title: '站点选品上架', icon: 'online', permission: 'pim:site-product:query', keepAlive: true },
       },
+      {
+        path: 'media-asset',
+        name: 'PimMediaAsset',
+        component: () => import('@/views/pim/media-asset/index.vue'),
+        meta: { title: '统一素材库', icon: 'dict', permission: 'pim:media:query', keepAlive: true },
+      },
     ],
   },
 ]

@@ -283,6 +283,8 @@ export class CmsSiteService {
           contactConfig: dto.contactConfig ?? {},
           navigationI18n: dto.navigationI18n ?? {},
           seoDefaultsI18n: dto.seoDefaultsI18n ?? {},
+          urlLocaleMode: dto.urlLocaleMode ?? 'prefix',
+          siteConfig: dto.siteConfig ?? {},
           publishedReleaseId: null,
           publishedAt: null,
           status: CMS_SITE_STATUS.DRAFT,
@@ -379,6 +381,10 @@ export class CmsSiteService {
       site.navigationI18n = dto.navigationI18n
     if (dto.seoDefaultsI18n !== undefined)
       site.seoDefaultsI18n = dto.seoDefaultsI18n
+    if (dto.urlLocaleMode !== undefined)
+      site.urlLocaleMode = dto.urlLocaleMode
+    if (dto.siteConfig !== undefined)
+      site.siteConfig = dto.siteConfig
 
     const saved = await this.siteRepository.save(site)
     const domains = await this.domainRepository.find({
@@ -558,6 +564,8 @@ export class CmsSiteService {
       defaultCollectionId: site.defaultCollectionId,
       locales: site.locales ?? ['en'],
       defaultLocale: site.defaultLocale,
+      urlLocaleMode: site.urlLocaleMode ?? 'prefix',
+      siteConfig: site.siteConfig ?? {},
       themeConfig: site.themeConfig ?? {},
       contactConfig: site.contactConfig ?? {},
       navigationI18n: site.navigationI18n ?? {},

@@ -17,6 +17,11 @@ export interface PimSiteProductSeoMap {
   }
 }
 
+export interface SiteProductFaqItem {
+  question: I18nTextMap
+  answer: I18nTextMap
+}
+
 /** 站点上架与覆写记录（对应 pim_site_product） */
 export interface PimSiteProductVO {
   id: string
@@ -32,6 +37,12 @@ export interface PimSiteProductVO {
   overrideDescriptionI18n: I18nTextMap | null
   overrideSeoI18n: PimSiteProductSeoMap | null
   siteSlug: string | null
+  publicLocales?: string[]
+  faqI18n?: SiteProductFaqItem[]
+  homePromoted?: boolean
+  whatsappOverride?: string | null
+  whatsappOverrideRegion?: string | null
+  enabledSkuIds?: string[]
   sort: number
   createTime: number
   updateTime?: number
@@ -56,6 +67,12 @@ export interface PimSiteProductUpdateData {
   overrideDescriptionI18n?: I18nTextMap | null
   overrideSeoI18n?: PimSiteProductSeoMap | null
   siteSlug?: string | null
+  enabledSkuIds?: string[]
+  publicLocales?: string[]
+  faqI18n?: SiteProductFaqItem[]
+  homePromoted?: boolean
+  whatsappOverride?: string | null
+  whatsappOverrideRegion?: string | null
   sort?: number
 }
 
