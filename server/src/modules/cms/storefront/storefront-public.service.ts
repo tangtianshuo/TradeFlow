@@ -570,7 +570,7 @@ export class StorefrontPublicService {
       if (activeSkus.length === 0)
         continue
 
-      const titleI18n = sp.overrideTitleI18n ?? product.nameI18n ?? {}
+      const titleI18n = this.mergeI18nOverride(product.nameI18n, sp.overrideTitleI18n)
       const slug = sp.siteSlug ?? product.spuCode
 
       if (keyword) {
@@ -915,6 +915,22 @@ export class StorefrontPublicService {
     return release
   }
 
+  private mergeI18nOverride(
+    base: Record<string, string> | null | undefined,
+    override: Record<string, string> | null | undefined,
+  ): Record<string, string> {
+    const out: Record<string, string> = {}
+    for (const [loc, val] of Object.entries(base ?? {})) {
+      if (typeof val === 'string' && val.trim())
+        out[loc] = val
+    }
+    for (const [loc, val] of Object.entries(override ?? {})) {
+      if (typeof val === 'string' && val.trim())
+        out[loc] = val
+    }
+    return out
+  }
+
   private publicImageUrl(key: string | null): string | null {
     if (!key?.startsWith('public/'))
       return null
@@ -945,9 +961,9 @@ export class StorefrontPublicService {
       coverImageUrl: this.publicImageUrl(product.coverImageKey),
       gallery: [],
       documents: [],
-      titleI18n: sp.overrideTitleI18n ?? product.nameI18n ?? {},
-      summaryI18n: sp.overrideSummaryI18n ?? product.summaryI18n ?? {},
-      descriptionI18n: sp.overrideDescriptionI18n ?? product.descriptionI18n ?? {},
+      titleI18n: this.mergeI18nOverride(product.nameI18n, sp.overrideTitleI18n),
+      summaryI18n: this.mergeI18nOverride(product.summaryI18n, sp.overrideSummaryI18n),
+      descriptionI18n: this.mergeI18nOverride(product.descriptionI18n, sp.overrideDescriptionI18n),
       seoI18n: sp.overrideSeoI18n ?? null,
       publicLocales: sp.publicLocales ?? [],
       faqI18n: sp.faqI18n ?? [],
