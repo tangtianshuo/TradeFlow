@@ -78,12 +78,25 @@ export class GrowthGscSyncHandler implements OutboxTaskHandler {
   ) {}
 
   async handle(task: OutboxTaskEntity): Promise<OutboxTaskOutcome> {
-    const siteId = typeof task.payload.siteId === 'string' ? task.payload.siteId : ''
-    if (!siteId)
-      throw new Error('GSC 同步任务载荷缺少 siteId')
-
+    const siteId = typeof task.payload.siteId === 'string' ? task.payload.siteId.trim() : ''
     const startDate = typeof task.payload.startDate === 'string' ? task.payload.startDate : undefined
     const endDate = typeof task.payload.endDate === 'string' ? task.payload.endDate : undefined
+
+    // 每日固定窗口定时任务（growth:gsc:cron:YYYYMMDD）不传单站 siteId，自动遍历所有启用站点同步
+    if (!siteId) {
+      const batchResult = await this.syncAllEnabledSites({ startDate, endDate })
+      return {
+        outcome: 'succeeded',
+        result: {
+          mode: 'cron_batch',
+          total: batchResult.total,
+          succeededCount: batchResult.succeeded.length,
+          failedCount: batchResult.failed.length,
+          skipped: batchResult.total === 0,
+          ...(batchResult.failed.length > 0 ? { failed: batchResult.failed } : {}),
+        },
+      }
+    }
 
     const syncResult = await this.syncSite(siteId, { startDate, endDate })
     if (!syncResult) {

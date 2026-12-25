@@ -385,4 +385,49 @@ describe('GrowthGscService 与 GrowthGscSyncHandler', () => {
     expect(goodConn?.syncStatus).toBe(GROWTH_GSC_SYNC_STATUS.HEALTHY)
     expect(goodConn?.lastError).toBeNull()
   })
+
+  it('每日定时任务载荷不含 siteId 时应自动走全站批量同步并在零启用连接时标记 skipped', async () => {
+    const emptyOutcome = await syncHandler.handle({
+      id: 'task-gsc-cron-empty',
+      payload: { now: '2026-12-25T00:00:00.000Z' },
+    } as unknown as OutboxTaskEntity)
+
+    expect(emptyOutcome).toEqual({
+      outcome: 'succeeded',
+      result: {
+        mode: 'cron_batch',
+        total: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        skipped: true,
+      },
+    })
+
+    await gscService.upsertConnection(
+      'site-cron-1',
+      {
+        propertyUri: 'sc-domain:poenyhome.com',
+        authType: GROWTH_GSC_AUTH_TYPE.OAUTH_REFRESH_TOKEN,
+        credentials: JSON.stringify({ refresh_token: 'valid' }),
+      },
+      'user-1',
+    )
+    fetchPageMetricsMock.mockResolvedValue([])
+
+    const activeOutcome = await syncHandler.handle({
+      id: 'task-gsc-cron-active',
+      payload: { now: '2026-12-25T00:00:00.000Z' },
+    } as unknown as OutboxTaskEntity)
+
+    expect(activeOutcome).toEqual({
+      outcome: 'succeeded',
+      result: {
+        mode: 'cron_batch',
+        total: 1,
+        succeededCount: 1,
+        failedCount: 0,
+        skipped: false,
+      },
+    })
+  })
 })
