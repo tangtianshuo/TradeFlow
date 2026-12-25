@@ -2,10 +2,11 @@
  * 作者: Void
  * 创建: 2026-12-25
  *
- * 描述: 原双品牌独立站（SafetyBackpack / Poenyhome）SSR 全量分类与目录商品共享数据加载器
+ * 描述: 原双品牌独立站（SafetyBackpack / Poenyhome）SSR 全量分类与目录商品同步上下文共享加载器
+ *       （所有 Nuxt Composable 均在同步阶段捕获，避免跨 await 丢失 Nuxt 实例上下文）
  */
 
-import { computed, createError, useAsyncData } from '#imports'
+import { computed, useAsyncData } from '#imports'
 import {
   useStorefrontApiBase,
   useStorefrontContext,
@@ -13,46 +14,23 @@ import {
 } from '~/composables/useStorefrontContext'
 import type {
   ApiEnvelope,
-  StorefrontCategory,
   StorefrontProductListResponse,
   StorefrontProductSummary,
 } from '~/types/storefront'
-import { storefrontFailure, unwrapApiResponse } from '~/utils/api'
+import { unwrapApiResponse } from '~/utils/api'
 import {
   projectLegacyCategories,
   projectLegacyContent,
   projectLegacyProducts,
 } from '~/utils/legacy/brand-and-catalog'
 
-export async function useLegacyCategoriesData() {
-  const { site, locale, previewToken } = useStorefrontContext()
+export function useLegacyCategoriesSync() {
+  const { context, site, locale } = useStorefrontContext()
 
-  const { data: rawCategories, error } = await useAsyncData(
-    () => `legacy-categories-${site.value?.id || 'none'}-${previewToken.value || 'pub'}`,
-    async () => {
-      if (!site.value?.id)
-        return [] as StorefrontCategory[]
-      const apiBase = useStorefrontApiBase()
-      const query: Record<string, string> = { siteId: site.value.id }
-      if (previewToken.value)
-        query.previewToken = previewToken.value
-      const headers = useStorefrontFetchHeaders()
-      const raw = await $fetch<ApiEnvelope<StorefrontCategory[]> | StorefrontCategory[]>(
-        `${apiBase}/public/storefront/categories`,
-        { query, headers },
-      )
-      const unwrapped = unwrapApiResponse(raw)
-      return Array.isArray(unwrapped) ? unwrapped : []
-    },
-  )
-
-  if (error.value)
-    throw createError(storefrontFailure(error.value))
-
+  const rawCategories = computed(() => context.value?.rawCategories ?? [])
   const categories = computed(() => (
-    projectLegacyCategories(rawCategories.value ?? [], locale.value)
+    projectLegacyCategories(rawCategories.value, locale.value)
   ))
-
   const content = computed(() => projectLegacyContent(site.value, locale.value))
 
   return {
@@ -62,16 +40,17 @@ export async function useLegacyCategoriesData() {
   }
 }
 
-export async function useLegacyCatalogData() {
+export function useLegacyProductsAsync() {
   const { site, locale, previewToken } = useStorefrontContext()
-  const { rawCategories, categories, content } = await useLegacyCategoriesData()
+  const { rawCategories, categories, content } = useLegacyCategoriesSync()
+  const apiBase = useStorefrontApiBase()
+  const headers = useStorefrontFetchHeaders()
 
-  const { data: rawProducts, error } = await useAsyncData(
+  const asyncProducts = useAsyncData(
     () => `legacy-products-${site.value?.id || 'none'}-${previewToken.value || 'pub'}`,
     async () => {
       if (!site.value?.id)
         return [] as StorefrontProductSummary[]
-      const apiBase = useStorefrontApiBase()
       const query: Record<string, string | number> = {
         siteId: site.value.id,
         pageNo: 1,
@@ -79,7 +58,6 @@ export async function useLegacyCatalogData() {
       }
       if (previewToken.value)
         query.previewToken = previewToken.value
-      const headers = useStorefrontFetchHeaders()
       const raw = await $fetch<ApiEnvelope<StorefrontProductListResponse> | StorefrontProductListResponse>(
         `${apiBase}/public/storefront/products`,
         { query, headers },
@@ -89,16 +67,15 @@ export async function useLegacyCatalogData() {
     },
   )
 
-  if (error.value)
-    throw createError(storefrontFailure(error.value))
-
   const products = computed(() => (
-    projectLegacyProducts(rawProducts.value ?? [], categories.value, site.value, locale.value)
+    projectLegacyProducts(asyncProducts.data.value ?? [], categories.value, site.value, locale.value)
   ))
 
   return {
+    asyncProducts,
     rawCategories,
-    rawProducts,
+    rawProducts: asyncProducts.data,
+    productsError: asyncProducts.error,
     categories,
     products,
     content,

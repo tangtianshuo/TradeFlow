@@ -14,6 +14,7 @@ import {
   navigateTo,
   useCookie,
   useHead,
+  useNuxtApp,
   useRequestEvent,
   useRequestHeaders,
   useRoute,
@@ -24,6 +25,7 @@ import {
 import type {
   ApiEnvelope,
   NavItem,
+  StorefrontCategory,
   StorefrontLocale,
   StorefrontNavigation,
   StorefrontResolveResponse,
@@ -53,6 +55,7 @@ export interface StorefrontRuntimeContext {
   site: StorefrontSiteInfo
   navigation: StorefrontNavigation
   supportedLocales: StorefrontLocale[]
+  rawCategories?: StorefrontCategory[]
 }
 
 export function useStorefrontApiBase(): string {
@@ -198,6 +201,9 @@ export function useStorefrontContext() {
  * - isPreview -> 设置 X-Robots-Tag 与 Cache-Control 响应头
  */
 export async function resolveStorefrontForRoute(to: RouteLocationNormalized) {
+  const nuxtApp = useNuxtApp()
+  const serverEvent = import.meta.server ? useRequestEvent() : null
+  const apiBase = useStorefrontApiBase()
   const contextState = useState<StorefrontRuntimeContext | null>('storefront-context', () => null)
   const localeState = useState<StorefrontLocale>('storefront-locale', () => 'en')
   const localeCookie = useCookie<string | null>(LOCALE_COOKIE_NAME, {
@@ -222,12 +228,18 @@ export async function resolveStorefrontForRoute(to: RouteLocationNormalized) {
     to.query as Record<string, string | string[] | undefined>,
   )
 
+  const ssrForwardHeaders: Record<string, string> | undefined = import.meta.server
+    ? {
+      'x-forwarded-host': host,
+      ...(headers['x-forwarded-for'] ? { 'x-forwarded-for': headers['x-forwarded-for'] } : {}),
+    }
+    : undefined
+
   const alreadyResolvedSameContext = contextState.value
     && contextState.value.host === host
     && contextState.value.previewToken === incomingPreviewToken
 
   if (!alreadyResolvedSameContext) {
-    const apiBase = useStorefrontApiBase()
     const query: Record<string, string> = { host }
     if (incomingPreviewToken) {
       query.previewToken = incomingPreviewToken
@@ -240,13 +252,7 @@ export async function resolveStorefrontForRoute(to: RouteLocationNormalized) {
         {
           method: 'GET',
           query,
-          headers: import.meta.server
-            ? {
-              'x-forwarded-host': host,
-              host,
-              ...(headers['x-forwarded-for'] ? { 'x-forwarded-for': headers['x-forwarded-for'] } : {}),
-            }
-            : undefined,
+          headers: ssrForwardHeaders,
         },
       )
       resolved = unwrapApiResponse(raw)
@@ -261,7 +267,7 @@ export async function resolveStorefrontForRoute(to: RouteLocationNormalized) {
 
     if (resolved.status === 'REDIRECT' && resolved.redirectToPrimaryUrl) {
       const targetUrl = buildPrimaryRedirectUrl(resolved.redirectToPrimaryUrl, to.fullPath)
-      return navigateTo(targetUrl, { redirectCode: 301, external: true })
+      return nuxtApp.runWithContext(() => navigateTo(targetUrl, { redirectCode: 301, external: true }))
     }
 
     if (!resolved.site) {
@@ -287,6 +293,28 @@ export async function resolveStorefrontForRoute(to: RouteLocationNormalized) {
       extendedConfig: mergedExtendedConfig,
     }
 
+    let rawCategories: StorefrontCategory[] | undefined
+    if (isLegacyBrandSite(normalizedSite)) {
+      const catQuery: Record<string, string> = { siteId: normalizedSite.id }
+      if (incomingPreviewToken)
+        catQuery.previewToken = incomingPreviewToken
+      try {
+        const catRaw = await $fetch<ApiEnvelope<StorefrontCategory[]> | StorefrontCategory[]>(
+          `${apiBase}/public/storefront/categories`,
+          {
+            method: 'GET',
+            query: catQuery,
+            headers: ssrForwardHeaders,
+          },
+        )
+        const unwrappedCats = unwrapApiResponse(catRaw)
+        rawCategories = Array.isArray(unwrappedCats) ? unwrappedCats : []
+      }
+      catch (error) {
+        throw createError(storefrontFailure(error))
+      }
+    }
+
     contextState.value = {
       host,
       previewToken: incomingPreviewToken,
@@ -295,23 +323,21 @@ export async function resolveStorefrontForRoute(to: RouteLocationNormalized) {
       site: normalizedSite,
       navigation: normalizedNav,
       supportedLocales,
+      rawCategories,
     }
   }
 
   const ctx = contextState.value!
-  if (ctx.isPreview && import.meta.server) {
-    const event = useRequestEvent()
-    if (event) {
-      setResponseHeader(event, 'X-Robots-Tag', 'noindex, nofollow')
-      setResponseHeader(event, 'Cache-Control', 'private, no-store')
-    }
+  if (ctx.isPreview && serverEvent) {
+    setResponseHeader(serverEvent, 'X-Robots-Tag', 'noindex, nofollow')
+    setResponseHeader(serverEvent, 'Cache-Control', 'private, no-store')
   }
 
   if (isLegacyBrandSite(ctx.site)) {
     if (to.path === '/') {
       const qsIndex = to.fullPath.indexOf('?')
       const qs = qsIndex >= 0 ? to.fullPath.slice(qsIndex) : ''
-      return navigateTo(`/en${qs}`, { redirectCode: 308 })
+      return nuxtApp.runWithContext(() => navigateTo(`/en${qs}`, { redirectCode: 308 }))
     }
     const firstSeg = to.path.split('/').filter(Boolean)[0] ?? ''
     if (!ctx.supportedLocales.includes(firstSeg as StorefrontLocale)) {

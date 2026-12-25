@@ -731,6 +731,17 @@ export class StorefrontPublicService {
           locales,
         })
       }
+      if (site.code === 'poenyhome') {
+        for (const extraSlug of ['/oem-odm', '/contact', '/privacy']) {
+          if (!urlEntries.some(e => normalizePageSlug(e.slug) === extraSlug)) {
+            urlEntries.push({
+              slug: extraSlug,
+              lastmod: catalog.generatedAt,
+              locales,
+            })
+          }
+        }
+      }
       for (const cat of catalog.categories) {
         urlEntries.push({
           slug: `/categories/${encodeURIComponent(cat.slug)}`,

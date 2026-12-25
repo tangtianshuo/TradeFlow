@@ -15,8 +15,9 @@ import LegacyEnquiryReceived from '~/components/legacy/LegacyEnquiryReceived.vue
 import LegacyHomeView from '~/components/legacy/LegacyHomeView.vue'
 import LegacyProductView from '~/components/legacy/LegacyProductView.vue'
 import LegacyStructuredData from '~/components/legacy/LegacyStructuredData.vue'
-import { useLegacyCatalogData } from '~/composables/useLegacyStorefrontData'
+import { useLegacyProductsAsync } from '~/composables/useLegacyStorefrontData'
 import { useStorefrontContext } from '~/composables/useStorefrontContext'
+import { storefrontFailure } from '~/utils/api'
 import {
   brandLogo,
   brandName,
@@ -74,7 +75,15 @@ if (
   }
 }
 
-const { rawCategories, rawProducts, categories, products, content } = await useLegacyCatalogData()
+const {
+  asyncProducts,
+  rawCategories,
+  rawProducts,
+  productsError,
+  categories,
+  products,
+  content,
+} = useLegacyProductsAsync()
 
 const drinkware = computed(() => isPoenyhomeSite(site.value))
 const t = computed(() => legacyDictionary(activeLocale.value))
@@ -116,7 +125,7 @@ const currentProduct = computed(() => {
   return products.value.find(p => p.slug === slug.value) ?? null
 })
 
-if (isProduct.value && !rawMatchedProduct.value) {
+if (isProduct.value && rawProducts.value && !rawMatchedProduct.value) {
   throw createError({ statusCode: 404, statusMessage: 'Product Not Found' })
 }
 
@@ -347,8 +356,7 @@ const metadata = computed(() => {
   }
 
   const catalogPublic = isHome.value || isCatalog.value || Boolean(currentCategory.value) || Boolean(currentProduct.value && !currentProduct.value.mock)
-  const standardPage = ['about', 'solutions', 'resources', 'privacy', 'terms'].includes(pathJoined.value)
-  const indexable = !isPreview.value && !filtered && validPage && (catalogPublic || editorialAllowed.value || standardPage || isOem.value)
+  const indexable = !isPreview.value && !filtered && validPage && (catalogPublic || editorialAllowed.value || isOem.value)
   const followable = !isPreview.value && (indexable || filtered || !validPage)
   const robots = `${indexable ? 'index' : 'noindex'}, ${followable ? 'follow' : 'nofollow'}`
 
@@ -418,6 +426,14 @@ useHead({
 
 const businessEmail = computed(() => siteBusinessEmail(site.value))
 const oemDefaultCopy = 'Tell us about your bottle design, branding or packaging. We can review your requirements and confirm the minimum order, sample options and lead time for your project.'
+
+await asyncProducts
+if (productsError.value) {
+  throw createError(storefrontFailure(productsError.value))
+}
+if (isProduct.value && !rawMatchedProduct.value) {
+  throw createError({ statusCode: 404, statusMessage: 'Product Not Found' })
+}
 </script>
 
 <template>

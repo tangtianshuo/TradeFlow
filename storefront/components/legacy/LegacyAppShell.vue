@@ -8,7 +8,7 @@
 import { computed } from '#imports'
 import LegacyAnalyticsConsent from '~/components/legacy/LegacyAnalyticsConsent.vue'
 import LegacyShell from '~/components/legacy/LegacyShell.vue'
-import { useLegacyCategoriesData } from '~/composables/useLegacyStorefrontData'
+import { useLegacyCategoriesSync } from '~/composables/useLegacyStorefrontData'
 import { useStorefrontContext } from '~/composables/useStorefrontContext'
 import {
   defaultShopLabel,
@@ -20,7 +20,7 @@ import {
 import { legacyDictionary } from '~/utils/legacy/dictionary'
 
 const { site, locale, supportedLocales } = useStorefrontContext()
-const { categories, content } = await useLegacyCategoriesData()
+const { categories, content } = useLegacyCategoriesSync()
 
 const drinkware = computed(() => isPoenyhomeSite(site.value))
 const t = computed(() => legacyDictionary(locale.value))
