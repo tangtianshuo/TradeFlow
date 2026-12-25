@@ -8,9 +8,13 @@ services:
     image: ${TRADEFLOW_IMAGE:-tradeflow:latest}
     container_name: tradeflow-seoul-storefront
     restart: unless-stopped
+    # 边缘节点无本地数据库，直接启动 Nuxt Nitro SSR 进程（跳过 entrypoint.sh 的 DB 等待）
+    entrypoint: ["node", "/app/storefront/.output/server/index.mjs"]
     environment:
       TF_ROLE: storefront
+      HOST: "0.0.0.0"
       PORT: "3100"
+      NITRO_HOST: "0.0.0.0"
       NITRO_PORT: "3100"
       # SSR 服务端跨海回源地址（指向上海 TradeFlow API）
       NUXT_API_INTERNAL_BASE: ${SHANGHAI_API_ORIGIN}/api

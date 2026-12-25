@@ -28,9 +28,10 @@ server {
         return 404;
     }
 
-    # 2. 旧站公开图片/PDF 路径兼容（边缘长缓存 24h，减少跨海回源）
-    location ~ ^/api/media/file/([^/]+)$ {
-        proxy_pass ${SHANGHAI_API_ORIGIN}/api/public/storefront/media-compat/$1;
+    # 2. 旧站公开图片/PDF 路径兼容（边缘长缓存 24h，减少跨海回源；使用 ^~ 避免被 /api/ 兜底规则抢占）
+    location ^~ /api/media/file/ {
+        rewrite ^/api/media/file/([^/]+)$ /api/public/storefront/media-compat/$1 break;
+        proxy_pass ${SHANGHAI_API_ORIGIN};
         proxy_http_version 1.1;
         proxy_ssl_server_name on;
         proxy_set_header Host ${SHANGHAI_API_HOST};
