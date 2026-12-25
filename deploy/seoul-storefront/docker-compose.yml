@@ -1,0 +1,43 @@
+# TradeFlow 首尔海外站群边缘节点编排（无状态：仅 Nuxt SSR + Nginx 缓存网关）
+# 零数据库密码、零管理后台代码；可同时托管 Poenyhome、SafetyBackpack 及未来全部独立站
+# 使用前：cp .env.example .env && 编辑 .env -> docker compose up -d
+name: tradeflow-seoul-edge
+
+services:
+  storefront:
+    image: ${TRADEFLOW_IMAGE:-tradeflow:latest}
+    container_name: tradeflow-seoul-storefront
+    restart: unless-stopped
+    environment:
+      TF_ROLE: storefront
+      PORT: "3100"
+      NITRO_PORT: "3100"
+      # SSR 服务端跨海回源地址（指向上海 TradeFlow API）
+      NUXT_API_INTERNAL_BASE: ${SHANGHAI_API_ORIGIN}/api
+      # 浏览器端走同域 Nginx 转发 /api/public/*，无 CORS 问题
+      NUXT_PUBLIC_API_BASE: /api
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3100/ || exit 0"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+
+  gateway:
+    image: nginx:1.27-alpine
+    container_name: tradeflow-seoul-gateway
+    restart: unless-stopped
+    depends_on:
+      - storefront
+    ports:
+      - "${SEOUL_HTTP_PORT:-80}:80"
+    environment:
+      SHANGHAI_API_ORIGIN: ${SHANGHAI_API_ORIGIN}
+      SHANGHAI_API_HOST: ${SHANGHAI_API_HOST}
+    volumes:
+      - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - seoul_nginx_cache:/var/cache/nginx/storefront
+    mem_limit: 256m
+
+volumes:
+  seoul_nginx_cache:
