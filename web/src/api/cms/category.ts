@@ -92,6 +92,17 @@ export async function deleteSiteCategoryApi(id: string): Promise<void> {
   await http.delete<null>(`/cms/site-categories/${id}`)
 }
 
+/** 查询站点上架商品当前已绑定的分类 ID 列表 */
+export async function listSiteProductCategoryIdsApi(
+  siteId: string,
+  siteProductId: string,
+): Promise<string[]> {
+  const { data } = await http.get<string[]>('/cms/site-categories/bindings/product', {
+    params: { siteId, siteProductId },
+  })
+  return data ?? []
+}
+
 /** 绑定站点上架商品的站点分类列表 */
 export async function bindSiteProductCategoriesApi(payload: {
   siteId: string

@@ -185,6 +185,19 @@ export class CmsSiteCategoryService {
     return toSave.length > 0 ? this.productCategoryRepository.save(toSave) : []
   }
 
+  async listProductCategoryIds(
+    siteId: string,
+    siteProductId: string,
+    userId: string,
+  ): Promise<string[]> {
+    await this.siteScopeService.assertSiteAccess(userId, siteId)
+    const rows = await this.productCategoryRepository.find({
+      where: { siteId, siteProductId },
+      order: { sort: 'ASC', createTime: 'ASC' },
+    })
+    return rows.map(row => row.categoryId)
+  }
+
   private async assertSlugUnique(
     siteId: string,
     slug: string,

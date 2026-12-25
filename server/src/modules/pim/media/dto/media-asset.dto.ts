@@ -119,3 +119,65 @@ export class BindEntityMediaDto {
   @IsUUID('all')
   siteId?: string
 }
+
+export interface UploadedMediaFile {
+  originalname: string
+  mimetype: string
+  size: number
+  buffer: Buffer
+}
+
+export class UploadMediaAssetDto {
+  @ApiPropertyOptional({ description: '所属站点 ID（留空表示中央公共素材库）' })
+  @IsOptional()
+  @IsUUID('all')
+  siteId?: string
+
+  @ApiPropertyOptional({ description: '是否允许公开访问（FormData 传 "true" / "false"）' })
+  @IsOptional()
+  @IsString()
+  isPublic?: string
+
+  @ApiPropertyOptional({ description: '英文 alt / 标题' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  altEn?: string
+
+  @ApiPropertyOptional({ description: '中文 alt / 标题' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  altZh?: string
+
+  @ApiPropertyOptional({ description: '文档语种' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  locale?: string
+
+  @ApiPropertyOptional({ description: '文档版本号' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  version?: string
+}
+
+export class QueryEntityMediaDto {
+  @ApiProperty({ description: '实体类型', enum: Object.values(PIM_MEDIA_ENTITY_TYPE) })
+  @IsIn(Object.values(PIM_MEDIA_ENTITY_TYPE))
+  entityType: PimMediaEntityType
+
+  @ApiProperty({ description: '实体 ID' })
+  @IsUUID('all')
+  entityId: string
+
+  @ApiProperty({ description: '素材角色', enum: Object.values(PIM_MEDIA_ROLE) })
+  @IsIn(Object.values(PIM_MEDIA_ROLE))
+  mediaRole: PimMediaRole
+
+  @ApiPropertyOptional({ description: '站点级校验可选站点 ID' })
+  @IsOptional()
+  @IsUUID('all')
+  siteId?: string
+}

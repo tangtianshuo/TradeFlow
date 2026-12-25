@@ -118,6 +118,43 @@ export class StorefrontPublicController {
     return new StreamableFile(resolved.buffer)
   }
 
+  @ApiOperation({ summary: '按素材资产 ID 流式直出已授权公开图片/PDF（供后台缩略图与首尔边缘节点缓存回源）' })
+  @Get('assets/:assetId')
+  async getPublicAsset(
+    @Param('assetId') assetId: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const rawHost = this.extractRequestHost(req)
+    const resolved = await this.storefrontService.resolvePublicMediaAssetById(rawHost, assetId)
+    if (!resolved) {
+      res.status(404)
+      return new StreamableFile(Buffer.alloc(0))
+    }
+
+    res.setHeader('Content-Type', resolved.mimeType)
+    res.setHeader('ETag', `"${resolved.etag}"`)
+    res.setHeader('Cache-Control', 'public, max-age=86400')
+    return new StreamableFile(resolved.buffer)
+  }
+
+  @ApiOperation({ summary: '流式直出 public/* 公开对象存储文件' })
+  @Get('public-file')
+  async getPublicStorageFile(
+    @Query('key') key: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const resolved = await this.storefrontService.resolvePublicStorageFile(key ?? '')
+    if (!resolved) {
+      res.status(404)
+      return new StreamableFile(Buffer.alloc(0))
+    }
+
+    res.setHeader('Content-Type', resolved.mimeType)
+    res.setHeader('Cache-Control', 'public, max-age=86400')
+    return new StreamableFile(resolved.buffer)
+  }
+
   @ApiOperation({ summary: '输出独立站多语言 Sitemap XML' })
   @Get('seo/sitemap.xml')
   async getSitemap(

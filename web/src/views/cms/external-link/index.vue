@@ -27,7 +27,7 @@
           </el-button>
         </div>
         <el-button
-          v-permission="'pim:external-link:manage'"
+          v-hasPermi="'pim:external-link:manage'"
           type="primary"
           :disabled="!selectedSiteId"
           @click="dialogVisible = true"
@@ -50,7 +50,7 @@
         <el-table-column label="操作" width="100" fixed="right">
           <template #default="{ row }">
             <el-button
-              v-permission="'pim:external-link:manage'"
+              v-hasPermi="'pim:external-link:manage'"
               link
               type="danger"
               @click="handleDelete(row)"

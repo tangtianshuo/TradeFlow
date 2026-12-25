@@ -12,7 +12,7 @@ import type { Repository } from 'typeorm'
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
 import type { StorageService } from '../../../common/storage/storage.interface'
-import { STORAGE_SERVICE } from '../../../common/storage/storage.interface'
+import { STORAGE_SERVICE, normalizeStorageKey } from '../../../common/storage/storage.interface'
 import { PimMediaAssetEntity } from '../../pim/entities/pim-media-asset.entity'
 import { PimProductEntity } from '../../pim/entities/pim-product.entity'
 import { PimSiteProductEntity } from '../../pim/entities/pim-site-product.entity'
@@ -182,6 +182,85 @@ export class StorefrontPublicService {
       buffer,
       mimeType: asset.mimeType,
       etag: asset.sha256,
+    }
+  }
+
+  /** 按素材资产 UUID 流式直出已授权公开图片/PDF（校验 isPublic 与站点域跨站隔离） */
+  async resolvePublicMediaAssetById(
+    rawHost: string | undefined,
+    assetId: string,
+  ): Promise<{ buffer: Buffer, mimeType: string, etag: string } | null> {
+    if (!this.mediaAssetRepository || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(assetId))
+      return null
+
+    const asset = await this.mediaAssetRepository.findOne({ where: { id: assetId } })
+    if (!asset?.isPublic)
+      return null
+
+    // 若请求来自已绑定的独立站域名，禁止跨站读取另一站点的专属素材（中央共享素材 siteId=null 除外）
+    if (asset.siteId !== null && rawHost?.trim()) {
+      try {
+        const normalizedHost = normalizeHost(rawHost)
+        const domain = await this.domainRepository.findOne({ where: { host: normalizedHost } })
+        if (domain && domain.siteId !== asset.siteId)
+          return null
+      }
+      catch {
+        // 管理后台 IP:端口等非独立站域名允许预览缩略图
+      }
+    }
+
+    try {
+      const buffer = await this.storage.getObject(asset.storageKey)
+      return {
+        buffer,
+        mimeType: asset.mimeType || 'application/octet-stream',
+        etag: asset.sha256,
+      }
+    }
+    catch {
+      return null
+    }
+  }
+
+  /** 流式直出 public/* 公开对象存储文件（拒绝任何非 public/ 前缀键） */
+  async resolvePublicStorageFile(
+    rawKey: string,
+  ): Promise<{ buffer: Buffer, mimeType: string } | null> {
+    if (!rawKey?.trim())
+      return null
+
+    let normalized: string
+    try {
+      normalized = normalizeStorageKey(rawKey)
+    }
+    catch {
+      return null
+    }
+
+    if (!normalized.startsWith('public/'))
+      return null
+
+    const ext = normalized.split('.').pop()?.toLowerCase() ?? ''
+    const mimeMap: Record<string, string> = {
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      png: 'image/png',
+      webp: 'image/webp',
+      gif: 'image/gif',
+      svg: 'image/svg+xml',
+      pdf: 'application/pdf',
+    }
+
+    try {
+      const buffer = await this.storage.getObject(normalized)
+      return {
+        buffer,
+        mimeType: mimeMap[ext] ?? 'application/octet-stream',
+      }
+    }
+    catch {
+      return null
     }
   }
 
@@ -805,7 +884,10 @@ export class StorefrontPublicService {
   private publicImageUrl(key: string | null): string | null {
     if (!key?.startsWith('public/'))
       return null
-    return this.storage.getPublicUrl(key)
+    const raw = this.storage.getPublicUrl(key)
+    if (raw.startsWith('/public/'))
+      return `/api/public/storefront/public-file?key=${encodeURIComponent(key)}`
+    return raw
   }
 
   private toPublicProductVo(

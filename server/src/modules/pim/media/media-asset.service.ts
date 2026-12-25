@@ -4,23 +4,68 @@
  *
  * 描述: 统一素材资产与有序实体素材绑定服务：SHA-256 登记、公开授权校验、跨站隔离与多图/PDF 排序维护
  */
-import { Injectable } from '@nestjs/common'
+import { Inject, Injectable, Optional } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import { In } from 'typeorm'
+import { createHash } from 'node:crypto'
+import { In, IsNull } from 'typeorm'
 import type { Repository } from 'typeorm'
 
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
+import { STORAGE_SERVICE } from '../../../common/storage/storage.interface'
+import type { StorageService } from '../../../common/storage/storage.interface'
 import { SiteScopeService } from '../../system/scope/site-scope.service'
 import { PimEntityMediaEntity } from '../entities/pim-entity-media.entity'
 import { PimMediaAssetEntity } from '../entities/pim-media-asset.entity'
+import { PimProductEntity } from '../entities/pim-product.entity'
 import { PimErrorCode } from '../error-codes'
+import { PIM_MEDIA_ENTITY_TYPE, PIM_MEDIA_ROLE } from '../pim.constants'
 import type { PimMediaEntityType, PimMediaRole } from '../pim.constants'
 import type {
   BindEntityMediaDto,
   CreateMediaAssetDto,
+  QueryEntityMediaDto,
   QueryMediaAssetDto,
+  UploadMediaAssetDto,
+  UploadedMediaFile,
 } from './dto/media-asset.dto'
+
+const ALLOWED_UPLOAD_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/svg+xml',
+  'application/pdf',
+])
+
+const EXT_TO_MIME: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  svg: 'image/svg+xml',
+  pdf: 'application/pdf',
+}
+
+function sanitizeUploadFilename(rawName: string): string {
+  const popped = rawName.split(/[\\/]/).pop()?.trim() ?? ''
+  const base = popped.length > 0 ? popped : 'asset.bin'
+  const cleaned = base
+    .replaceAll(/[^a-zA-Z0-9._-]/g, '-')
+    .replaceAll(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+  return (cleaned.length > 0 ? cleaned : 'asset.bin').slice(-120)
+}
+
+function resolveUploadMimeType(file: UploadedMediaFile): string | null {
+  const raw = file.mimetype?.trim().toLowerCase() ?? ''
+  if (ALLOWED_UPLOAD_MIMES.has(raw))
+    return raw
+  const ext = file.originalname.split('.').pop()?.trim().toLowerCase() ?? ''
+  return EXT_TO_MIME[ext] ?? null
+}
 
 @Injectable()
 export class PimMediaAssetService {
@@ -30,6 +75,12 @@ export class PimMediaAssetService {
     @InjectRepository(PimEntityMediaEntity)
     private readonly entityMediaRepository: Repository<PimEntityMediaEntity>,
     private readonly siteScopeService: SiteScopeService,
+    @Optional()
+    @Inject(STORAGE_SERVICE)
+    private readonly storageService?: StorageService,
+    @Optional()
+    @InjectRepository(PimProductEntity)
+    private readonly productRepository?: Repository<PimProductEntity>,
   ) {}
 
   async create(dto: CreateMediaAssetDto, userId: string): Promise<PimMediaAssetEntity> {
@@ -51,6 +102,117 @@ export class PimMediaAssetService {
     })
 
     return this.assetRepository.save(entity)
+  }
+
+  /** 浏览器直传图片/PDF 至 S3 并按 SHA-256 幂等登记素材资产 */
+  async upload(
+    file: UploadedMediaFile | undefined,
+    dto: UploadMediaAssetDto,
+    userId: string,
+  ): Promise<PimMediaAssetEntity> {
+    if (!file?.buffer?.length) {
+      throw businessError(PimErrorCode.IMPORT_FILE_INVALID.message, {
+        code: PimErrorCode.IMPORT_FILE_INVALID,
+      })
+    }
+
+    const mimeType = resolveUploadMimeType(file)
+    if (!mimeType) {
+      throw businessError('仅支持上传 JPG / PNG / WebP / GIF / SVG 图片或 PDF 文档', {
+        code: PimErrorCode.IMPORT_FILE_INVALID,
+      })
+    }
+
+    if (!this.storageService)
+      throw businessError('对象存储服务未初始化')
+
+    const trimmedSiteId = dto.siteId?.trim() ?? ''
+    const siteId = trimmedSiteId.length > 0 ? trimmedSiteId : null
+    if (siteId)
+      await this.siteScopeService.assertSiteAccess(userId, siteId)
+
+    const isPublic = dto.isPublic === undefined
+      ? true
+      : dto.isPublic.trim().toLowerCase() !== 'false'
+
+    const sha256 = createHash('sha256').update(file.buffer).digest('hex')
+    const existing = await this.assetRepository.findOne({
+      where: {
+        siteId: siteId ?? IsNull(),
+        sha256,
+        isPublic,
+      },
+    })
+
+    if (existing) {
+      const existsInS3 = await this.storageService.exists(existing.storageKey)
+      if (!existsInS3) {
+        await this.storageService.putObject(existing.storageKey, file.buffer, {
+          contentType: existing.mimeType,
+        })
+      }
+      return existing
+    }
+
+    const safeName = sanitizeUploadFilename(file.originalname)
+    const scopeSegment = siteId ?? 'shared'
+    const visibilityPrefix = isPublic ? 'public' : 'private'
+    const storageKey = `${visibilityPrefix}/${scopeSegment}/assets/${sha256}-${safeName}`
+
+    await this.storageService.putObject(storageKey, file.buffer, { contentType: mimeType })
+
+    const altI18n: Record<string, string> = {}
+    if (dto.altEn?.trim())
+      altI18n.en = dto.altEn.trim()
+    if (dto.altZh?.trim())
+      altI18n['zh-CN'] = dto.altZh.trim()
+
+    const trimmedOriginal = file.originalname.trim()
+    const trimmedLocale = dto.locale?.trim() ?? ''
+    const trimmedVersion = dto.version?.trim() ?? ''
+    const entity = this.assetRepository.create({
+      siteId,
+      storageKey,
+      sha256,
+      mimeType,
+      fileSize: String(file.buffer.byteLength),
+      originalFilename: trimmedOriginal.length > 0 ? trimmedOriginal : safeName,
+      legacyPublicPath: null,
+      altI18n,
+      isPublic,
+      locale: trimmedLocale.length > 0 ? trimmedLocale : null,
+      version: trimmedVersion.length > 0 ? trimmedVersion : null,
+    })
+
+    return this.assetRepository.save(entity)
+  }
+
+  /** 查询实体当前已绑定的有序素材详情列表（供后台图集/PDF 编辑器回显） */
+  async listEntityMedia(
+    dto: QueryEntityMediaDto,
+    userId: string,
+  ): Promise<PimMediaAssetEntity[]> {
+    if (dto.siteId)
+      await this.siteScopeService.assertSiteAccess(userId, dto.siteId)
+
+    const links = await this.entityMediaRepository.find({
+      where: {
+        entityType: dto.entityType,
+        entityId: dto.entityId,
+        mediaRole: dto.mediaRole,
+      },
+      order: { sort: 'ASC', createTime: 'ASC' },
+    })
+    if (links.length === 0)
+      return []
+
+    const assets = await this.assetRepository.find({
+      where: { id: In([...new Set(links.map(l => l.assetId))]) },
+    })
+    const byId = new Map(assets.map(a => [a.id, a]))
+    return links
+      .map(l => byId.get(l.assetId))
+      .filter((a): a is PimMediaAssetEntity => Boolean(a))
   }
 
   async getPage(dto: QueryMediaAssetDto, userId: string): Promise<PageResult<PimMediaAssetEntity>> {
@@ -146,7 +308,32 @@ export class PimMediaAssetService {
       }
     }
 
-    return toSave.length > 0 ? this.entityMediaRepository.save(toSave) : []
+    const saved = toSave.length > 0 ? await this.entityMediaRepository.save(toSave) : []
+
+    // 产品主图集变更时，自动将首张公开图片同步至 product.coverImageKey，保持列表缩略图与前台降级一致
+    if (
+      dto.entityType === PIM_MEDIA_ENTITY_TYPE.PRODUCT
+      && dto.mediaRole === PIM_MEDIA_ROLE.GALLERY
+      && this.productRepository
+    ) {
+      let firstPublicKey: string | null = null
+      if (uniqueAssetIds.length > 0) {
+        const orderedAssets = await this.assetRepository.find({
+          where: { id: In(uniqueAssetIds) },
+        })
+        const map = new Map(orderedAssets.map(a => [a.id, a]))
+        for (const id of uniqueAssetIds) {
+          const candidate = map.get(id)
+          if (candidate?.isPublic && candidate.storageKey.startsWith('public/')) {
+            firstPublicKey = candidate.storageKey
+            break
+          }
+        }
+      }
+      await this.productRepository.update({ id: dto.entityId }, { coverImageKey: firstPublicKey })
+    }
+
+    return saved
   }
 
   /** 批量加载实体的有序公开素材（供发布快照与 Storefront 复用） */

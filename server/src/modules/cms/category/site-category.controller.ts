@@ -70,6 +70,17 @@ export class CmsSiteCategoryController {
     return this.siteCategoryService.remove(id, user.id)
   }
 
+  @ApiOperation({ summary: '查询站点上架商品当前已绑定的分类 ID 列表' })
+  @RequirePermissions(CMS_PERMISSION_CODES.CATEGORY_QUERY)
+  @Get('bindings/product')
+  async listProductCategoryIds(
+    @CurrentUser() user: AuthUser,
+    @Query('siteId') siteId: string,
+    @Query('siteProductId') siteProductId: string,
+  ): Promise<string[]> {
+    return this.siteCategoryService.listProductCategoryIds(siteId, siteProductId, user.id)
+  }
+
   @ApiOperation({ summary: '绑定站点上架商品的分类列表' })
   @OperateLog('站群管理', '绑定站点商品分类')
   @RequirePermissions(CMS_PERMISSION_CODES.CATEGORY_MANAGE)

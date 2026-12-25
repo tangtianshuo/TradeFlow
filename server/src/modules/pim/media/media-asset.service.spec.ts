@@ -66,4 +66,57 @@ describe('PimMediaAssetService', () => {
 
     expect(map.get('p1')?.map(a => a.id)).toEqual(['a4', 'a1'])
   })
+
+  it('直传图片自动计算 SHA-256 写入 S3，重复上传同哈希同站点文件自动幂等复用', async () => {
+    const savedAssets: Record<string, unknown>[] = []
+    const assetRepo = {
+      findOne: jest
+        .fn<() => Promise<unknown>>()
+        .mockResolvedValueOnce(null)
+        .mockImplementationOnce(() => Promise.resolve(savedAssets[0] ?? null)),
+      create: jest.fn((input: Record<string, unknown>) => ({ id: 'asset-new-1', ...input })),
+      save: jest.fn((entity: Record<string, unknown>) => {
+        savedAssets.push(entity)
+        return Promise.resolve(entity)
+      }),
+    } as unknown as Repository<PimMediaAssetEntity>
+    const entityMediaRepo = {} as Repository<PimEntityMediaEntity>
+    const siteScope = {
+      assertSiteAccess: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    } as unknown as SiteScopeService
+    const putObjectMock = jest.fn<() => Promise<unknown>>().mockResolvedValue({})
+    const existsMock = jest.fn<() => Promise<boolean>>().mockResolvedValue(true)
+    const storage = {
+      putObject: putObjectMock,
+      exists: existsMock,
+    }
+
+    const service = new PimMediaAssetService(
+      assetRepo,
+      entityMediaRepo,
+      siteScope,
+      storage as never,
+    )
+
+    const buf = Buffer.from('fake-webp-binary-content')
+    const first = await service.upload(
+      { originalname: 'hero bottle.webp', mimetype: 'image/webp', size: buf.length, buffer: buf },
+      { siteId: siteA, isPublic: 'true', altEn: 'Hero Bottle' },
+      'u-1',
+    )
+
+    expect(first.id).toBe('asset-new-1')
+    expect(first.isPublic).toBe(true)
+    expect(first.storageKey).toContain(`public/${siteA}/assets/`)
+    expect(first.altI18n).toEqual({ en: 'Hero Bottle' })
+    expect(putObjectMock).toHaveBeenCalledTimes(1)
+
+    const second = await service.upload(
+      { originalname: 'hero bottle.webp', mimetype: 'image/webp', size: buf.length, buffer: buf },
+      { siteId: siteA, isPublic: 'true' },
+      'u-1',
+    )
+    expect(second.id).toBe('asset-new-1')
+    expect(putObjectMock).toHaveBeenCalledTimes(1)
+  })
 })

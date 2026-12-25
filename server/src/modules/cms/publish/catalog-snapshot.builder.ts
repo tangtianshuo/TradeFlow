@@ -378,12 +378,18 @@ export class CmsCatalogSnapshotBuilder {
   private resolveAssetUrl(asset: PimMediaAssetEntity): string {
     if (asset.legacyPublicPath)
       return asset.legacyPublicPath
-    return this.storage.getPublicUrl(asset.storageKey)
+    const raw = this.storage.getPublicUrl(asset.storageKey)
+    if (raw.startsWith('http://') || raw.startsWith('https://'))
+      return raw
+    return `/api/public/storefront/assets/${asset.id}`
   }
 
   private publicStorageUrl(key: string | null): string | null {
     if (!key?.startsWith('public/'))
       return null
-    return this.storage.getPublicUrl(key)
+    const raw = this.storage.getPublicUrl(key)
+    if (raw.startsWith('/public/'))
+      return `/api/public/storefront/public-file?key=${encodeURIComponent(key)}`
+    return raw
   }
 }

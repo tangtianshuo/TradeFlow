@@ -180,7 +180,11 @@ import { ElMessage, type FormInstance } from 'element-plus'
 import { reactive, ref } from 'vue'
 
 import type { CmsSiteCategoryVO } from '@/api/cms/category'
-import { bindSiteProductCategoriesApi, listSiteCategoriesApi } from '@/api/cms/category'
+import {
+  bindSiteProductCategoriesApi,
+  listSiteCategoriesApi,
+  listSiteProductCategoryIdsApi,
+} from '@/api/cms/category'
 import type { PimSkuVO } from '@/api/pim/product'
 import { getSkuPageApi } from '@/api/pim/product'
 import type { PimSiteProductVO } from '@/api/pim/site-product'
@@ -242,12 +246,14 @@ async function open(row: PimSiteProductVO): Promise<void> {
   form.seoKeywordsZh = row.overrideSeoI18n?.['zh-CN']?.keywords ?? ''
   visible.value = true
 
-  const [skuPage, cats] = await Promise.all([
+  const [skuPage, cats, boundCategoryIds] = await Promise.all([
     getSkuPageApi({ productId: row.productId, pageNo: 1, pageSize: 100 }).catch(() => ({ list: [], total: 0 })),
     listSiteCategoriesApi(row.siteId).catch(() => []),
+    listSiteProductCategoryIdsApi(row.siteId, row.id).catch(() => []),
   ])
   productSkus.value = skuPage.list
   siteCategories.value = cats.filter(c => c.isEnabled)
+  form.categoryIds = boundCategoryIds
 }
 
 function resetForm(): void {
@@ -293,13 +299,11 @@ async function handleSubmit(): Promise<void> {
         },
       },
     })
-    if (form.categoryIds.length > 0) {
-      await bindSiteProductCategoriesApi({
-        siteId: record.value.siteId,
-        siteProductId: record.value.id,
-        categoryIds: form.categoryIds,
-      })
-    }
+    await bindSiteProductCategoriesApi({
+      siteId: record.value.siteId,
+      siteProductId: record.value.id,
+      categoryIds: form.categoryIds,
+    })
     ElMessage.success('站点商品覆写与白名单已保存')
     visible.value = false
     emit('saved')

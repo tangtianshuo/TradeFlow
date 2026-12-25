@@ -27,7 +27,7 @@
           </el-button>
         </div>
         <el-button
-          v-permission="'cms:category:manage'"
+          v-hasPermi="'cms:category:manage'"
           type="primary"
           :disabled="!selectedSiteId"
           @click="openDialog()"
@@ -64,7 +64,7 @@
         <el-table-column label="操作" width="160" fixed="right">
           <template #default="{ row }">
             <el-button
-              v-permission="'cms:category:manage'"
+              v-hasPermi="'cms:category:manage'"
               link
               type="primary"
               @click="openDialog(row)"
@@ -72,7 +72,7 @@
               编辑
             </el-button>
             <el-button
-              v-permission="'cms:category:manage'"
+              v-hasPermi="'cms:category:manage'"
               link
               type="danger"
               @click="handleDelete(row)"

@@ -134,6 +134,14 @@
             SKU 与详情
           </el-button>
           <el-button
+            v-hasPermi="'pim:media:manage'"
+            link
+            type="primary"
+            @click="openProductMedia(row)"
+          >
+            图集与PDF
+          </el-button>
+          <el-button
             v-hasPermi="'pim:product:update'"
             link
             type="primary"
@@ -263,6 +271,7 @@
     <SkuSaveDialog ref="skuSaveRef" @saved="refreshAfterSkuChange" />
     <SkuRenameDialog ref="skuRenameRef" @renamed="refreshAfterSkuChange" />
     <SkuVersionDrawer ref="skuVersionRef" />
+    <ProductMediaDialog ref="productMediaRef" @saved="loadProductTable" />
   </div>
 </template>
 
@@ -287,6 +296,7 @@ import N1Table from '@/components/N1Table/index.vue'
 import type { N1TableColumn } from '@/components/N1Table/types'
 import { dateTimeFormatter } from '@/utils/format'
 import ProductDetailDrawer from '@/views/pim/product/components/ProductDetailDrawer.vue'
+import ProductMediaDialog from '@/views/pim/product/components/ProductMediaDialog.vue'
 import ProductSaveDialog from '@/views/pim/product/components/ProductSaveDialog.vue'
 import SkuRenameDialog from '@/views/pim/product/components/SkuRenameDialog.vue'
 import SkuSaveDialog from '@/views/pim/product/components/SkuSaveDialog.vue'
@@ -302,7 +312,7 @@ const productColumns: N1TableColumn[] = [
   { field: 'skuCount', title: 'SKU 数', width: 85, align: 'center' },
   { field: 'status', title: '状态', width: 85, slot: 'status' },
   { field: 'createTime', title: '创建时间', minWidth: 165, formatter: dateTimeFormatter },
-  { field: 'action', title: '操作', width: 210, fixed: 'right', slot: 'action' },
+  { field: 'action', title: '操作', width: 270, fixed: 'right', slot: 'action' },
 ]
 
 const skuColumns: N1TableColumn[] = [
@@ -346,6 +356,11 @@ const detailDrawerRef = ref<InstanceType<typeof ProductDetailDrawer>>()
 const skuSaveRef = ref<InstanceType<typeof SkuSaveDialog>>()
 const skuRenameRef = ref<InstanceType<typeof SkuRenameDialog>>()
 const skuVersionRef = ref<InstanceType<typeof SkuVersionDrawer>>()
+const productMediaRef = ref<InstanceType<typeof ProductMediaDialog>>()
+
+function openProductMedia(row: PimProductVO): void {
+  productMediaRef.value?.open(row)
+}
 
 interface TreeOption {
   id: string

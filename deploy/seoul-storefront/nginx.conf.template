@@ -48,6 +48,43 @@ server {
         add_header X-Edge-Cache $upstream_cache_status;
     }
 
+    # 2b. 新上传公开素材与公共存储键直出（边缘长缓存 24h，与旧站媒体同级加速）
+    location ^~ /api/public/storefront/assets/ {
+        proxy_pass ${SHANGHAI_API_ORIGIN};
+        proxy_http_version 1.1;
+        proxy_ssl_server_name on;
+        proxy_set_header Host ${SHANGHAI_API_HOST};
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        proxy_cache sf_cache;
+        proxy_cache_key "$host$uri";
+        proxy_cache_valid 200 24h;
+        proxy_cache_valid 404 1m;
+        proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+        add_header X-Edge-Cache $upstream_cache_status;
+    }
+
+    location = /api/public/storefront/public-file {
+        proxy_pass ${SHANGHAI_API_ORIGIN};
+        proxy_http_version 1.1;
+        proxy_ssl_server_name on;
+        proxy_set_header Host ${SHANGHAI_API_HOST};
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        proxy_cache sf_cache;
+        proxy_cache_key "$host$request_uri";
+        proxy_cache_valid 200 24h;
+        proxy_cache_valid 404 1m;
+        proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+        add_header X-Edge-Cache $upstream_cache_status;
+    }
+
     # 3. Sitemap 与 Robots（缓存 5 分钟 + stale 兜底）
     location = /sitemap.xml {
         proxy_pass ${SHANGHAI_API_ORIGIN}/api/public/storefront/seo/sitemap.xml?host=$host;
