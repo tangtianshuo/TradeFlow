@@ -39,6 +39,14 @@ export const CmsErrorCode = {
   PAGE_NOT_EXISTS: new ErrorCode(400300001, '站点页面不存在'),
   /** 该站点下页面路径已存在 */
   PAGE_SLUG_DUPLICATE: new ErrorCode(400300002, '该站点下页面路径已存在'),
+  /** 站点分类不存在 */
+  SITE_CATEGORY_NOT_EXISTS: new ErrorCode(400300003, '站点分类不存在'),
+  /** 该站点下分类路径标识已存在 */
+  SITE_CATEGORY_SLUG_DUPLICATE: new ErrorCode(400300004, '该站点下分类路径标识已存在'),
+  /** 站点分类上级设置不正确（跨站或成环） */
+  SITE_CATEGORY_PARENT_INVALID: new ErrorCode(400300005, '站点分类上级设置不正确（跨站或成环）'),
+  /** 站点分类仍被子分类或商品引用，禁止删除或停用 */
+  SITE_CATEGORY_IN_USE: new ErrorCode(400300006, '站点分类仍被子分类或商品引用，禁止删除或停用'),
 
   // ===== 子域 004：预览与发布 =====
   /** 预览令牌无效或已过期 */
@@ -49,4 +57,6 @@ export const CmsErrorCode = {
   RELEASE_NOT_EXISTS: new ErrorCode(400400002, '发布版本快照不存在'),
   /** 站点已停用，禁止公开发布或预览 */
   SITE_DISABLED_FORBIDDEN: new ErrorCode(400400003, '站点已停用，禁止公开发布或预览'),
+  /** 请求站点标识与受控域名不匹配 */
+  STOREFRONT_HOST_MISMATCH: new ErrorCode(400400004, '请求站点标识与受控域名不匹配'),
 } as const

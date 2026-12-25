@@ -49,10 +49,20 @@ export const PimErrorCode = {
   MEDIA_TASK_NOT_EXISTS: new ErrorCode(300400003, '图片转存任务不存在'),
   /** 仅失败状态的图片任务允许手动重试 */
   MEDIA_TASK_RETRY_INVALID: new ErrorCode(300400004, '仅失败状态的图片任务允许手动重试'),
+  /** 素材资产不存在 */
+  MEDIA_ASSET_NOT_EXISTS: new ErrorCode(300400005, '素材资产不存在'),
 
   // ===== 子域 005：站点上架 =====
   /** 站点上架记录不存在 */
   SITE_PRODUCT_NOT_EXISTS: new ErrorCode(300500000, '站点上架记录不存在'),
   /** 该站点下商品 URL 标识已存在 */
   SITE_PRODUCT_SLUG_DUPLICATE: new ErrorCode(300500001, '该站点下商品 URL 标识已存在'),
+  /** 白名单 SKU 不属于当前产品或已停用 */
+  SITE_PRODUCT_SKU_INVALID: new ErrorCode(300500002, '白名单 SKU 不属于当前产品或已停用'),
+  /** 外链域名未在站点信任白名单中 */
+  EXTERNAL_LINK_DOMAIN_UNTRUSTED: new ErrorCode(300500003, '外链域名未在站点信任白名单中'),
+  /** 未授权或跨站素材禁止公开引用 */
+  MEDIA_ASSET_PUBLIC_FORBIDDEN: new ErrorCode(300500004, '未授权或跨站素材禁止公开引用'),
+  /** 站点商品外链不存在 */
+  EXTERNAL_LINK_NOT_EXISTS: new ErrorCode(300500005, '站点商品外链不存在'),
 } as const

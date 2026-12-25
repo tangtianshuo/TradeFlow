@@ -7,7 +7,8 @@
 import { Column, Entity, Index } from 'typeorm'
 
 import { BaseEntity } from '../../../common/orm/base.entity'
-import { CMS_SITE_STATUS } from '../cms.constants'
+import { CMS_SITE_STATUS, CMS_URL_LOCALE_MODE } from '../cms.constants'
+import type { CmsUrlLocaleMode, SiteExtendedConfig } from '../cms.constants'
 
 @Entity('cms_site')
 @Index('uk_cms_site_code', ['code'], { unique: true, where: 'deleted_at IS NULL' })
@@ -40,6 +41,14 @@ export class CmsSiteEntity extends BaseEntity {
   /** 默认主语种 */
   @Column({ type: 'varchar', length: 16, default: 'en' })
   defaultLocale: string
+
+  /** URL 多语言模式：prefix=/{locale}/...，query=?lang=... */
+  @Column({ type: 'varchar', length: 16, default: CMS_URL_LOCALE_MODE.PREFIX })
+  urlLocaleMode: CmsUrlLocaleMode
+
+  /** 站点扩展业务配置（品牌双语名、WhatsApp、外链白名单、Poenyhome 转化配置等） */
+  @Column({ type: 'jsonb', default: () => '\'{}\'::jsonb' })
+  siteConfig: SiteExtendedConfig
 
   /** 站点品牌 Logo、Favicon、Token 覆写 */
   @Column({ type: 'jsonb', default: () => '\'{}\'::jsonb' })

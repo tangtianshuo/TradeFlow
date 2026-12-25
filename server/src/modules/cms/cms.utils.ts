@@ -6,6 +6,8 @@
  */
 import { createHash } from 'node:crypto'
 
+import { CMS_URL_LOCALE_MODE } from './cms.constants'
+import type { CmsUrlLocaleMode } from './cms.constants'
 import { businessError } from '../../common/exceptions/business-error'
 
 /**
@@ -47,14 +49,21 @@ export function sha256Hex(raw: string): string {
   return createHash('sha256').update(raw).digest('hex')
 }
 
-/** 构建规范主域页面 URL（非默认语言沿用独立站 lang 参数） */
+/** 构建规范主域页面 URL：支持路径前缀（/{locale}/...）与查询参数（?lang=...）两种模式 */
 export function buildCanonicalUrl(
   primaryHost: string,
   slug: string,
   locale: string,
   defaultLocale: string,
+  mode: CmsUrlLocaleMode = CMS_URL_LOCALE_MODE.QUERY,
 ): string {
   const normalizedSlug = normalizePageSlug(slug)
+  if (mode === CMS_URL_LOCALE_MODE.PREFIX) {
+    const encodedLocale = encodeURIComponent(locale)
+    const suffix = normalizedSlug === '/' ? '' : normalizedSlug
+    return `https://${primaryHost}/${encodedLocale}${suffix}`
+  }
+
   const query = locale === defaultLocale ? '' : `?lang=${encodeURIComponent(locale)}`
   return `https://${primaryHost}${normalizedSlug}${query}`
 }
@@ -65,16 +74,20 @@ export function buildHreflangLinks(
   slug: string,
   locales: string[],
   defaultLocale: string,
+  mode: CmsUrlLocaleMode = CMS_URL_LOCALE_MODE.QUERY,
 ): { locale: string, url: string }[] {
   const uniqueLocales = [...new Set(locales.length > 0 ? locales : [defaultLocale])]
   const links = uniqueLocales.map(locale => ({
     locale,
-    url: buildCanonicalUrl(primaryHost, slug, locale, defaultLocale),
+    url: buildCanonicalUrl(primaryHost, slug, locale, defaultLocale, mode),
   }))
 
+  const xDefaultLocale = mode === CMS_URL_LOCALE_MODE.PREFIX && uniqueLocales.includes('en')
+    ? 'en'
+    : defaultLocale
   links.push({
     locale: 'x-default',
-    url: buildCanonicalUrl(primaryHost, slug, defaultLocale, defaultLocale),
+    url: buildCanonicalUrl(primaryHost, slug, xDefaultLocale, defaultLocale, mode),
   })
 
   return links

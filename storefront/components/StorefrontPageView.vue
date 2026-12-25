@@ -2,21 +2,42 @@
  * 作者: Void
  * 创建: 2026-12-11
  *
- * 描述: 独立站通用页面渲染容器：请求 /api/public/storefront/pages，注入双语 SEO Meta/canonical/hreflang 与渲染区块
+ * 描述: 独立站通用页面渲染容器：请求 /api/public/storefront/pages，注入双语 SEO Meta/canonical/hreflang 与渲染区块，并支持旧站核心公开页兜底与 8 个双语 FAQ
 -->
 <script setup lang="ts">
 import { computed, createError, useAsyncData, useHead } from '#imports'
 import BlockRenderer from '~/components/BlockRenderer.vue'
+import InquiryForm from '~/components/InquiryForm.vue'
 import { useStorefrontApiBase, useStorefrontContext } from '~/composables/useStorefrontContext'
-import type { ApiEnvelope, StorefrontPageResponse } from '~/types/storefront'
+import type { ApiEnvelope, StorefrontPageBlock, StorefrontPageResponse } from '~/types/storefront'
 import { storefrontFailure, unwrapApiResponse } from '~/utils/api'
-import { pickI18nText } from '~/utils/i18n'
+import { getUiText, pickI18nText } from '~/utils/i18n'
+import { buildFaqJsonLd, buildLocalizedCanonicalUrl, buildLocalizedHreflangLinks } from '~/utils/seo'
+import {
+  buildFaqBlock,
+  CORE_BILINGUAL_FAQS,
+  isKnownPublicFallbackSlug,
+  resolveFallbackPage,
+} from '~/utils/storefront-fallbacks'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   slug: string
-}>()
+  allowFallback?: boolean
+}>(), {
+  allowFallback: false,
+})
 
-const { site, locale, isPreview, previewToken } = useStorefrontContext()
+const {
+  site,
+  locale,
+  isPreview,
+  previewToken,
+  primaryHost,
+  isLocalePrefixMode,
+  supportedLocales,
+} = useStorefrontContext()
+
+const canFallback = computed(() => props.allowFallback && isKnownPublicFallbackSlug(props.slug))
 
 const { data: pageData, error } = await useAsyncData(
   () => `storefront-page-${site.value?.id}-${props.slug}-${locale.value}-${previewToken.value || 'pub'}`,
@@ -33,20 +54,65 @@ const { data: pageData, error } = await useAsyncData(
       query.previewToken = previewToken.value
     }
 
-    const raw = await $fetch<ApiEnvelope<StorefrontPageResponse> | StorefrontPageResponse>(
-      `${apiBase}/public/storefront/pages`,
-      { query },
-    )
-    return unwrapApiResponse(raw)
+    try {
+      const raw = await $fetch<ApiEnvelope<StorefrontPageResponse> | StorefrontPageResponse>(
+        `${apiBase}/public/storefront/pages`,
+        { query },
+      )
+      return unwrapApiResponse(raw)
+    }
+    catch (err) {
+      const failure = storefrontFailure(err)
+      if (canFallback.value && failure.statusCode === 404)
+        return null
+      throw err
+    }
   },
-  { watch: [locale] },
+  { watch: [locale, () => props.slug] },
 )
 
 if (error.value)
   throw createError(storefrontFailure(error.value))
-if (!pageData.value?.slug) {
+
+const fallbackDef = computed(() => (
+  !pageData.value?.slug && canFallback.value
+    ? resolveFallbackPage(props.slug, site.value?.name || 'TradeFlow')
+    : null
+))
+
+if (!pageData.value?.slug && !fallbackDef.value) {
   throw createError({ statusCode: 404, statusMessage: 'Page Not Found' })
 }
+
+const resolvedBlocks = computed<StorefrontPageBlock[]>(() => {
+  if (pageData.value?.slug) {
+    const cmsBlocks = pageData.value.blocks || []
+    const hasFaq = cmsBlocks.some(block => block.blockType === 'FAQ')
+    if (!hasFaq && (props.slug === '/resources' || props.slug.startsWith('/resources/'))) {
+      return [...cmsBlocks, buildFaqBlock(locale.value)]
+    }
+    return cmsBlocks
+  }
+  const fb = fallbackDef.value
+  if (!fb)
+    return []
+  return fb.showFaqs ? [...fb.blocks, buildFaqBlock(locale.value)] : fb.blocks
+})
+
+const showFallbackInquiry = computed(() => Boolean(fallbackDef.value?.showInquiryForm))
+
+const hasCoreFaqBlock = computed(() => resolvedBlocks.value.some(b => b.blockKey === 'core-bilingual-faq'))
+
+const faqJsonLd = computed(() => {
+  if (!hasCoreFaqBlock.value)
+    return null
+  return buildFaqJsonLd(
+    CORE_BILINGUAL_FAQS.map(item => ({
+      question: item.question[locale.value] || item.question.en,
+      answer: item.answer[locale.value] || item.answer.en,
+    })),
+  )
+})
 
 const resolvedSeo = computed(() => {
   const res = pageData.value
@@ -57,6 +123,9 @@ const resolvedSeo = computed(() => {
 })
 
 const pageTitle = computed(() => {
+  if (fallbackDef.value) {
+    return fallbackDef.value.title[locale.value] || fallbackDef.value.title.en
+  }
   const res = pageData.value
   const seoTitle = resolvedSeo.value.title
   if (seoTitle)
@@ -67,25 +136,42 @@ const pageTitle = computed(() => {
 })
 
 const pageDescription = computed(() => (
-  resolvedSeo.value.description
+  fallbackDef.value?.description[locale.value]
+  || resolvedSeo.value.description
   || site.value?.seoDefaultsI18n?.[locale.value]?.defaultDescription
   || ''
 ))
 
 const canonicalUrl = computed(() => (
-  pageData.value?.canonical || resolvedSeo.value.canonical || ''
+  pageData.value?.canonical
+  || resolvedSeo.value.canonical
+  || buildLocalizedCanonicalUrl({
+    host: primaryHost.value,
+    path: props.slug,
+    locale: locale.value,
+    usePrefix: isLocalePrefixMode.value,
+  })
 ))
 
-const hreflangLinks = computed(() => (
-  pageData.value?.hreflang ?? resolvedSeo.value.hreflang ?? []
-))
+const hreflangLinks = computed(() => {
+  const fromApi = pageData.value?.hreflang ?? resolvedSeo.value.hreflang
+  if (fromApi && fromApi.length > 0)
+    return fromApi
+  return buildLocalizedHreflangLinks({
+    host: primaryHost.value,
+    path: props.slug,
+    supportedLocales: supportedLocales.value,
+    defaultLocale: site.value?.defaultLocale,
+    usePrefix: isLocalePrefixMode.value,
+  })
+})
 
 const shouldNoIndex = computed(() => Boolean(isPreview.value || pageData.value?.isPreview))
 
 useHead({
   title: () => pageTitle.value,
   meta: () => {
-    const tags: Array<{ name?: string; property?: string; content: string }> = []
+    const tags: Array<{ name?: string, property?: string, content: string }> = []
     if (pageDescription.value) {
       tags.push({ name: 'description', content: pageDescription.value })
       tags.push({ property: 'og:description', content: pageDescription.value })
@@ -105,7 +191,7 @@ useHead({
     return tags
   },
   link: () => {
-    const links: Array<{ rel: string; href: string; hreflang?: string }> = []
+    const links: Array<{ rel: string, href: string, hreflang?: string }> = []
     if (canonicalUrl.value) {
       links.push({ rel: 'canonical', href: canonicalUrl.value })
     }
@@ -118,14 +204,33 @@ useHead({
     }
     return links
   },
+  script: () => (
+    faqJsonLd.value
+      ? [{
+        key: 'page-faq-jsonld',
+        type: 'application/ld+json',
+        innerHTML: JSON.stringify(faqJsonLd.value),
+      }]
+      : []
+  ),
 })
 </script>
 
 <template>
   <main>
     <BlockRenderer
-      :blocks="pageData?.blocks || []"
+      :blocks="resolvedBlocks"
       :inline-products="pageData?.products"
     />
+    <section v-if="showFallbackInquiry" class="n1-container n1-page-inquiry">
+      <InquiryForm :title="getUiText(locale, 'submitInquiry')" />
+    </section>
   </main>
 </template>
+
+<style scoped>
+.n1-page-inquiry {
+  padding-top: 16px;
+  padding-bottom: 48px;
+}
+</style>

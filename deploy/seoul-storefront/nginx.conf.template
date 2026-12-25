@@ -1,0 +1,136 @@
+# 首尔边缘节点 Nginx 模板（由 nginx:1.27-alpine 启动时通过 envsubst 自动注入 SHANGHAI_API_ORIGIN / SHANGHAI_API_HOST）
+# 特性：
+# 1. 开启 proxy_cache + use_stale，上海发版重启或跨境短暂抖动期间前台零中断；
+# 2. 强制重写 X-Forwarded-Host 为受控 $host（poenyhome.com / safetybackpack.com），杜绝客户端伪造；
+# 3. 预览令牌请求与 POST 询盘提交自动绕过缓存，直通上海 API；
+# 4. 品牌独立站域名彻底禁止暴露 /admin 与非公开 /api/*。
+
+proxy_cache_path /var/cache/nginx/storefront levels=1:2 keys_zone=sf_cache:20m max_size=512m inactive=60m use_temp_path=off;
+
+map "$arg_preview_token$arg_previewToken" $sf_bypass_cache {
+    ""      0;
+    default 1;
+}
+
+server {
+    listen 80;
+    server_name _;
+
+    client_max_body_size 10m;
+
+    gzip on;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_types text/plain text/css application/javascript application/json application/xml image/svg+xml;
+
+    # 1. 禁止通过独立站域名访问后台
+    location ^~ /admin {
+        return 404;
+    }
+
+    # 2. 旧站公开图片/PDF 路径兼容（边缘长缓存 24h，减少跨海回源；使用 ^~ 避免被 /api/ 兜底规则抢占）
+    location ^~ /api/media/file/ {
+        rewrite ^/api/media/file/([^/]+)$ /api/public/storefront/media-compat/$1 break;
+        proxy_pass ${SHANGHAI_API_ORIGIN};
+        proxy_http_version 1.1;
+        proxy_ssl_server_name on;
+        proxy_set_header Host ${SHANGHAI_API_HOST};
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        proxy_cache sf_cache;
+        proxy_cache_key "$host$uri";
+        proxy_cache_valid 200 24h;
+        proxy_cache_valid 404 1m;
+        proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+        add_header X-Edge-Cache $upstream_cache_status;
+    }
+
+    # 3. Sitemap 与 Robots（缓存 5 分钟 + stale 兜底）
+    location = /sitemap.xml {
+        proxy_pass ${SHANGHAI_API_ORIGIN}/api/public/storefront/seo/sitemap.xml?host=$host;
+        proxy_http_version 1.1;
+        proxy_ssl_server_name on;
+        proxy_set_header Host ${SHANGHAI_API_HOST};
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        proxy_cache sf_cache;
+        proxy_cache_key "$host/sitemap.xml";
+        proxy_cache_valid 200 5m;
+        proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+    }
+
+    location = /robots.txt {
+        proxy_pass ${SHANGHAI_API_ORIGIN}/api/public/storefront/seo/robots.txt?host=$host;
+        proxy_http_version 1.1;
+        proxy_ssl_server_name on;
+        proxy_set_header Host ${SHANGHAI_API_HOST};
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        proxy_cache sf_cache;
+        proxy_cache_key "$host/robots.txt";
+        proxy_cache_valid 200 5m;
+        proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+    }
+
+    # 4. 公开询盘与写操作直通上海 API（绝对不缓存）
+    location ^~ /api/public/crm/ {
+        proxy_pass ${SHANGHAI_API_ORIGIN};
+        proxy_http_version 1.1;
+        proxy_ssl_server_name on;
+        proxy_set_header Host ${SHANGHAI_API_HOST};
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 30s;
+    }
+
+    # 5. 其余公开只读 API（60s 短缓存，预览态自动绕过）
+    location ^~ /api/public/ {
+        proxy_pass ${SHANGHAI_API_ORIGIN};
+        proxy_http_version 1.1;
+        proxy_ssl_server_name on;
+        proxy_set_header Host ${SHANGHAI_API_HOST};
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        proxy_cache sf_cache;
+        proxy_cache_bypass $sf_bypass_cache;
+        proxy_no_cache $sf_bypass_cache;
+        proxy_cache_key "$host$request_uri";
+        proxy_cache_valid 200 60s;
+        proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+    }
+
+    # 拦截所有非公开 /api/*
+    location ^~ /api/ {
+        return 404;
+    }
+
+    # 6. 独立站页面反代至本机 Nuxt SSR（GET 60s 边缘缓存 + stale 容错，预览态自动绕过）
+    location / {
+        proxy_pass http://storefront:3100;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        proxy_cache sf_cache;
+        proxy_cache_bypass $sf_bypass_cache;
+        proxy_no_cache $sf_bypass_cache;
+        proxy_cache_key "$host$request_uri";
+        proxy_cache_valid 200 60s;
+        proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+        add_header X-Edge-Cache $upstream_cache_status;
+    }
+}

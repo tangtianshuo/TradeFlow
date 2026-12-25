@@ -24,6 +24,7 @@ import { Public } from '../../../common/decorators/public.decorator'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
 import { RateLimit } from '../../../common/rate-limit/rate-limit.decorator'
 import { SkipSignature } from '../../../common/signature/decorators/skip-signature.decorator'
+import type { SnapshotCatalogCategory } from '../cms.constants'
 
 @ApiTags('Storefront 公开解析与 SEO')
 @Public()
@@ -56,15 +57,32 @@ export class StorefrontPublicController {
 
   @ApiOperation({ summary: '获取独立站页面区块、SEO、canonical 与 hreflang' })
   @Get('pages')
-  async getPage(@Query() dto: StorefrontPagesQueryDto): Promise<StorefrontPageVo> {
+  async getPage(
+    @Query() dto: StorefrontPagesQueryDto,
+    @Req() req: Request,
+  ): Promise<StorefrontPageVo> {
+    await this.storefrontService.assertHostMatchesSite(this.extractRequestHost(req), dto.siteId)
     return this.storefrontService.getPage(dto)
+  }
+
+  @ApiOperation({ summary: '获取独立站分类树（非预览态读已发布目录快照）' })
+  @Get('categories')
+  async getCategories(
+    @Query('siteId') siteId: string,
+    @Query('previewToken') previewToken: string | undefined,
+    @Req() req: Request,
+  ): Promise<SnapshotCatalogCategory[]> {
+    await this.storefrontService.assertHostMatchesSite(this.extractRequestHost(req), siteId)
+    return this.storefrontService.getCategories(siteId, previewToken)
   }
 
   @ApiOperation({ summary: '分页获取独立站已上架公开产品列表' })
   @Get('products')
   async getProducts(
     @Query() dto: StorefrontProductsQueryDto,
+    @Req() req: Request,
   ): Promise<PageResult<StorefrontPublicProductVo>> {
+    await this.storefrontService.assertHostMatchesSite(this.extractRequestHost(req), dto.siteId)
     return this.storefrontService.getProducts(dto)
   }
 
@@ -73,8 +91,31 @@ export class StorefrontPublicController {
   async getProductBySlug(
     @Param('slug') slug: string,
     @Query() dto: StorefrontProductDetailQueryDto,
+    @Req() req: Request,
   ): Promise<StorefrontPublicProductVo> {
+    await this.storefrontService.assertHostMatchesSite(this.extractRequestHost(req), dto.siteId)
     return this.storefrontService.getProductBySlug(slug, dto)
+  }
+
+  @ApiOperation({ summary: '兼容旧站 /api/media/file/:filename 公开素材直出' })
+  @Get('media-compat/:filename')
+  async getLegacyMedia(
+    @Param('filename') filename: string,
+    @Query('host') queryHost: string | undefined,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const rawHost = this.extractRequestHost(req) ?? queryHost ?? ''
+    const resolved = await this.storefrontService.resolveLegacyPublicMedia(rawHost, filename)
+    if (!resolved) {
+      res.status(404)
+      return new StreamableFile(Buffer.alloc(0))
+    }
+
+    res.setHeader('Content-Type', resolved.mimeType)
+    res.setHeader('ETag', `"${resolved.etag}"`)
+    res.setHeader('Cache-Control', 'public, max-age=86400')
+    return new StreamableFile(resolved.buffer)
   }
 
   @ApiOperation({ summary: '输出独立站多语言 Sitemap XML' })
@@ -105,5 +146,13 @@ export class StorefrontPublicController {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8')
     res.setHeader('Cache-Control', dto.previewToken ? 'private, no-store' : 'public, max-age=300')
     return new StreamableFile(Buffer.from(content, 'utf-8'))
+  }
+
+  private extractRequestHost(req: Request): string | undefined {
+    const forwarded = req.headers['x-forwarded-host']
+    if (typeof forwarded === 'string' && forwarded.trim())
+      return forwarded.split(',')[0].trim()
+    const host = req.headers.host
+    return typeof host === 'string' && host.trim() ? host.trim() : undefined
   }
 }

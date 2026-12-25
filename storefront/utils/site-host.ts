@@ -8,6 +8,7 @@
 import type { StorefrontLocale } from '~/types/storefront'
 
 const VALID_HOST_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/
+const LOCALE_SEGMENT_PATTERN = /^(?:en(?:-[a-z]{2})?|zh(?:-(?:cn|hans|tw|hk))?)$/i
 
 /**
  * 规范化请求 Host（优先读取受控网关透传的 X-Forwarded-Host 首段，回退 Host）：
@@ -52,13 +53,57 @@ export function resolveSupportedLocale(rawLocale: string | undefined | null): St
   return lower.startsWith('zh') ? 'zh-CN' : 'en'
 }
 
+/** 判断路径首段是否为受支持的多语言前缀（如 en / zh-CN / zh / en-US） */
+export function isLocalePathSegment(
+  segment: string | undefined | null,
+  supportedLocales?: string[],
+): boolean {
+  if (!segment)
+    return false
+  const trimmed = segment.trim()
+  if (!LOCALE_SEGMENT_PATTERN.test(trimmed))
+    return false
+  if (!supportedLocales?.length)
+    return true
+  const normalized = resolveSupportedLocale(trimmed)
+  return supportedLocales.map(item => resolveSupportedLocale(item)).includes(normalized)
+}
+
+/** 从 URL 路径首段提取语种与剥离语种前缀后的子路径 */
+export function extractLocaleFromPath(
+  rawPath: string | undefined | null,
+  supportedLocales?: string[],
+): { locale: StorefrontLocale | null, strippedPath: string } {
+  if (!rawPath)
+    return { locale: null, strippedPath: '/' }
+
+  const [pathOnly] = rawPath.split(/[?#]/)
+  const segments = pathOnly.split('/').filter(Boolean)
+  const first = segments[0]
+
+  if (first && isLocalePathSegment(first, supportedLocales)) {
+    const rest = segments.slice(1).join('/')
+    return {
+      locale: resolveSupportedLocale(first),
+      strippedPath: rest ? `/${rest}` : '/',
+    }
+  }
+
+  return {
+    locale: null,
+    strippedPath: segments.length > 0 ? `/${segments.join('/')}` : '/',
+  }
+}
+
 /**
  * 按优先级协商站点启用语种：
- * 1. URL 参数（?lang= / ?locale=）
- * 2. 持久化 Cookie
- * 3. 站点默认语种 / Accept-Language
+ * 1. 路径前缀（/{locale}/...）
+ * 2. URL 参数（?lang= / ?locale=）
+ * 3. 持久化 Cookie
+ * 4. 站点默认语种 / Accept-Language
  */
 export function negotiateSiteLocale(options: {
+  pathLocale?: string | null
   queryLocale?: string | null
   cookieLocale?: string | null
   siteDefaultLocale?: string | null
@@ -69,6 +114,7 @@ export function negotiateSiteLocale(options: {
     .map((item) => resolveSupportedLocale(item))
 
   const candidates = [
+    options.pathLocale,
     options.queryLocale,
     options.cookieLocale,
     options.siteDefaultLocale,
@@ -84,6 +130,51 @@ export function negotiateSiteLocale(options: {
   }
 
   return allowed[0] ?? 'en'
+}
+
+/** 为站内相对路径附加或替换 /{locale} 前缀（保留查询串与锚点，外链原样返回） */
+export function buildLocalePrefixedPath(
+  path: string,
+  locale: StorefrontLocale,
+  usePrefix: boolean,
+): string {
+  if (!usePrefix || !path || path.startsWith('http://') || path.startsWith('https://')
+    || path.startsWith('mailto:') || path.startsWith('tel:') || path.startsWith('#')) {
+    return path
+  }
+
+  const hashIdx = path.indexOf('#')
+  const hashPart = hashIdx >= 0 ? path.slice(hashIdx) : ''
+  const withoutHash = hashIdx >= 0 ? path.slice(0, hashIdx) : path
+
+  const queryIdx = withoutHash.indexOf('?')
+  const queryPart = queryIdx >= 0 ? withoutHash.slice(queryIdx) : ''
+  const pathname = queryIdx >= 0 ? withoutHash.slice(0, queryIdx) : withoutHash
+
+  const { strippedPath } = extractLocaleFromPath(pathname)
+  const prefixed = strippedPath === '/' ? `/${locale}` : `/${locale}${strippedPath}`
+  return `${prefixed}${queryPart}${hashPart}`
+}
+
+/** 构造语言切换目标路径（路径前缀模式切换至 /{nextLocale}/... 并移除冗余 lang/locale 参数） */
+export function buildSwitchLocalePath(
+  currentFullPath: string,
+  nextLocale: StorefrontLocale,
+  usePrefix: boolean,
+): string {
+  const parsed = new URL(currentFullPath || '/', 'https://placeholder.local')
+  if (usePrefix) {
+    const { strippedPath } = extractLocaleFromPath(parsed.pathname)
+    parsed.pathname = strippedPath === '/' ? `/${nextLocale}` : `/${nextLocale}${strippedPath}`
+    parsed.searchParams.delete('lang')
+    parsed.searchParams.delete('locale')
+  }
+  else {
+    parsed.searchParams.set('lang', nextLocale)
+  }
+
+  const search = parsed.searchParams.toString()
+  return `${parsed.pathname}${search ? `?${search}` : ''}${parsed.hash}`
 }
 
 /**

@@ -4,7 +4,7 @@
  *
  * 描述: 站点上架与内容覆写服务：校验 SiteScope 权限、停用产品/全停用 SKU 阻断、站内 slug 查重与覆写更新
  */
-import { Injectable } from '@nestjs/common'
+import { Injectable, Optional } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, Not } from 'typeorm'
 import type { Repository } from 'typeorm'
@@ -14,6 +14,7 @@ import type { PageResult } from '../../../common/interfaces/page-result.interfac
 import { SystemErrorCode } from '../../system/error-codes'
 import { SiteScopeService } from '../../system/scope/site-scope.service'
 import { PimProductEntity } from '../entities/pim-product.entity'
+import { PimSiteProductSkuEntity } from '../entities/pim-site-product-sku.entity'
 import { PimSiteProductEntity } from '../entities/pim-site-product.entity'
 import { PimSkuEntity } from '../entities/pim-sku.entity'
 import { PimErrorCode } from '../error-codes'
@@ -36,6 +37,9 @@ export class PimSiteProductService {
     @InjectRepository(PimSkuEntity)
     private readonly skuRepository: Repository<PimSkuEntity>,
     private readonly siteScopeService: SiteScopeService,
+    @Optional()
+    @InjectRepository(PimSiteProductSkuEntity)
+    private readonly siteProductSkuRepository?: Repository<PimSiteProductSkuEntity>,
   ) {}
 
   /** 按站点权限分页查询站点商品与覆写信息 */
@@ -93,13 +97,22 @@ export class PimSiteProductService {
     if (records.length === 0)
       return { list: [], total }
 
-    const products = await this.productRepository.find({
-      where: { id: In([...new Set(records.map(r => r.productId))]) },
-    })
+    const [products, enabledSkusBySiteProduct] = await Promise.all([
+      this.productRepository.find({
+        where: { id: In([...new Set(records.map(r => r.productId))]) },
+      }),
+      this.loadEnabledSkuIdsMap(records.map(r => r.id)),
+    ])
     const productById = new Map(products.map(p => [p.id, p]))
 
     return {
-      list: records.map(record => this.toVo(record, productById.get(record.productId) ?? null)),
+      list: records.map(record =>
+        this.toVo(
+          record,
+          productById.get(record.productId) ?? null,
+          enabledSkusBySiteProduct.get(record.id) ?? [],
+        ),
+      ),
       total,
     }
   }
@@ -240,9 +253,30 @@ export class PimSiteProductService {
       record.overrideSeoI18n = dto.overrideSeoI18n
     if (dto.sort !== undefined)
       record.sort = dto.sort
+    if (dto.publicLocales !== undefined)
+      record.publicLocales = [...new Set(dto.publicLocales.map(l => l.trim()).filter(Boolean))]
+    if (dto.faqI18n !== undefined)
+      record.faqI18n = dto.faqI18n
+    if (dto.homePromoted !== undefined)
+      record.homePromoted = dto.homePromoted
+    if (dto.whatsappOverride !== undefined)
+      record.whatsappOverride = dto.whatsappOverride?.trim() ?? null
+    if (dto.whatsappOverrideRegion !== undefined)
+      record.whatsappOverrideRegion = dto.whatsappOverrideRegion?.trim() ?? null
+    if (dto.extraConfig !== undefined)
+      record.extraConfig = dto.extraConfig
+
+    let enabledSkuIds: string[]
+    if (dto.enabledSkuIds !== undefined) {
+      enabledSkuIds = await this.syncEnabledSkus(record, dto.enabledSkuIds)
+    }
+    else {
+      const map = await this.loadEnabledSkuIdsMap([record.id])
+      enabledSkuIds = map.get(record.id) ?? []
+    }
 
     const saved = await this.siteProductRepository.save(record)
-    return this.toVo(saved, product)
+    return this.toVo(saved, product, enabledSkuIds)
   }
 
   /** 按站点与 slug 查询已上架商品（供 CMS/Storefront 公开展示复用） */
@@ -273,7 +307,84 @@ export class PimSiteProductService {
     }
   }
 
-  private toVo(record: PimSiteProductEntity, product: PimProductEntity | null): SiteProductVo {
+  /** 同步站点商品的展示 SKU 白名单（强校验 SKU 归属当前产品且非停用） */
+  async syncEnabledSkus(record: PimSiteProductEntity, rawSkuIds: string[]): Promise<string[]> {
+    const uniqueSkuIds = [...new Set(rawSkuIds)]
+    if (!this.siteProductSkuRepository)
+      return uniqueSkuIds
+
+    if (uniqueSkuIds.length > 0) {
+      const skus = await this.skuRepository.find({ where: { id: In(uniqueSkuIds) } })
+      const skuMap = new Map(skus.map(s => [s.id, s]))
+      for (const skuId of uniqueSkuIds) {
+        const sku = skuMap.get(skuId)
+        if (sku?.productId !== record.productId || sku.status === PIM_SKU_STATUS.DISABLED) {
+          throw businessError(PimErrorCode.SITE_PRODUCT_SKU_INVALID.message, {
+            code: PimErrorCode.SITE_PRODUCT_SKU_INVALID,
+          })
+        }
+      }
+    }
+
+    const existing = await this.siteProductSkuRepository.find({
+      where: { siteProductId: record.id },
+    })
+    const existingBySkuId = new Map(existing.map(item => [item.skuId, item]))
+    const targetSet = new Set(uniqueSkuIds)
+
+    const toSoftDelete = existing.filter(item => !targetSet.has(item.skuId))
+    if (toSoftDelete.length > 0)
+      await this.siteProductSkuRepository.softRemove(toSoftDelete)
+
+    const toSave: PimSiteProductSkuEntity[] = []
+    for (let idx = 0; idx < uniqueSkuIds.length; idx += 1) {
+      const skuId = uniqueSkuIds[idx]
+      const current = existingBySkuId.get(skuId)
+      if (current) {
+        current.sort = idx
+        toSave.push(current)
+      }
+      else {
+        toSave.push(
+          this.siteProductSkuRepository.create({
+            siteId: record.siteId,
+            siteProductId: record.id,
+            productId: record.productId,
+            skuId,
+            sort: idx,
+          }),
+        )
+      }
+    }
+
+    if (toSave.length > 0)
+      await this.siteProductSkuRepository.save(toSave)
+
+    return uniqueSkuIds
+  }
+
+  private async loadEnabledSkuIdsMap(siteProductIds: string[]): Promise<Map<string, string[]>> {
+    const result = new Map<string, string[]>()
+    if (!this.siteProductSkuRepository || siteProductIds.length === 0)
+      return result
+
+    const rows = await this.siteProductSkuRepository.find({
+      where: { siteProductId: In(siteProductIds) },
+      order: { sort: 'ASC', createTime: 'ASC' },
+    })
+    for (const row of rows) {
+      const list = result.get(row.siteProductId) ?? []
+      list.push(row.skuId)
+      result.set(row.siteProductId, list)
+    }
+    return result
+  }
+
+  private toVo(
+    record: PimSiteProductEntity,
+    product: PimProductEntity | null,
+    enabledSkuIds: string[] = [],
+  ): SiteProductVo {
     return {
       id: record.id,
       siteId: record.siteId,
@@ -288,6 +399,13 @@ export class PimSiteProductService {
       overrideSeoI18n: record.overrideSeoI18n,
       resolvedTitleI18n: record.overrideTitleI18n ?? product?.nameI18n ?? {},
       siteSlug: record.siteSlug,
+      publicLocales: record.publicLocales ?? ['en'],
+      faqI18n: record.faqI18n ?? [],
+      homePromoted: record.homePromoted ?? false,
+      whatsappOverride: record.whatsappOverride ?? null,
+      whatsappOverrideRegion: record.whatsappOverrideRegion ?? null,
+      extraConfig: record.extraConfig ?? {},
+      enabledSkuIds,
       sort: record.sort,
       createTime: record.createTime,
       updateTime: record.updateTime,

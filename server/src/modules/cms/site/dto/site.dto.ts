@@ -20,7 +20,13 @@ import {
 } from 'class-validator'
 
 import { PageParamDto } from '../../../../common/dto/page.dto'
-import { CMS_DNS_STATUS, CMS_SITE_STATUS, CMS_TLS_STATUS } from '../../cms.constants'
+import {
+  CMS_DNS_STATUS,
+  CMS_SITE_STATUS,
+  CMS_TLS_STATUS,
+  CMS_URL_LOCALE_MODE,
+} from '../../cms.constants'
+import type { CmsUrlLocaleMode, SiteExtendedConfig } from '../../cms.constants'
 
 export interface SiteDomainVo {
   id: string
@@ -45,6 +51,8 @@ export interface SiteVo {
   defaultCollectionId: string | null
   locales: string[]
   defaultLocale: string
+  urlLocaleMode: CmsUrlLocaleMode
+  siteConfig: SiteExtendedConfig
   themeConfig: Record<string, unknown>
   contactConfig: Record<string, unknown>
   navigationI18n: Record<string, unknown>
@@ -199,6 +207,16 @@ export class SiteCreateDto {
   @IsOptional()
   @IsObject({ message: '站级 SEO 配置必须为对象' })
   seoDefaultsI18n?: Record<string, unknown>
+
+  @ApiPropertyOptional({ description: 'URL 多语言模式', enum: ['prefix', 'query'] })
+  @IsOptional()
+  @IsIn([CMS_URL_LOCALE_MODE.PREFIX, CMS_URL_LOCALE_MODE.QUERY])
+  urlLocaleMode?: CmsUrlLocaleMode
+
+  @ApiPropertyOptional({ description: '站点扩展业务配置（信任域名、店铺浮标、OEM/ODM 等）' })
+  @IsOptional()
+  @IsObject({ message: '站点扩展配置必须为对象' })
+  siteConfig?: SiteExtendedConfig
 }
 
 export class SiteUpdateDto {
@@ -246,6 +264,16 @@ export class SiteUpdateDto {
   @IsOptional()
   @IsObject({ message: '站级 SEO 配置必须为对象' })
   seoDefaultsI18n?: Record<string, unknown>
+
+  @ApiPropertyOptional({ description: 'URL 多语言模式', enum: ['prefix', 'query'] })
+  @IsOptional()
+  @IsIn([CMS_URL_LOCALE_MODE.PREFIX, CMS_URL_LOCALE_MODE.QUERY])
+  urlLocaleMode?: CmsUrlLocaleMode
+
+  @ApiPropertyOptional({ description: '站点扩展业务配置（信任域名、店铺浮标、OEM/ODM 等）' })
+  @IsOptional()
+  @IsObject({ message: '站点扩展配置必须为对象' })
+  siteConfig?: SiteExtendedConfig
 }
 
 export class SiteStatusUpdateDto {

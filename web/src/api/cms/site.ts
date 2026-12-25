@@ -201,6 +201,14 @@ export interface CmsSiteVO {
   defaultCollectionId: string | null
   locales: string[]
   defaultLocale: string
+  urlLocaleMode?: 'prefix' | 'query'
+  siteConfig?: {
+    trustedDomains?: string[]
+    autoReceipt?: boolean
+    shopConfig?: { enabled?: boolean; label?: string; url?: string }
+    oemConfig?: { label?: string; details?: string }
+    [key: string]: unknown
+  }
   themeConfig: Record<string, unknown>
   contactConfig: Record<string, unknown>
   navigationI18n: Record<string, unknown>
@@ -245,6 +253,8 @@ export interface CmsSiteCreateData {
   defaultCollectionId?: string | null
   locales: string[]
   defaultLocale: string
+  urlLocaleMode?: 'prefix' | 'query'
+  siteConfig?: Record<string, unknown>
   primaryHost?: string
   themeConfig?: Record<string, unknown>
   contactConfig?: Record<string, unknown>
@@ -258,6 +268,8 @@ export interface CmsSiteUpdateData {
   defaultCollectionId?: string | null
   locales?: string[]
   defaultLocale?: string
+  urlLocaleMode?: 'prefix' | 'query'
+  siteConfig?: Record<string, unknown>
   themeConfig?: Record<string, unknown>
   contactConfig?: Record<string, unknown>
   navigationI18n?: Record<string, unknown>

@@ -16,5 +16,5 @@ const slug = computed(() => normalizePageSlug(route.params.slug as string | stri
 </script>
 
 <template>
-  <StorefrontPageView :slug="slug" />
+  <StorefrontPageView :slug="slug" allow-fallback />
 </template>

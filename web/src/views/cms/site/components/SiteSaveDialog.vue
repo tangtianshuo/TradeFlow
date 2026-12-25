@@ -127,6 +127,59 @@
       <el-form-item label="站级 SEO 后缀">
         <el-input v-model="form.seoSuffixEn" placeholder="如 | Apex CNC Manufacturer" />
       </el-form-item>
+
+      <el-divider content-position="left">
+        独立站路由、外链白名单与转化配置
+      </el-divider>
+
+      <el-row :gutter="16">
+        <el-col :span="12">
+          <el-form-item label="URL 多语言模式">
+            <el-select v-model="form.urlLocaleMode" style="width: 100%">
+              <el-option label="路径前缀 (/{locale}/...)" value="prefix" />
+              <el-option label="查询参数 (?lang=...)" value="query" />
+            </el-select>
+          </el-form-item>
+        </el-col>
+        <el-col :span="12">
+          <el-form-item label="客户询盘自动回执">
+            <el-switch v-model="form.autoReceipt" />
+          </el-form-item>
+        </el-col>
+      </el-row>
+
+      <el-form-item label="信任外链域名">
+        <el-input
+          v-model="form.trustedDomainsText"
+          placeholder="逗号分隔，如 alibaba.com, tiktok.com"
+        />
+      </el-form-item>
+
+      <el-row :gutter="16">
+        <el-col :span="8">
+          <el-form-item label="店铺转化浮标">
+            <el-switch v-model="form.shopEnabled" />
+          </el-form-item>
+        </el-col>
+        <el-col :span="16">
+          <el-form-item label="浮标按钮文案">
+            <el-input v-model="form.shopLabel" placeholder="如 Click to Shop" maxlength="48" />
+          </el-form-item>
+        </el-col>
+      </el-row>
+
+      <el-form-item v-if="form.shopEnabled" label="店铺跳转 URL">
+        <el-input v-model="form.shopUrl" placeholder="须命中上方信任外链域名（HTTPS）" />
+      </el-form-item>
+
+      <el-form-item label="OEM/ODM 引导说明">
+        <el-input
+          v-model="form.oemDetails"
+          type="textarea"
+          :rows="2"
+          placeholder="选填：Poenyhome 等站点的 OEM/ODM 定制说明"
+        />
+      </el-form-item>
     </el-form>
     <template #footer>
       <el-button @click="visible = false">
@@ -175,6 +228,13 @@ const form = reactive({
   contactEmail: '',
   whatsapp: '',
   seoSuffixEn: '',
+  urlLocaleMode: 'prefix' as 'prefix' | 'query',
+  autoReceipt: false,
+  trustedDomainsText: '',
+  shopEnabled: false,
+  shopLabel: 'Click to Shop',
+  shopUrl: '',
+  oemDetails: '',
 })
 
 const rules: FormRules = {
@@ -198,6 +258,15 @@ async function open(site?: CmsSiteVO): Promise<void> {
     form.contactEmail = String(detail.contactConfig?.email ?? '')
     form.whatsapp = String(detail.contactConfig?.whatsapp ?? '')
     form.seoSuffixEn = String((detail.seoDefaultsI18n?.en as Record<string, unknown> | undefined)?.titleSuffix ?? '')
+    form.urlLocaleMode = detail.urlLocaleMode ?? 'prefix'
+    form.autoReceipt = Boolean(detail.siteConfig?.autoReceipt)
+    form.trustedDomainsText = Array.isArray(detail.siteConfig?.trustedDomains)
+      ? detail.siteConfig.trustedDomains.join(', ')
+      : ''
+    form.shopEnabled = Boolean(detail.siteConfig?.shopConfig?.enabled)
+    form.shopLabel = detail.siteConfig?.shopConfig?.label ?? 'Click to Shop'
+    form.shopUrl = detail.siteConfig?.shopConfig?.url ?? ''
+    form.oemDetails = detail.siteConfig?.oemConfig?.details ?? ''
   }
 }
 
@@ -214,6 +283,13 @@ function resetForm(): void {
   form.contactEmail = ''
   form.whatsapp = ''
   form.seoSuffixEn = ''
+  form.urlLocaleMode = 'prefix'
+  form.autoReceipt = false
+  form.trustedDomainsText = ''
+  form.shopEnabled = false
+  form.shopLabel = 'Click to Shop'
+  form.shopUrl = ''
+  form.oemDetails = ''
 }
 
 async function handleSubmit(): Promise<void> {
@@ -230,6 +306,22 @@ async function handleSubmit(): Promise<void> {
     const seoDefaultsI18n = form.seoSuffixEn.trim()
       ? { en: { titleSuffix: form.seoSuffixEn.trim() } }
       : {}
+    const trustedDomains = form.trustedDomainsText
+      .split(/[,\n]/)
+      .map(d => d.trim().toLowerCase())
+      .filter(Boolean)
+    const siteConfig = {
+      trustedDomains,
+      autoReceipt: form.autoReceipt,
+      shopConfig: {
+        enabled: form.shopEnabled,
+        label: form.shopLabel.trim() || undefined,
+        url: form.shopUrl.trim() || undefined,
+      },
+      oemConfig: {
+        details: form.oemDetails.trim() || undefined,
+      },
+    }
     if (form.id) {
       await updateSiteApi(form.id, {
         name: form.name.trim(),
@@ -237,6 +329,8 @@ async function handleSubmit(): Promise<void> {
         defaultCollectionId: form.defaultCollectionId,
         locales: form.locales,
         defaultLocale: form.defaultLocale,
+        urlLocaleMode: form.urlLocaleMode,
+        siteConfig,
         contactConfig,
         seoDefaultsI18n,
       })
@@ -250,6 +344,8 @@ async function handleSubmit(): Promise<void> {
         defaultCollectionId: form.defaultCollectionId,
         locales: form.locales,
         defaultLocale: form.defaultLocale,
+        urlLocaleMode: form.urlLocaleMode,
+        siteConfig,
         primaryHost: form.primaryHost.trim() ? normalizeDomainHost(form.primaryHost) : undefined,
         contactConfig,
         seoDefaultsI18n,

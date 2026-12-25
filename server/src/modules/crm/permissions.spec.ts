@@ -4,11 +4,11 @@ import { CRM_MODULE_NAME, CRM_PERMISSIONS, CRM_PERMISSION_CODES } from './permis
 import { PermissionRegistry } from '../system/permissions'
 
 describe('crm 模块权限点注册表', () => {
-  it('应包含全部 21 个权限点且不得存在重复权限串', () => {
+  it('应包含全部 22 个权限点且不得存在重复权限串', () => {
     const codes = CRM_PERMISSIONS.map(point => point.code)
-    expect(codes.length).toBe(21)
-    expect(new Set(codes).size).toBe(21)
-    expect(Object.keys(CRM_PERMISSION_CODES).length).toBe(21)
+    expect(codes.length).toBe(22)
+    expect(new Set(codes).size).toBe(22)
+    expect(Object.keys(CRM_PERMISSION_CODES).length).toBe(22)
   })
 
   it('清单权限串应全部为三段冒号小写形态且首段为 crm', () => {
@@ -18,13 +18,14 @@ describe('crm 模块权限点注册表', () => {
     }
   })
 
-  it('接入注册表应校验通过并完整注册 21 个 crm 权限点（含售后与推荐权限）', () => {
+  it('接入注册表应校验通过并完整注册 22 个 crm 权限点（含售后、推荐与历史导入权限）', () => {
     const registry = new PermissionRegistry()
     const beforeCount = registry.allCodes().length
     registry.registerModule({ module: CRM_MODULE_NAME, points: CRM_PERMISSIONS })
-    expect(registry.allCodes().length).toBe(beforeCount + 21)
+    expect(registry.allCodes().length).toBe(beforeCount + 22)
     expect(registry.contains(CRM_PERMISSION_CODES.ACCOUNT_QUERY)).toBe(true)
     expect(registry.contains(CRM_PERMISSION_CODES.INQUIRY_CLAIM)).toBe(true)
+    expect(registry.contains(CRM_PERMISSION_CODES.INQUIRY_IMPORT)).toBe(true)
     expect(registry.contains(CRM_PERMISSION_CODES.OPPORTUNITY_REOPEN)).toBe(true)
     expect(registry.contains(CRM_PERMISSION_CODES.HANDOVER_EXECUTE)).toBe(true)
     expect(registry.contains(CRM_PERMISSION_CODES.AFTER_SALES_UPDATE)).toBe(true)

@@ -40,6 +40,56 @@
         </el-col>
       </el-row>
 
+      <el-row :gutter="16">
+        <el-col :span="12">
+          <el-form-item label="公开语种">
+            <el-select v-model="form.publicLocales" multiple style="width: 100%">
+              <el-option label="English (en)" value="en" />
+              <el-option label="简体中文 (zh-CN)" value="zh-CN" />
+            </el-select>
+          </el-form-item>
+        </el-col>
+        <el-col :span="12">
+          <el-form-item label="首页主推">
+            <el-switch v-model="form.homePromoted" />
+          </el-form-item>
+        </el-col>
+      </el-row>
+
+      <el-form-item label="展示 SKU 白名单">
+        <el-select
+          v-model="form.enabledSkuIds"
+          multiple
+          filterable
+          placeholder="选择该站点允许展示的 SKU（按选择顺序展示）"
+          style="width: 100%"
+        >
+          <el-option
+            v-for="sku in productSkus"
+            :key="sku.id"
+            :label="`${sku.skuCode} (${sku.nameI18n?.en || sku.nameI18n?.['zh-CN'] || '-'})`"
+            :value="sku.id"
+          />
+        </el-select>
+      </el-form-item>
+
+      <el-form-item label="关联站点分类">
+        <el-select
+          v-model="form.categoryIds"
+          multiple
+          filterable
+          placeholder="可选：绑定本站启用中的站点分类"
+          style="width: 100%"
+        >
+          <el-option
+            v-for="cat in siteCategories"
+            :key="cat.id"
+            :label="`${cat.nameI18n?.en || cat.nameI18n?.['zh-CN'] || cat.slug} (${cat.slug})`"
+            :value="cat.id"
+          />
+        </el-select>
+      </el-form-item>
+
       <el-tabs v-model="activeLocaleTab">
         <el-tab-pane label="英文覆写 (en)" name="en">
           <el-form-item label="覆写标题">
@@ -129,6 +179,10 @@
 import { ElMessage, type FormInstance } from 'element-plus'
 import { reactive, ref } from 'vue'
 
+import type { CmsSiteCategoryVO } from '@/api/cms/category'
+import { bindSiteProductCategoriesApi, listSiteCategoriesApi } from '@/api/cms/category'
+import type { PimSkuVO } from '@/api/pim/product'
+import { getSkuPageApi } from '@/api/pim/product'
 import type { PimSiteProductVO } from '@/api/pim/site-product'
 import { updateSiteProductApi } from '@/api/pim/site-product'
 
@@ -139,11 +193,17 @@ const submitting = ref(false)
 const activeLocaleTab = ref('en')
 const formRef = ref<FormInstance>()
 const record = ref<PimSiteProductVO | null>(null)
+const productSkus = ref<PimSkuVO[]>([])
+const siteCategories = ref<CmsSiteCategoryVO[]>([])
 
 const form = reactive({
   siteSlug: '',
   sort: 0,
   isPublished: false,
+  publicLocales: ['en'] as string[],
+  homePromoted: false,
+  enabledSkuIds: [] as string[],
+  categoryIds: [] as string[],
   titleEn: '',
   titleZh: '',
   summaryEn: '',
@@ -158,12 +218,16 @@ const form = reactive({
   seoKeywordsZh: '',
 })
 
-function open(row: PimSiteProductVO): void {
+async function open(row: PimSiteProductVO): Promise<void> {
   record.value = row
   activeLocaleTab.value = 'en'
   form.siteSlug = row.siteSlug ?? ''
   form.sort = row.sort
   form.isPublished = row.isPublished
+  form.publicLocales = row.publicLocales?.length ? [...row.publicLocales] : ['en']
+  form.homePromoted = Boolean(row.homePromoted)
+  form.enabledSkuIds = row.enabledSkuIds ? [...row.enabledSkuIds] : []
+  form.categoryIds = []
   form.titleEn = row.overrideTitleI18n?.en ?? ''
   form.titleZh = row.overrideTitleI18n?.['zh-CN'] ?? ''
   form.summaryEn = row.overrideSummaryI18n?.en ?? ''
@@ -177,6 +241,13 @@ function open(row: PimSiteProductVO): void {
   form.seoDescZh = row.overrideSeoI18n?.['zh-CN']?.description ?? ''
   form.seoKeywordsZh = row.overrideSeoI18n?.['zh-CN']?.keywords ?? ''
   visible.value = true
+
+  const [skuPage, cats] = await Promise.all([
+    getSkuPageApi({ productId: row.productId, pageNo: 1, pageSize: 100 }).catch(() => ({ list: [], total: 0 })),
+    listSiteCategoriesApi(row.siteId).catch(() => []),
+  ])
+  productSkus.value = skuPage.list
+  siteCategories.value = cats.filter(c => c.isEnabled)
 }
 
 function resetForm(): void {
@@ -194,6 +265,9 @@ async function handleSubmit(): Promise<void> {
       siteSlug: form.siteSlug.trim() || null,
       sort: form.sort,
       isPublished: form.isPublished,
+      publicLocales: form.publicLocales.length > 0 ? form.publicLocales : ['en'],
+      homePromoted: form.homePromoted,
+      enabledSkuIds: form.enabledSkuIds,
       overrideTitleI18n: {
         en: form.titleEn.trim(),
         'zh-CN': form.titleZh.trim(),
@@ -219,7 +293,14 @@ async function handleSubmit(): Promise<void> {
         },
       },
     })
-    ElMessage.success('站点商品覆写已保存')
+    if (form.categoryIds.length > 0) {
+      await bindSiteProductCategoriesApi({
+        siteId: record.value.siteId,
+        siteProductId: record.value.id,
+        categoryIds: form.categoryIds,
+      })
+    }
+    ElMessage.success('站点商品覆写与白名单已保存')
     visible.value = false
     emit('saved')
   }

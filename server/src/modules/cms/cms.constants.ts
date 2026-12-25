@@ -8,6 +8,116 @@
 /** 多语言文本映射 */
 export type CmsI18nText = Record<string, string>
 
+/** 站点 URL 多语言模式：prefix=路径前缀（/{locale}/...），query=查询参数（?lang=...） */
+export const CMS_URL_LOCALE_MODE = {
+  PREFIX: 'prefix',
+  QUERY: 'query',
+} as const
+
+export type CmsUrlLocaleMode = (typeof CMS_URL_LOCALE_MODE)[keyof typeof CMS_URL_LOCALE_MODE]
+
+/** 站点扩展业务配置（品牌名、WhatsApp、外链白名单、Poenyhome 转化配置等） */
+export interface SiteExtendedConfig {
+  publicBrandNameI18n?: CmsI18nText
+  organizationNameI18n?: CmsI18nText
+  whatsapp?: string
+  whatsappRegion?: string
+  trustedDomains?: string[]
+  autoReceipt?: boolean
+  shopConfig?: {
+    enabled?: boolean
+    label?: string
+    url?: string
+  }
+  oemConfig?: {
+    label?: string
+    details?: string
+  }
+  [key: string]: unknown
+}
+
+/** 历史迁移映射实体类型 */
+export const CMS_LEGACY_ENTITY_TYPE = {
+  SITE: 'site',
+  CATEGORY: 'category',
+  PRODUCT: 'product',
+  SKU: 'sku',
+  SITE_PRODUCT: 'site_product',
+  MEDIA: 'media',
+  INQUIRY: 'inquiry',
+  EXTERNAL_LINK: 'external_link',
+} as const
+
+export type CmsLegacyEntityType = (typeof CMS_LEGACY_ENTITY_TYPE)[keyof typeof CMS_LEGACY_ENTITY_TYPE]
+
+/** 目录公开投影中的分类节点 */
+export interface SnapshotCatalogCategory {
+  id: string
+  parentId: string | null
+  slug: string
+  nameI18n: CmsI18nText
+  descriptionI18n: CmsI18nText
+  imageUrl: string | null
+  seoI18n: Record<string, unknown>
+  buyingGuideI18n: CmsI18nText
+  comparisonParametersI18n: CmsI18nText
+  sort: number
+}
+
+/** 目录公开投影中的白名单 SKU */
+export interface SnapshotCatalogSku {
+  id: string
+  skuCode: string
+  versionNo: number
+  nameI18n: CmsI18nText
+  unit: string
+  moq: number
+  referencePrice: string | null
+  currency: string
+  specs: Record<string, unknown>
+  images: string[]
+  sort: number
+}
+
+/** 目录公开投影中的上架商品 */
+export interface SnapshotCatalogProduct {
+  siteProductId: string
+  productId: string
+  spuCode: string
+  siteSlug: string
+  brandName: string | null
+  model: string | null
+  manufacturerModel: string | null
+  material: string | null
+  featuresI18n: CmsI18nText[]
+  applications: string[]
+  parameters: { name: CmsI18nText, value: CmsI18nText }[]
+  coverImageUrl: string | null
+  gallery: { url: string, altI18n: CmsI18nText, legacyPublicPath: string | null }[]
+  documents: { url: string, altI18n: CmsI18nText, locale: string | null, version: string | null, legacyPublicPath: string | null }[]
+  titleI18n: CmsI18nText
+  summaryI18n: CmsI18nText
+  descriptionI18n: CmsI18nText
+  seoI18n: Record<string, unknown> | null
+  publicLocales: string[]
+  faqI18n: { question: CmsI18nText, answer: CmsI18nText }[]
+  homePromoted: boolean
+  whatsappOverride: string | null
+  whatsappOverrideRegion: string | null
+  categoryIds: string[]
+  skus: SnapshotCatalogSku[]
+  externalLinks: { platform: string, kind: string, url: string, skuId: string | null }[]
+  sort: number
+  updatedAt: string
+}
+
+/** 发布版本冻结的完整目录公开投影 */
+export interface PublishCatalogSnapshotPayload {
+  categories: SnapshotCatalogCategory[]
+  products: SnapshotCatalogProduct[]
+  generatedAt: string
+}
+
 /** 通用启用/停用状态（模板、产品集合） */
 export const CMS_ENABLE_STATUS = {
   DISABLED: 0,
@@ -166,6 +276,8 @@ export interface PublishSnapshotPayload {
     name: string
     locales: string[]
     defaultLocale: string
+    urlLocaleMode?: CmsUrlLocaleMode
+    siteConfig?: SiteExtendedConfig
     themeConfig: Record<string, unknown>
     contactConfig: Record<string, unknown>
     navigationI18n: Record<string, unknown>

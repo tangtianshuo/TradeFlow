@@ -4,7 +4,7 @@
  *
  * 描述: Storefront 公开解析与 SEO 服务：Host 路由解析、别名 301 重定向、预览态绕过缓存与 Sitemap/Robots 生成
  */
-import { Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable, Optional } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In } from 'typeorm'
 import type { Repository } from 'typeorm'
@@ -13,12 +13,19 @@ import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
 import type { StorageService } from '../../../common/storage/storage.interface'
 import { STORAGE_SERVICE } from '../../../common/storage/storage.interface'
+import { PimMediaAssetEntity } from '../../pim/entities/pim-media-asset.entity'
 import { PimProductEntity } from '../../pim/entities/pim-product.entity'
 import { PimSiteProductEntity } from '../../pim/entities/pim-site-product.entity'
 import { PimSkuEntity } from '../../pim/entities/pim-sku.entity'
 import { PIM_PRODUCT_STATUS, PIM_SKU_STATUS } from '../../pim/pim.constants'
-import { CMS_ENABLE_STATUS, CMS_SITE_STATUS } from '../cms.constants'
-import type { SnapshotPage } from '../cms.constants'
+import { CMS_ENABLE_STATUS, CMS_SITE_STATUS, CMS_URL_LOCALE_MODE } from '../cms.constants'
+import type {
+  CmsUrlLocaleMode,
+  PublishCatalogSnapshotPayload,
+  SnapshotCatalogCategory,
+  SnapshotCatalogProduct,
+  SnapshotPage,
+} from '../cms.constants'
 import {
   buildCanonicalUrl,
   buildHreflangLinks,
@@ -29,7 +36,9 @@ import {
 } from '../cms.utils'
 import { CmsPageBlockEntity } from '../entities/cms-page-block.entity'
 import { CmsPageEntity } from '../entities/cms-page.entity'
+import { CmsPublishCatalogSnapshotEntity } from '../entities/cms-publish-catalog-snapshot.entity'
 import { CmsPublishReleaseEntity } from '../entities/cms-publish-release.entity'
+import { CmsSiteCategoryEntity } from '../entities/cms-site-category.entity'
 import { CmsSiteDomainEntity } from '../entities/cms-site-domain.entity'
 import { CmsSiteEntity } from '../entities/cms-site.entity'
 import { CmsErrorCode } from '../error-codes'
@@ -66,7 +75,115 @@ export class StorefrontPublicService {
     private readonly publishService: CmsPublishService,
     private readonly collections: CmsCollectionService,
     @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
+    @Optional()
+    @InjectRepository(CmsPublishCatalogSnapshotEntity)
+    private readonly catalogSnapshotRepository?: Repository<CmsPublishCatalogSnapshotEntity>,
+    @Optional()
+    @InjectRepository(CmsSiteCategoryEntity)
+    private readonly siteCategoryRepository?: Repository<CmsSiteCategoryEntity>,
+    @Optional()
+    @InjectRepository(PimMediaAssetEntity)
+    private readonly mediaAssetRepository?: Repository<PimMediaAssetEntity>,
   ) {}
+
+  /** 校验受控 Host 与传入 siteId 是否归属同一站点（防止跨站篡改 siteId） */
+  async assertHostMatchesSite(rawHost: string | undefined, siteId: string): Promise<void> {
+    if (!rawHost?.trim())
+      return
+    let normalizedHost: string
+    try {
+      normalizedHost = normalizeHost(rawHost)
+    }
+    catch {
+      return
+    }
+    const domain = await this.domainRepository.findOne({ where: { host: normalizedHost } })
+    if (domain && domain.siteId !== siteId) {
+      throw businessError(CmsErrorCode.STOREFRONT_HOST_MISMATCH.message, {
+        status: 403,
+        code: CmsErrorCode.STOREFRONT_HOST_MISMATCH,
+      })
+    }
+  }
+
+  /** 获取站点已发布（或预览态）的分类树列表 */
+  async getCategories(
+    siteId: string,
+    previewToken?: string,
+  ): Promise<SnapshotCatalogCategory[]> {
+    const site = await this.assertPublicSiteAccessible(siteId, previewToken)
+    const isPreview = Boolean(previewToken?.trim())
+
+    if (!isPreview) {
+      const catalog = await this.loadActiveCatalogSnapshot(site)
+      if (catalog)
+        return catalog.categories
+    }
+
+    if (!this.siteCategoryRepository)
+      return []
+
+    const rows = await this.siteCategoryRepository.find({
+      where: { siteId: site.id, isEnabled: true },
+      order: { sort: 'ASC', createTime: 'ASC' },
+    })
+    return rows.map(cat => ({
+      id: cat.id,
+      parentId: cat.parentId,
+      slug: cat.slug,
+      nameI18n: cat.nameI18n ?? {},
+      descriptionI18n: cat.descriptionI18n ?? {},
+      imageUrl: null,
+      seoI18n: cat.seoI18n ?? {},
+      buyingGuideI18n: cat.buyingGuideI18n ?? {},
+      comparisonParametersI18n: cat.comparisonParametersI18n ?? {},
+      sort: cat.sort,
+    }))
+  }
+
+  /** 兼容旧站 /api/media/file/:filename 公开素材直出（强校验公开授权与站点归属） */
+  async resolveLegacyPublicMedia(
+    rawHost: string,
+    filename: string,
+  ): Promise<{ buffer: Buffer, mimeType: string, etag: string } | null> {
+    if (!this.mediaAssetRepository || !rawHost?.trim() || !filename?.trim())
+      return null
+
+    if (filename.includes('/') || filename.includes('\\') || filename.includes('..'))
+      return null
+
+    let normalizedHost: string
+    try {
+      normalizedHost = normalizeHost(rawHost)
+    }
+    catch {
+      return null
+    }
+
+    const domain = await this.domainRepository.findOne({ where: { host: normalizedHost } })
+    if (!domain)
+      return null
+
+    const site = await this.siteRepository.findOne({ where: { id: domain.siteId } })
+    if (!site || site.status === CMS_SITE_STATUS.DISABLED)
+      return null
+
+    const legacyPath = `/api/media/file/${filename}`
+    const asset = await this.mediaAssetRepository.findOne({
+      where: { legacyPublicPath: legacyPath },
+    })
+    if (!asset?.isPublic)
+      return null
+    if (asset.siteId !== null && asset.siteId !== site.id)
+      return null
+
+    const buffer = await this.storage.getObject(asset.storageKey)
+    return {
+      buffer,
+      mimeType: asset.mimeType,
+      etag: asset.sha256,
+    }
+  }
 
   /**
    * 按 Host（及可选 previewToken）解析独立站上下文：
@@ -222,6 +339,7 @@ export class StorefrontPublicService {
         order: { sort: 'ASC', createTime: 'ASC' },
       })
 
+      const urlMode = this.resolveUrlLocaleMode(site.urlLocaleMode)
       return {
         siteId: site.id,
         locale,
@@ -240,8 +358,8 @@ export class StorefrontPublicService {
           sort: b.sort,
           isVisible: b.isVisible,
         })),
-        canonical: buildCanonicalUrl(primaryHost, page.slug, locale, site.defaultLocale),
-        hreflang: buildHreflangLinks(primaryHost, page.slug, locales, site.defaultLocale),
+        canonical: buildCanonicalUrl(primaryHost, page.slug, locale, site.defaultLocale, urlMode),
+        hreflang: buildHreflangLinks(primaryHost, page.slug, locales, site.defaultLocale, urlMode),
         isPreview: true,
         noindex: true,
         releaseVersion: null,
@@ -254,6 +372,7 @@ export class StorefrontPublicService {
     const defaultLocale = snapshot.site.defaultLocale
     const locale = dto.locale && locales.includes(dto.locale) ? dto.locale : defaultLocale
     const primaryHost = snapshot.primaryHost
+    const urlMode = this.resolveUrlLocaleMode(snapshot.site.urlLocaleMode ?? site.urlLocaleMode)
 
     const snapshotPage: SnapshotPage | undefined = snapshot.pages.find(
       p => normalizePageSlug(p.slug) === targetSlug,
@@ -275,17 +394,18 @@ export class StorefrontPublicService {
       titleI18n: snapshotPage.titleI18n ?? {},
       seoI18n: snapshotPage.seoI18n ?? {},
       blocks: snapshotPage.blocks ?? [],
-      canonical: buildCanonicalUrl(primaryHost, snapshotPage.slug, locale, defaultLocale),
-      hreflang: buildHreflangLinks(primaryHost, snapshotPage.slug, locales, defaultLocale),
+      canonical: buildCanonicalUrl(primaryHost, snapshotPage.slug, locale, defaultLocale, urlMode),
+      hreflang: buildHreflangLinks(primaryHost, snapshotPage.slug, locales, defaultLocale, urlMode),
       isPreview: false,
       noindex: false,
       releaseVersion: release.versionNo,
     }
   }
 
-  /** 分页获取站点已上架且含有效（非停用）SKU 的公开产品列表 */
+  /** 分页获取站点已上架且含有效（非停用）SKU 的公开产品列表（非预览态优先读取不可变目录快照） */
   async getProducts(dto: StorefrontProductsQueryDto): Promise<PageResult<StorefrontPublicProductVo>> {
-    await this.assertPublicSiteAccessible(dto.siteId, dto.previewToken)
+    const site = await this.assertPublicSiteAccessible(dto.siteId, dto.previewToken)
+    const isPreview = Boolean(dto.previewToken?.trim())
 
     let selected: Set<string> | undefined
     if (dto.collectionId) {
@@ -294,6 +414,34 @@ export class StorefrontPublicService {
         return { list: [], total: 0 }
       selected = new Set(await this.collections.resolveProductIds(collection))
     }
+
+    const keyword = dto.keyword?.trim().toLowerCase()
+
+    // 非预览态：100% 读取生效版本冻结的目录公开投影，彻底隔离草稿与活表改动
+    if (!isPreview) {
+      const catalog = await this.loadActiveCatalogSnapshot(site)
+      if (catalog) {
+        const visibleItems: StorefrontPublicProductVo[] = []
+        for (const item of catalog.products) {
+          if (selected && !selected.has(item.productId))
+            continue
+          if (keyword) {
+            const hitSpu = item.spuCode.toLowerCase().includes(keyword)
+            const hitSlug = item.siteSlug.toLowerCase().includes(keyword)
+            const hitTitle = Object.values(item.titleI18n).some(v => v.toLowerCase().includes(keyword))
+            if (!hitSpu && !hitSlug && !hitTitle)
+              continue
+          }
+          visibleItems.push(this.snapshotProductToVo(item))
+        }
+        const start = (dto.pageNo - 1) * dto.pageSize
+        return {
+          list: visibleItems.slice(start, start + dto.pageSize),
+          total: visibleItems.length,
+        }
+      }
+    }
+
     const siteProducts = await this.siteProductRepository.find({
       where: { siteId: dto.siteId, isPublished: true },
       order: { sort: 'ASC', createTime: 'DESC' },
@@ -318,7 +466,6 @@ export class StorefrontPublicService {
       skusByProduct.set(sku.productId, list)
     }
 
-    const keyword = dto.keyword?.trim().toLowerCase()
     const visibleItems: StorefrontPublicProductVo[] = []
 
     for (const sp of siteProducts) {
@@ -353,13 +500,43 @@ export class StorefrontPublicService {
     }
   }
 
-  /** 按 slug 获取站点单产品公开详情与可选 SKU 规格表 */
+  /** 按 slug 获取站点单产品公开详情与可选 SKU 规格表（非预览态优先读取不可变目录快照） */
   async getProductBySlug(
     slug: string,
     dto: StorefrontProductDetailQueryDto,
   ): Promise<StorefrontPublicProductVo> {
     const site = await this.assertPublicSiteAccessible(dto.siteId, dto.previewToken)
+    const isPreview = Boolean(dto.previewToken?.trim())
     const trimmedSlug = slug.trim()
+
+    if (!isPreview) {
+      const catalog = await this.loadActiveCatalogSnapshot(site)
+      if (catalog) {
+        const matched = catalog.products.find(
+          p => p.siteSlug === trimmedSlug || p.spuCode === trimmedSlug,
+        )
+        if (!matched)
+          throw businessError('站点商品不存在', { status: 404 })
+
+        const release = await this.getActiveRelease(site)
+        const primaryHost = release.snapshotPayload.primaryHost
+        const locales = matched.publicLocales.length > 0
+          ? matched.publicLocales
+          : (release.snapshotPayload.site.locales ?? [site.defaultLocale])
+        const defaultLocale = release.snapshotPayload.site.defaultLocale
+        const locale = dto.locale && locales.includes(dto.locale) ? dto.locale : defaultLocale
+        const urlMode = this.resolveUrlLocaleMode(
+          release.snapshotPayload.site.urlLocaleMode ?? site.urlLocaleMode,
+        )
+        const productPath = `/products/${encodeURIComponent(matched.siteSlug)}`
+
+        return {
+          ...this.snapshotProductToVo(matched),
+          canonical: buildCanonicalUrl(primaryHost, productPath, locale, defaultLocale, urlMode),
+          hreflang: buildHreflangLinks(primaryHost, productPath, locales, defaultLocale, urlMode),
+        }
+      }
+    }
 
     let siteProduct = await this.siteProductRepository.findOne({
       where: { siteId: dto.siteId, siteSlug: trimmedSlug, isPublished: true },
@@ -396,12 +573,13 @@ export class StorefrontPublicService {
     const primaryHost = primaryDomain?.host ?? `${site.code}.local`
     const locales = site.locales ?? [site.defaultLocale]
     const locale = dto.locale && locales.includes(dto.locale) ? dto.locale : site.defaultLocale
+    const urlMode = this.resolveUrlLocaleMode(site.urlLocaleMode)
     const productPath = `/products/${encodeURIComponent(siteProduct.siteSlug ?? product.spuCode)}`
 
     return {
       ...this.toPublicProductVo(siteProduct, product, validSkus),
-      canonical: buildCanonicalUrl(primaryHost, productPath, locale, site.defaultLocale),
-      hreflang: buildHreflangLinks(primaryHost, productPath, locales, site.defaultLocale),
+      canonical: buildCanonicalUrl(primaryHost, productPath, locale, site.defaultLocale, urlMode),
+      hreflang: buildHreflangLinks(primaryHost, productPath, locales, site.defaultLocale, urlMode),
     }
   }
 
@@ -439,58 +617,96 @@ export class StorefrontPublicService {
     const primaryHost = primaryDomain.host
     const locales = snapshot.site.locales ?? [snapshot.site.defaultLocale]
     const defaultLocale = snapshot.site.defaultLocale
+    const urlMode = this.resolveUrlLocaleMode(snapshot.site.urlLocaleMode ?? site.urlLocaleMode)
 
-    const urlEntries: { slug: string, lastmod: string }[] = snapshot.pages.map(page => ({
-      slug: page.slug,
-      lastmod: page.updatedAt || snapshot.generatedAt,
-    }))
+    const urlEntries: { slug: string, lastmod: string, locales: string[] }[] = snapshot.pages.map(
+      page => ({
+        slug: page.slug,
+        lastmod: page.updatedAt || snapshot.generatedAt,
+        locales,
+      }),
+    )
 
-    const siteProducts = await this.siteProductRepository.find({
-      where: { siteId: site.id, isPublished: true },
-      order: { sort: 'ASC' },
-    })
-    if (siteProducts.length > 0) {
-      const productIds = [...new Set(siteProducts.map(sp => sp.productId))]
-      const [products, skus] = await Promise.all([
-        this.productRepository.find({ where: { id: In(productIds) } }),
-        this.skuRepository.find({ where: { productId: In(productIds) } }),
-      ])
-      const productMap = new Map(products.map(p => [p.id, p]))
-      const validSkuProductIds = new Set(
-        skus.filter(s => s.status === PIM_SKU_STATUS.ACTIVE).map(s => s.productId),
-      )
-
-      for (const sp of siteProducts) {
-        const product = productMap.get(sp.productId)
-        if (product?.status !== PIM_PRODUCT_STATUS.ACTIVE)
-          continue
-        if (!validSkuProductIds.has(product.id))
-          continue
-        const productSlug = sp.siteSlug ?? product.spuCode
+    const catalog = await this.loadActiveCatalogSnapshot(site)
+    if (catalog) {
+      for (const cat of catalog.categories) {
         urlEntries.push({
-          slug: `/products/${encodeURIComponent(productSlug)}`,
-          lastmod: (sp.updateTime ?? new Date()).toISOString(),
+          slug: `/categories/${encodeURIComponent(cat.slug)}`,
+          lastmod: catalog.generatedAt,
+          locales,
+        })
+      }
+      for (const prod of catalog.products) {
+        urlEntries.push({
+          slug: `/products/${encodeURIComponent(prod.siteSlug)}`,
+          lastmod: prod.updatedAt || catalog.generatedAt,
+          locales: prod.publicLocales.length > 0 ? prod.publicLocales : locales,
         })
       }
     }
+    else {
+      const siteProducts = await this.siteProductRepository.find({
+        where: { siteId: site.id, isPublished: true },
+        order: { sort: 'ASC' },
+      })
+      if (siteProducts.length > 0) {
+        const productIds = [...new Set(siteProducts.map(sp => sp.productId))]
+        const [products, skus] = await Promise.all([
+          this.productRepository.find({ where: { id: In(productIds) } }),
+          this.skuRepository.find({ where: { productId: In(productIds) } }),
+        ])
+        const productMap = new Map(products.map(p => [p.id, p]))
+        const validSkuProductIds = new Set(
+          skus.filter(s => s.status === PIM_SKU_STATUS.ACTIVE).map(s => s.productId),
+        )
 
-    const urlNodes = urlEntries.map((entry) => {
-      const loc = buildCanonicalUrl(primaryHost, entry.slug, defaultLocale, defaultLocale)
-      const alternates = buildHreflangLinks(primaryHost, entry.slug, locales, defaultLocale)
+        for (const sp of siteProducts) {
+          const product = productMap.get(sp.productId)
+          if (product?.status !== PIM_PRODUCT_STATUS.ACTIVE)
+            continue
+          if (!validSkuProductIds.has(product.id))
+            continue
+          const productSlug = sp.siteSlug ?? product.spuCode
+          urlEntries.push({
+            slug: `/products/${encodeURIComponent(productSlug)}`,
+            lastmod: (sp.updateTime ?? new Date()).toISOString(),
+            locales,
+          })
+        }
+      }
+    }
+
+    const urlNodes: string[] = []
+    for (const entry of urlEntries) {
+      const targetLocales = urlMode === CMS_URL_LOCALE_MODE.PREFIX
+        ? entry.locales
+        : [defaultLocale]
+      const alternates = buildHreflangLinks(
+        primaryHost,
+        entry.slug,
+        entry.locales,
+        defaultLocale,
+        urlMode,
+      )
         .map(
           link =>
             `    <xhtml:link rel="alternate" hreflang="${escapeXml(link.locale)}" href="${escapeXml(link.url)}" />`,
         )
         .join('\n')
 
-      return [
-        '  <url>',
-        `    <loc>${escapeXml(loc)}</loc>`,
-        `    <lastmod>${escapeXml(entry.lastmod)}</lastmod>`,
-        alternates,
-        '  </url>',
-      ].join('\n')
-    })
+      for (const locLocale of targetLocales) {
+        const loc = buildCanonicalUrl(primaryHost, entry.slug, locLocale, defaultLocale, urlMode)
+        urlNodes.push(
+          [
+            '  <url>',
+            `    <loc>${escapeXml(loc)}</loc>`,
+            `    <lastmod>${escapeXml(entry.lastmod)}</lastmod>`,
+            alternates,
+            '  </url>',
+          ].join('\n'),
+        )
+      }
+    }
 
     const xml = [
       '<?xml version="1.0" encoding="UTF-8"?>',
@@ -619,6 +835,62 @@ export class StorefrontPublicService {
         currency: sku.currency,
         specs: sku.specs ?? {},
         images: (sku.images ?? []).map(key => this.publicImageUrl(key)).filter((url): url is string => Boolean(url)),
+      })),
+    }
+  }
+
+  /** 加载站点当前生效版本对应的目录公开投影（自动解析回滚引用链） */
+  private async loadActiveCatalogSnapshot(
+    site: CmsSiteEntity,
+  ): Promise<PublishCatalogSnapshotPayload | null> {
+    if (!this.catalogSnapshotRepository || !site.publishedReleaseId)
+      return null
+
+    const snap = await this.catalogSnapshotRepository.findOne({
+      where: { releaseId: site.publishedReleaseId, siteId: site.id },
+    })
+    if (!snap)
+      return null
+    if (snap.catalogPayload)
+      return snap.catalogPayload
+    if (!snap.sourceCatalogReleaseId)
+      return null
+
+    const source = await this.catalogSnapshotRepository.findOne({
+      where: { releaseId: snap.sourceCatalogReleaseId, siteId: site.id },
+    })
+    return source?.catalogPayload ?? null
+  }
+
+  private resolveUrlLocaleMode(mode?: CmsUrlLocaleMode): CmsUrlLocaleMode {
+    return mode === CMS_URL_LOCALE_MODE.PREFIX
+      ? CMS_URL_LOCALE_MODE.PREFIX
+      : CMS_URL_LOCALE_MODE.QUERY
+  }
+
+  private snapshotProductToVo(item: SnapshotCatalogProduct): StorefrontPublicProductVo {
+    return {
+      id: item.siteProductId,
+      productId: item.productId,
+      spuCode: item.spuCode,
+      siteSlug: item.siteSlug,
+      brandName: item.brandName,
+      coverImageKey: null,
+      coverImageUrl: item.coverImageUrl,
+      titleI18n: item.titleI18n,
+      summaryI18n: item.summaryI18n,
+      descriptionI18n: item.descriptionI18n,
+      seoI18n: item.seoI18n,
+      skus: item.skus.map(sku => ({
+        id: sku.id,
+        skuCode: sku.skuCode,
+        nameI18n: sku.nameI18n,
+        unit: sku.unit,
+        moq: sku.moq,
+        referencePrice: sku.referencePrice,
+        currency: sku.currency,
+        specs: sku.specs,
+        images: sku.images,
       })),
     }
   }

@@ -12,16 +12,23 @@ import { PermissionRegistry } from '../system/permissions'
 import { PimCategoryController } from './category/category.controller'
 import { PimCategoryService } from './category/category.service'
 import { PimCategoryEntity } from './entities/pim-category.entity'
+import { PimEntityMediaEntity } from './entities/pim-entity-media.entity'
 import { PimImportBatchEntity } from './entities/pim-import-batch.entity'
 import { PimImportRowEntity } from './entities/pim-import-row.entity'
+import { PimMediaAssetEntity } from './entities/pim-media-asset.entity'
 import { PimMediaTaskEntity } from './entities/pim-media-task.entity'
 import { PimProductEntity } from './entities/pim-product.entity'
+import { PimSiteExternalLinkEntity } from './entities/pim-site-external-link.entity'
+import { PimSiteProductSkuEntity } from './entities/pim-site-product-sku.entity'
 import { PimSiteProductEntity } from './entities/pim-site-product.entity'
 import { PimSkuCodeAliasEntity } from './entities/pim-sku-code-alias.entity'
 import { PimSkuVersionEntity } from './entities/pim-sku-version.entity'
 import { PimSkuEntity } from './entities/pim-sku.entity'
+import { PimExternalLinkService } from './external-link/external-link.service'
 import { PimImportController } from './import/import.controller'
 import { PimImportService } from './import/import.service'
+import { PimMediaAssetController } from './media/media-asset.controller'
+import { PimMediaAssetService } from './media/media-asset.service'
 import { PimMediaFetchHandler } from './media/media-fetch.handler'
 import { PimMediaController } from './media/media.controller'
 import { PimMediaService } from './media/media.service'
@@ -42,6 +49,10 @@ const PIM_ENTITIES = [
   PimSkuVersionEntity,
   PimSkuCodeAliasEntity,
   PimSiteProductEntity,
+  PimSiteProductSkuEntity,
+  PimMediaAssetEntity,
+  PimEntityMediaEntity,
+  PimSiteExternalLinkEntity,
   PimImportBatchEntity,
   PimImportRowEntity,
   PimMediaTaskEntity,
@@ -55,6 +66,7 @@ const PIM_ENTITIES = [
     PimSkuController,
     PimImportController,
     PimMediaController,
+    PimMediaAssetController,
     PimSiteProductController,
   ],
   providers: [
@@ -63,8 +75,10 @@ const PIM_ENTITIES = [
     PimSkuService,
     PimImportService,
     PimMediaService,
+    PimMediaAssetService,
     PimMediaFetchHandler,
     PimSiteProductService,
+    PimExternalLinkService,
   ],
   exports: [
     TypeOrmModule,
@@ -73,8 +87,10 @@ const PIM_ENTITIES = [
     PimSkuService,
     PimImportService,
     PimMediaService,
+    PimMediaAssetService,
     PimMediaFetchHandler,
     PimSiteProductService,
+    PimExternalLinkService,
   ],
 })
 export class PimModule implements OnModuleInit {
