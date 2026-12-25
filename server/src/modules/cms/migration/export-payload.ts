@@ -16,6 +16,7 @@ import type { QueryRunner } from 'typeorm'
 
 import type {
   LegacyCategoryRecord,
+  LegacyEditorialPageRecord,
   LegacyExternalLinkRecord,
   LegacyInquiryRecord,
   LegacyMediaRecord,
@@ -26,11 +27,13 @@ import type {
   LegacySiteRecord,
   LegacySkuRecord,
 } from './bundle-schema'
+import { extractHardcodedEditorialPages } from './editorial-extractor'
 
 interface ExportArgs {
   outPath: string
   siteSlug?: string
   instance: string
+  legacyLibDir?: string
 }
 
 type DbRow = Record<string, unknown>
@@ -39,6 +42,7 @@ function parseArgs(argv: string[]): ExportArgs {
   let outPath = './migration-bundle.json'
   let siteSlug: string | undefined
   let instance = 'sentra-payload-prod'
+  let legacyLibDir: string | undefined
 
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--out' && argv[i + 1])
@@ -47,9 +51,11 @@ function parseArgs(argv: string[]): ExportArgs {
       siteSlug = argv[++i]
     else if (argv[i] === '--instance' && argv[i + 1])
       instance = argv[++i]
+    else if (argv[i] === '--legacy-lib' && argv[i + 1])
+      legacyLibDir = argv[++i]
   }
 
-  return { outPath, siteSlug, instance }
+  return { outPath, siteSlug, instance, legacyLibDir }
 }
 
 function hashFile(filePath: string): { sha256: string, size: number } {
@@ -405,6 +411,16 @@ async function main() {
 
       await runner.query('COMMIT')
 
+      const editorialPages: LegacyEditorialPageRecord[] = []
+      if (args.legacyLibDir) {
+        const safetySite = sites.find(s => s.slug !== 'poenyhome')
+        if (safetySite) {
+          editorialPages.push(
+            ...extractHardcodedEditorialPages(args.legacyLibDir, safetySite.legacyId),
+          )
+        }
+      }
+
       const bundle: LegacyMigrationBundle = {
         schemaVersion: '2.0',
         exportedAt: new Date().toISOString(),
@@ -415,7 +431,7 @@ async function main() {
         skus,
         siteProducts,
         siteContents,
-        editorialPages: [],
+        editorialPages,
         media,
         externalLinks,
         inquiries,
@@ -423,7 +439,7 @@ async function main() {
 
       writeFileSync(args.outPath, JSON.stringify(bundle, null, 2), 'utf8')
       process.stdout.write(
-        `导出完成：${args.outPath}（sites=${sites.length}, categories=${categories.length}, products=${products.length}, skus=${skus.length}, siteProducts=${siteProducts.length}, media=${media.length}, externalLinks=${externalLinks.length}, inquiries=${inquiries.length}）\n`,
+        `导出完成：${args.outPath}（sites=${sites.length}, categories=${categories.length}, products=${products.length}, skus=${skus.length}, siteProducts=${siteProducts.length}, editorialPages=${editorialPages.length}, media=${media.length}, externalLinks=${externalLinks.length}, inquiries=${inquiries.length}）\n`,
       )
     }
     finally {

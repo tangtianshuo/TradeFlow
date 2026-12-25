@@ -226,10 +226,13 @@ export class CmsLegacyMigrationImportService {
         }),
       )
 
+      const rawHost = s.host.trim().toLowerCase() === 'localhost'
+        ? `${s.slug}.local`
+        : s.host
       await this.domainRepository.save(
         this.domainRepository.create({
           siteId: savedSite.id,
-          host: normalizeHost(s.host),
+          host: normalizeHost(rawHost),
           isPrimary: true,
           dnsStatus: CMS_DNS_STATUS.VERIFIED,
           tlsStatus: CMS_TLS_STATUS.VALID,
