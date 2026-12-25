@@ -2,19 +2,27 @@
  * 作者: Void
  * 创建: 2026-12-25
  *
- * 描述: JSON-LD 结构化数据内联输出组件（StructuredData.tsx 1:1 移植）
+ * 描述: JSON-LD 结构化数据输出组件（通过 Unhead script innerHTML 原样输出合法 JSON-LD，避免 SSR 属性转义）
 -->
 <script setup lang="ts">
-import { computed } from '#imports'
+import { computed, useHead } from '#imports'
 
 const props = defineProps<{
   data: Record<string, unknown>
 }>()
 
 const safeJson = computed(() => JSON.stringify(props.data).replaceAll('<', '\\u003c'))
+
+useHead({
+  script: () => [
+    {
+      type: 'application/ld+json',
+      innerHTML: safeJson.value,
+    },
+  ],
+})
 </script>
 
 <template>
-  <!-- eslint-disable-next-line vue/no-v-html, vue/no-v-text-v-html-on-component -->
-  <component :is="'script'" type="application/ld+json" v-html="safeJson" />
+  <span hidden />
 </template>
