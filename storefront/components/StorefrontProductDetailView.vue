@@ -8,7 +8,11 @@
 import { computed, createError, reactive, ref, useAsyncData, useHead, useRoute, watch } from '#imports'
 import InquiryForm from '~/components/InquiryForm.vue'
 import { useInquiryCart } from '~/composables/useInquiryCart'
-import { useStorefrontApiBase, useStorefrontContext } from '~/composables/useStorefrontContext'
+import {
+  useStorefrontApiBase,
+  useStorefrontContext,
+  useStorefrontFetchHeaders,
+} from '~/composables/useStorefrontContext'
 import type {
   ApiEnvelope,
   InquiryCartItem,
@@ -50,9 +54,10 @@ const { data: detailData, error } = await useAsyncData(
     if (previewToken.value)
       query.previewToken = previewToken.value
 
+    const headers = useStorefrontFetchHeaders()
     const raw = await $fetch<ApiEnvelope<StorefrontProductDetailResponse> | StorefrontProductDetailResponse>(
       `${apiBase}/public/storefront/products/${encodeURIComponent(productSlug.value)}`,
-      { query },
+      { query, headers },
     )
     return unwrapApiResponse(raw)
   },

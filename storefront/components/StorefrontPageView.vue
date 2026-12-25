@@ -8,7 +8,11 @@
 import { computed, createError, useAsyncData, useHead } from '#imports'
 import BlockRenderer from '~/components/BlockRenderer.vue'
 import InquiryForm from '~/components/InquiryForm.vue'
-import { useStorefrontApiBase, useStorefrontContext } from '~/composables/useStorefrontContext'
+import {
+  useStorefrontApiBase,
+  useStorefrontContext,
+  useStorefrontFetchHeaders,
+} from '~/composables/useStorefrontContext'
 import type { ApiEnvelope, StorefrontPageBlock, StorefrontPageResponse } from '~/types/storefront'
 import { storefrontFailure, unwrapApiResponse } from '~/utils/api'
 import { getUiText, pickI18nText } from '~/utils/i18n'
@@ -54,10 +58,11 @@ const { data: pageData, error } = await useAsyncData(
       query.previewToken = previewToken.value
     }
 
+    const headers = useStorefrontFetchHeaders()
     try {
       const raw = await $fetch<ApiEnvelope<StorefrontPageResponse> | StorefrontPageResponse>(
         `${apiBase}/public/storefront/pages`,
-        { query },
+        { query, headers },
       )
       return unwrapApiResponse(raw)
     }

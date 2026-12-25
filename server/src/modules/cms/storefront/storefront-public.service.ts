@@ -708,6 +708,13 @@ export class StorefrontPublicService {
 
     const catalog = await this.loadActiveCatalogSnapshot(site)
     if (catalog) {
+      if (catalog.products.length > 0 && !urlEntries.some(e => normalizePageSlug(e.slug) === '/products')) {
+        urlEntries.push({
+          slug: '/products',
+          lastmod: catalog.generatedAt,
+          locales,
+        })
+      }
       for (const cat of catalog.categories) {
         urlEntries.push({
           slug: `/categories/${encodeURIComponent(cat.slug)}`,

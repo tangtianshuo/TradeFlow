@@ -60,6 +60,16 @@ export function useStorefrontApiBase(): string {
   return String(raw || '/api').replace(/\/+$/, '')
 }
 
+/** SSR 跨容器/跨机回源时透传当前站点真实 Host，供后端 assertHostMatchesSite 校验多站隔离 */
+export function useStorefrontFetchHeaders(): Record<string, string> {
+  if (!import.meta.server)
+    return {}
+  const contextState = useState<StorefrontRuntimeContext | null>('storefront-context', () => null)
+  const reqHeaders = useRequestHeaders(['x-forwarded-host', 'host'])
+  const host = contextState.value?.host || extractHostFromHeaders(reqHeaders)
+  return host ? { 'x-forwarded-host': host } : {}
+}
+
 export function useStorefrontContext() {
   const contextState = useState<StorefrontRuntimeContext | null>('storefront-context', () => null)
   const localeState = useState<StorefrontLocale>('storefront-locale', () => 'en')

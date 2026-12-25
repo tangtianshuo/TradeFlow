@@ -8,7 +8,11 @@
 import { computed, createError, reactive, ref, useAsyncData, useHead, useRoute, useRouter, watch } from '#imports'
 import InquiryForm from '~/components/InquiryForm.vue'
 import { useInquiryCart } from '~/composables/useInquiryCart'
-import { useStorefrontApiBase, useStorefrontContext } from '~/composables/useStorefrontContext'
+import {
+  useStorefrontApiBase,
+  useStorefrontContext,
+  useStorefrontFetchHeaders,
+} from '~/composables/useStorefrontContext'
 import type {
   ApiEnvelope,
   InquiryCartItem,
@@ -72,10 +76,11 @@ const { data: categoriesData } = await useAsyncData(
     const query: Record<string, string> = { siteId: site.value.id }
     if (previewToken.value)
       query.previewToken = previewToken.value
+    const headers = useStorefrontFetchHeaders()
     try {
       const raw = await $fetch<ApiEnvelope<StorefrontCategory[]> | StorefrontCategory[]>(
         `${apiBase}/public/storefront/categories`,
-        { query },
+        { query, headers },
       )
       const unwrapped = unwrapApiResponse(raw)
       return Array.isArray(unwrapped) ? unwrapped : []
@@ -106,9 +111,10 @@ const { data: listData, pending, error } = await useAsyncData(
     if (previewToken.value)
       query.previewToken = previewToken.value
 
+    const headers = useStorefrontFetchHeaders()
     const raw = await $fetch<ApiEnvelope<StorefrontProductListResponse> | StorefrontProductListResponse>(
       `${apiBase}/public/storefront/products`,
-      { query },
+      { query, headers },
     )
     return unwrapApiResponse(raw)
   },

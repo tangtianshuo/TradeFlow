@@ -9,6 +9,8 @@
  *     --legacy https://poenyhome.com --target http://127.0.0.1:3100 --host poenyhome.com [--report ./seo-diff.json]
  */
 import { writeFileSync } from 'node:fs'
+import http from 'node:http'
+import https from 'node:https'
 
 export interface ExtractedSeoSignals {
   status: number
@@ -165,14 +167,47 @@ function stripTags(raw: string): string {
   return raw.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
 }
 
-async function fetchSignals(baseUrl: string, path: string, hostHeader?: string): Promise<ExtractedSeoSignals> {
-  const url = `${baseUrl.replace(/\/+$/, '')}${path}`
-  const res = await fetch(url, {
-    redirect: 'manual',
-    headers: hostHeader ? { host: hostHeader, 'x-forwarded-host': hostHeader } : undefined,
+function fetchSignals(baseUrl: string, path: string, hostHeader?: string): Promise<ExtractedSeoSignals> {
+  const fullUrl = new URL(`${baseUrl.replace(/\/+$/, '')}${path}`)
+  const isHttps = fullUrl.protocol === 'https:'
+  const client = isHttps ? https : http
+
+  return new Promise((resolve, reject) => {
+    const req = client.request(
+      {
+        protocol: fullUrl.protocol,
+        hostname: fullUrl.hostname,
+        port: fullUrl.port || (isHttps ? 443 : 80),
+        path: `${fullUrl.pathname}${fullUrl.search}`,
+        method: 'GET',
+        servername: hostHeader ?? fullUrl.hostname,
+        headers: hostHeader
+          ? {
+              Host: hostHeader,
+              'X-Forwarded-Host': hostHeader,
+              Accept: 'text/html,application/xhtml+xml,*/*',
+            }
+          : {
+              Accept: 'text/html,application/xhtml+xml,*/*',
+            },
+      },
+      (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (chunk: Buffer) => chunks.push(chunk))
+        res.on('end', () => {
+          const html = Buffer.concat(chunks).toString('utf8')
+          const rawRobots = res.headers['x-robots-tag']
+          const xRobotsTag = Array.isArray(rawRobots) ? rawRobots.join(', ') : (rawRobots ?? null)
+          resolve(extractSeoSignals(html, res.statusCode ?? 0, xRobotsTag))
+        })
+      },
+    )
+    req.on('error', reject)
+    req.setTimeout(30_000, () => {
+      req.destroy(new Error(`Request timeout: ${fullUrl.toString()}`))
+    })
+    req.end()
   })
-  const html = await res.text()
-  return extractSeoSignals(html, res.status, res.headers.get('x-robots-tag'))
 }
 
 async function runCli() {

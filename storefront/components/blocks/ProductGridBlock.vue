@@ -7,7 +7,11 @@
 <script setup lang="ts">
 import { computed, useAsyncData } from '#imports'
 import { useInquiryCart } from '~/composables/useInquiryCart'
-import { useStorefrontApiBase, useStorefrontContext } from '~/composables/useStorefrontContext'
+import {
+  useStorefrontApiBase,
+  useStorefrontContext,
+  useStorefrontFetchHeaders,
+} from '~/composables/useStorefrontContext'
 import type {
   ApiEnvelope,
   StorefrontPageBlock,
@@ -59,9 +63,10 @@ const { data: fetchedProducts, error } = await useAsyncData(
     if (previewToken.value)
       query.previewToken = previewToken.value
 
+    const headers = useStorefrontFetchHeaders()
     const raw = await $fetch<ApiEnvelope<StorefrontProductListResponse> | StorefrontProductListResponse>(
       `${apiBase}/public/storefront/products`,
-      { query },
+      { query, headers },
     )
     return unwrapApiResponse(raw).list
   },
