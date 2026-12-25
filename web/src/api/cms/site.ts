@@ -230,6 +230,7 @@ export interface CmsSiteVO {
   publishedReleaseId: string | null
   publishedAt: number | null
   status: CmsSiteStatus
+  primaryHost?: string | null
   primaryDomain?: CmsSiteDomainVO | null
   domains?: CmsSiteDomainVO[]
   hasAlert?: boolean

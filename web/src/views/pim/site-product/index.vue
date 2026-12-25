@@ -54,8 +54,16 @@
         </el-form-item>
         <el-form-item>
           <el-button
+            v-hasPermi="'pim:product:create'"
+            type="primary"
+            @click="openWizardForCurrentSite"
+          >
+            + 向导式新建并上架
+          </el-button>
+          <el-button
             v-hasPermi="'pim:site-product:update'"
             type="primary"
+            plain
             @click="openBatchAssign"
           >
             批量选品分配
@@ -118,6 +126,7 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
 import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 
 import type { CmsSiteVO } from '@/api/cms/site'
 import { getSitePageApi } from '@/api/cms/site'
@@ -157,6 +166,16 @@ const queryParam = reactive({
 
 const overrideDialogRef = ref<InstanceType<typeof SiteProductOverrideDialog>>()
 const assignDialogRef = ref<InstanceType<typeof SiteProductAssignDialog>>()
+const router = useRouter()
+
+function openWizardForCurrentSite(): void {
+  void router.push({
+    path: '/pim/product',
+    query: queryParam.siteId
+      ? { action: 'wizard', siteId: queryParam.siteId }
+      : { action: 'wizard' },
+  })
+}
 
 onMounted(async () => {
   await loadSites()

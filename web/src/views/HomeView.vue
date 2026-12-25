@@ -8,6 +8,7 @@
 import {
   ChatDotRound,
   Goods,
+  MagicStick,
   Message,
   Monitor,
   OfficeBuilding,
@@ -59,6 +60,15 @@ const visibleEntries = computed(() =>
 
 /** 经营看板视图按数据权限可见（嵌入的看板组件内部还有资金毛利等细粒度权限控制） */
 const canViewDashboard = computed(() => authStore.hasPermission('analytics:dashboard:query'))
+
+/** 是否具备向导式新建独立站产品的权限 */
+const canCreateProduct = computed(
+  () => authStore.hasPermission('pim:product:query') && authStore.hasPermission('pim:product:create'),
+)
+
+function startProductWizard(): void {
+  void router.push({ path: '/pim/product', query: { action: 'wizard' } })
+}
 
 /** 首次切换到看板时才挂载组件（避免进首页即拉看板数据），挂载后保持不销毁 */
 const dashboardMounted = ref(false)
@@ -127,7 +137,28 @@ function openEntry(entry: HomeEntry): void {
       />
     </header>
 
-    <!-- 工作台视图：快捷入口网格 -->
+    <!-- 工作台视图：向导式快捷操作栏 + 快捷入口网格 -->
+    <div v-if="canCreateProduct" v-show="!showDashboard" class="wizard-quick-banner">
+      <div class="wizard-quick-banner__info">
+        <span class="wizard-quick-banner__icon">
+          <el-icon :size="22">
+            <MagicStick />
+          </el-icon>
+        </span>
+        <div>
+          <div class="wizard-quick-banner__title">
+            向导式新增独立站产品
+          </div>
+          <div class="wizard-quick-banner__desc">
+            5 步防呆引导：基础图文 → 动态技术参数表 → 多图与 PDF 规格书 → SKU 变体 → 独立站分类上架与草稿预览
+          </div>
+        </div>
+      </div>
+      <el-button type="primary" @click="startProductWizard">
+        + 开始新增产品向导
+      </el-button>
+    </div>
+
     <div v-show="!showDashboard" class="home-grid">
       <el-card
         v-for="entry in visibleEntries"
@@ -177,6 +208,48 @@ function openEntry(entry: HomeEntry): void {
   margin: 6px 0 0;
   color: var(--n1-text-3);
   font-size: 13px;
+}
+
+.wizard-quick-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 16px 20px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--n1-border);
+  background: var(--n1-color-primary-bg-light);
+}
+
+.wizard-quick-banner__info {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.wizard-quick-banner__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  background: var(--n1-card-bg);
+  color: var(--n1-color-primary);
+}
+
+.wizard-quick-banner__title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--n1-text-1);
+}
+
+.wizard-quick-banner__desc {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--n1-text-2);
 }
 
 .home-grid {

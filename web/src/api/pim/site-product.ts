@@ -60,6 +60,12 @@ export interface PimSiteProductBatchAssignData {
   isPublished?: boolean
 }
 
+export interface PimSiteProductBatchAssignResultVO {
+  assignedCount: number
+  skippedCount: number
+  items: PimSiteProductVO[]
+}
+
 export interface PimSiteProductUpdateData {
   isPublished?: boolean
   overrideTitleI18n?: I18nTextMap | null
@@ -87,8 +93,12 @@ export async function getSiteProductPageApi(
 /** 批量将企业共享产品分配至指定站点 */
 export async function batchAssignSiteProductsApi(
   payload: PimSiteProductBatchAssignData,
-): Promise<void> {
-  await http.post<null>('/pim/site-products/batch-assign', payload)
+): Promise<PimSiteProductBatchAssignResultVO> {
+  const { data } = await http.post<PimSiteProductBatchAssignResultVO>(
+    '/pim/site-products/batch-assign',
+    payload,
+  )
+  return data!
 }
 
 /** 维护站点覆写标题、卖点、详情、SEO、Slug 与上下架状态 */

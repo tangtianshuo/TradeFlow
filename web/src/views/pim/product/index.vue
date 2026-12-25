@@ -58,9 +58,16 @@
               <el-button
                 v-hasPermi="'pim:product:create'"
                 type="primary"
+                @click="openCreateWizard()"
+              >
+                + 向导式新增产品
+              </el-button>
+              <el-button
+                v-hasPermi="'pim:product:create'"
+                plain
                 @click="openCreateProduct"
               >
-                新增产品
+                快速建档
               </el-button>
             </el-form-item>
           </el-form>
@@ -267,6 +274,11 @@
       />
     </el-card>
 
+    <ProductCreateWizardDialog
+      ref="productWizardRef"
+      :categories="categories"
+      @saved="loadProductTable"
+    />
     <ProductSaveDialog
       ref="productSaveRef"
       :categories="categories"
@@ -289,7 +301,8 @@
 
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
 import type { PimCategoryVO } from '@/api/pim/category'
 import { formatI18nText, getCategoryTreeApi } from '@/api/pim/category'
@@ -308,6 +321,7 @@ import {
 import N1Table from '@/components/N1Table/index.vue'
 import type { N1TableColumn } from '@/components/N1Table/types'
 import { dateTimeFormatter } from '@/utils/format'
+import ProductCreateWizardDialog from '@/views/pim/product/components/ProductCreateWizardDialog.vue'
 import ProductDetailDrawer from '@/views/pim/product/components/ProductDetailDrawer.vue'
 import ProductMediaDialog from '@/views/pim/product/components/ProductMediaDialog.vue'
 import ProductSaveDialog from '@/views/pim/product/components/ProductSaveDialog.vue'
@@ -366,12 +380,42 @@ const skuQuery = reactive({
   status: undefined as PimItemStatus | undefined,
 })
 
+const productWizardRef = ref<InstanceType<typeof ProductCreateWizardDialog>>()
 const productSaveRef = ref<InstanceType<typeof ProductSaveDialog>>()
 const detailDrawerRef = ref<InstanceType<typeof ProductDetailDrawer>>()
 const skuSaveRef = ref<InstanceType<typeof SkuSaveDialog>>()
 const skuRenameRef = ref<InstanceType<typeof SkuRenameDialog>>()
 const skuVersionRef = ref<InstanceType<typeof SkuVersionDrawer>>()
 const productMediaRef = ref<InstanceType<typeof ProductMediaDialog>>()
+
+const route = useRoute()
+const router = useRouter()
+
+function openCreateWizard(siteId?: string): void {
+  productWizardRef.value?.open(siteId ? { siteId } : undefined)
+}
+
+function consumeWizardQueryIfPresent(): void {
+  if (route.path !== '/pim/product' || route.query.action !== 'wizard') {
+    return
+  }
+  const targetSiteId = typeof route.query.siteId === 'string' ? route.query.siteId : undefined
+  const nextQuery = { ...route.query }
+  delete nextQuery.action
+  delete nextQuery.siteId
+  void router.replace({ path: route.path, query: nextQuery })
+  void nextTick(() => {
+    activeTab.value = 'product'
+    openCreateWizard(targetSiteId)
+  })
+}
+
+watch(
+  () => route.query.action,
+  () => {
+    consumeWizardQueryIfPresent()
+  },
+)
 
 function openProductMedia(row: PimProductVO): void {
   productMediaRef.value?.open(row)
@@ -396,6 +440,7 @@ const categoryTreeOptions = computed<TreeOption[]>(() => {
 onMounted(() => {
   loadCategories()
   loadProductTable()
+  consumeWizardQueryIfPresent()
 })
 
 async function loadCategories(): Promise<void> {
