@@ -10,8 +10,10 @@ import { InjectRepository } from '@nestjs/typeorm'
 import { createHash } from 'node:crypto'
 import type { Repository } from 'typeorm'
 
+import { AI_ARCHITECT_TOOL_PERMISSIONS, buildAiArchitectTools } from './ai-architect.tools'
 import type { ToolSpec } from './deepseek.client'
 import { buildOpsPimCmsTools, OPS_PIM_CMS_TOOL_PERMISSIONS } from './ops-pim-cms.tools'
+import { AiSandboxClient } from './sandbox/sandbox.client'
 import { businessError } from '../../../common/exceptions/business-error'
 import { OutboxTaskEntity } from '../../../worker/entities/outbox-task.entity'
 import { CmsSiteCategoryService } from '../../cms/category/site-category.service'
@@ -22,6 +24,7 @@ import { CrmAccountEntity } from '../../crm/entities/crm-account.entity'
 import { CrmContactEntity } from '../../crm/entities/crm-contact.entity'
 import { CrmInquiryEntity } from '../../crm/entities/crm-inquiry.entity'
 import { CRM_PERMISSION_CODES } from '../../crm/permissions'
+import { GrowthAiProviderEntity } from '../../growth/entities/growth-ai-provider.entity'
 import { GROWTH_PERMISSION_CODES } from '../../growth/permissions'
 import { latestEvidence } from '../../growth/prospect/latest-evidence'
 import { Prospect, ProspectEvidence, ProspectRun } from '../../growth/prospect/prospect.entity'
@@ -35,6 +38,7 @@ import { PIM_PERMISSION_CODES } from '../../pim/permissions'
 import { PimProductService } from '../../pim/product/product.service'
 import { PimSiteProductService } from '../../pim/site-product/site-product.service'
 import { PimSkuService } from '../../pim/sku/sku.service'
+import { PermissionService } from '../../system/permission.service'
 import { SiteScopeService } from '../../system/scope/site-scope.service'
 import type { DataScopeContext } from '../../system/scope/site-scope.service'
 import {
@@ -45,8 +49,9 @@ import {
   AI_SCRIPT_TOOL_NAME,
 } from '../ai.constants'
 import { AiApprovalService } from '../approval/approval.service'
+import { AiSkillEntity } from '../entities/ai-skill.entity'
+import { AiWorkerSkillEntity } from '../entities/ai-worker-skill.entity'
 import { AiWorkerService } from '../worker/worker.service'
-import { AiSandboxClient } from './sandbox/sandbox.client'
 
 /** run_script 送审信号：脚本已建审批单、任务冻结待主人决议，loop 以待审批状态正常收场（非失败） */
 export class ScriptPendingApprovalError extends Error {
@@ -81,6 +86,7 @@ export const TOOL_PERMISSION_MAP: Record<string, string> = {
   lookup_inquiries: CRM_PERMISSION_CODES.INQUIRY_QUERY,
   search_products: PIM_PERMISSION_CODES.PRODUCT_QUERY,
   ...OPS_PIM_CMS_TOOL_PERMISSIONS,
+  ...AI_ARCHITECT_TOOL_PERMISSIONS,
 }
 
 const QUERY_LIMIT = 10
@@ -134,6 +140,17 @@ export class AiToolRegistry {
     private readonly cmsSiteCategoryService?: CmsSiteCategoryService,
     @Optional()
     private readonly cmsPublishService?: CmsPublishService,
+    @Optional()
+    @InjectRepository(AiSkillEntity)
+    private readonly skillRepository?: Repository<AiSkillEntity>,
+    @Optional()
+    @InjectRepository(AiWorkerSkillEntity)
+    private readonly workerSkillRepository?: Repository<AiWorkerSkillEntity>,
+    @Optional()
+    @InjectRepository(GrowthAiProviderEntity)
+    private readonly providerRepository?: Repository<GrowthAiProviderEntity>,
+    @Optional()
+    private readonly permissionService?: PermissionService,
   ) {}
 
   /** 声明与执行分别校验，防止模型返回未声明工具或调用期间撤权。 */
@@ -161,8 +178,19 @@ export class AiToolRegistry {
     return scope
   }
 
-  /** 工具目录：可随技能挂载的查询工具（收尾恒可见与 run_script 门控工具不参与挂载） */
+  /** 工具目录：可随技能挂载的业务工具（收尾恒可见与 run_script 门控工具不参与挂载） */
   catalog(): AiToolCatalogEntry[] {
+    return this.listTools()
+      .filter(tool => TOOL_PERMISSION_MAP[tool.spec.name])
+      .map(tool => ({
+        name: tool.spec.name,
+        description: tool.spec.description,
+        permissionCode: TOOL_PERMISSION_MAP[tool.spec.name],
+      }))
+  }
+
+  /** 供架构师工具盘点与校验随挂工具使用（避免递归调用 listTools 产生栈溢出） */
+  private listBusinessToolCatalog(): AiToolCatalogEntry[] {
     return this.listTools()
       .filter(tool => TOOL_PERMISSION_MAP[tool.spec.name])
       .map(tool => ({
@@ -369,6 +397,15 @@ export class AiToolRegistry {
         cmsSiteService: this.cmsSiteService,
         cmsSiteCategoryService: this.cmsSiteCategoryService,
         cmsPublishService: this.cmsPublishService,
+      }),
+      ...buildAiArchitectTools({
+        workers: this.workers,
+        skillRepository: this.skillRepository,
+        workerSkillRepository: this.workerSkillRepository,
+        providerRepository: this.providerRepository,
+        permissionService: this.permissionService,
+        getCatalog: () => this.listBusinessToolCatalog(),
+        toolPermissionMap: TOOL_PERMISSION_MAP,
       }),
       {
         spec: {

@@ -4,12 +4,10 @@
  *
  * 描述: 轻对话直答服务：单聊场景的小型工具循环（只读与预览工具），支持流式思维链/正文输出、多轮上下文记忆、多模态图片/文档输入及结构化业务卡片提取
  */
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable, Logger, Optional } from '@nestjs/common'
 
 import { businessError } from '../../../common/exceptions/business-error'
 import { AI_CHAT_LIGHT_STEP_LIMIT } from '../ai.constants'
-import type { ResolvedAiAttachment } from '../attachment/ai-attachment.service'
-import { AiWorkerEntity } from '../entities/ai-worker.entity'
 import { AiErrorCode } from '../error-codes'
 import { AiBudgetService } from './ai-budget.service'
 import {
@@ -24,6 +22,9 @@ import type { ToolContext } from './ai-tool.registry'
 import { DeepseekClient } from './deepseek.client'
 import type { LoopContentPart, LoopMessage } from './deepseek.client'
 import { LIGHT_CHAT_SAFE_TOOL_NAMES } from './ops-pim-cms.tools'
+import type { ResolvedAiAttachment } from '../attachment/ai-attachment.service'
+import { AiWorkerEntity } from '../entities/ai-worker.entity'
+import { AiSkillService } from '../skill/ai-skill.service'
 
 export interface LightChatReply {
   text: string
@@ -89,17 +90,21 @@ export class LightChatService {
     private readonly client: DeepseekClient,
     private readonly toolRegistry: AiToolRegistry,
     private readonly budgetService: AiBudgetService,
+    @Optional()
+    private readonly skillService?: AiSkillService,
   ) {}
 
   /** 单聊直答（同步模式，兼容既有调用方与单测） */
   async reply(worker: AiWorkerEntity, userText: string): Promise<LightChatReply> {
     const modelConfig = await this.client.resolveModelConfig(worker.modelProviderId)
     const ctx: ToolContext = { taskId: '', workerId: worker.id, bizRef: null }
+    const initialTools = (await this.toolRegistry.authorized(worker.id)).filter(tool => LIGHT_CHAT_SAFE_TOOL_NAMES.has(tool.spec.name))
+    const systemPrompt = await this.buildSystemPrompt(worker, initialTools.map(t => t.spec.name))
 
     const messages: LoopMessage[] = [
       {
         role: 'system',
-        content: this.buildSystemPrompt(worker),
+        content: systemPrompt,
       },
       { role: 'user', content: userText },
     ]
@@ -164,12 +169,14 @@ export class LightChatService {
   ): Promise<LightChatStreamReply> {
     const modelConfig = await this.client.resolveModelConfig(worker.modelProviderId)
     const ctx: ToolContext = { taskId: '', workerId: worker.id, bizRef: null }
+    const initialTools = (await this.toolRegistry.authorized(worker.id)).filter(tool => LIGHT_CHAT_SAFE_TOOL_NAMES.has(tool.spec.name))
+    const systemPrompt = await this.buildSystemPrompt(worker, initialTools.map(t => t.spec.name))
 
     const messages: LoopMessage[] = [
-      { role: 'system', content: this.buildSystemPrompt(worker) },
+      { role: 'system', content: systemPrompt },
     ]
 
-    for (const turn of (input.history ?? []).slice(-6)) {
+    for (const turn of (input.history ?? []).slice(-14)) {
       const trimmed = turn.text.trim()
       if (trimmed)
         messages.push({ role: turn.role, content: trimmed })
@@ -330,15 +337,28 @@ export class LightChatService {
     throw businessError(AiErrorCode.EXECUTOR_STEP_EXCEEDED.message, { code: AiErrorCode.EXECUTOR_STEP_EXCEEDED })
   }
 
-  private buildSystemPrompt(worker: AiWorkerEntity): string {
+  private async buildSystemPrompt(worker: AiWorkerEntity, availableToolNames: string[] = []): Promise<string> {
+    const skillBundle = this.skillService
+      ? await this.skillService.getEnabledSkills(worker.id).catch(() => ({ instructions: [], toolHints: [] }))
+      : { instructions: [], toolHints: [] }
+    const isArchitect = availableToolNames.includes('provision_ai_worker')
+
     return [
-      `你是外贸经营平台的 AI 员工「${worker.name}」，正在与主人聊天。`,
+      `你是外贸经营平台的 AI 员工「${worker.name}」，正在与主人对话。`,
       worker.roleDesc ? `职责：${worker.roleDesc}` : '',
+      skillBundle.instructions.length > 0
+        ? `已装载技能（执行相关工作时必须严格遵循技能说明书）：\n${skillBundle.instructions.join('\n\n')}`
+        : '',
+      skillBundle.toolHints.length > 0
+        ? `技能随挂工具提示：\n${skillBundle.toolHints.join('\n')}`
+        : '',
       '规则：',
       '- 用中文清晰、专业地回复，复杂信息善用 Markdown 列表或表格整理；',
-      '- 需要现网事实依据时主动调用只读与草稿预览工具查证，绝不编造；',
+      '- 需要现网事实依据时主动调用已授权工具查证，绝不编造；',
       '- 若用户上传了 Excel/CSV 规格表、PDF、配置文档或产品图片并询问解析、核对或对比，请直接输出清晰的结构化分析结论；',
-      '- 当前即时对话仅开放只读查证与 30 分钟草稿预览工具；若用户要求执行商品建档、修改动态规格、独立站上架、分类维护、更新首页轮播图或正式发布等写入动作，请先基于附件或现网数据整理好准确的待执行方案清单，并明确提示主人可点击界面下方的**「一键转派后台任务执行」**立即交由后台落地。',
+      isArchitect
+        ? '- 你拥有元级 AI 员工与技能铸造授权（inspect_ai_blueprint_catalog / upsert_ai_skill_package / provision_ai_worker）：面对造人诉求时，必须先盘点平台真实能力目录并通过 Grill 聚焦追问厘清边界，展示《AI 员工与专属技能铸造蓝图》获主人明确确认后，直接在本对话中调用 provision_ai_worker(confirmProvision=true) 完成新员工与配套技能创建。'
+        : '- 当前即时对话仅开放只读查证与 30 分钟草稿预览工具；若用户要求执行商品建档、修改动态规格、独立站上架、分类维护、更新首页轮播图或正式发布等业务写入动作，请先基于附件或现网数据整理好准确的待执行方案清单，并明确提示主人可点击界面下方的**「派单执行」**立即交由后台落地。',
     ].filter(Boolean).join('\n')
   }
 

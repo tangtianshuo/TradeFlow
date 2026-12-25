@@ -379,6 +379,81 @@
           </div>
         </div>
       </section>
+
+      <!-- 6. 新 AI 员工与专属技能铸造完成卡 -->
+      <section v-else-if="card.kind === 'worker_created'" class="typed-card worker-created-card">
+        <header class="card-head">
+          <div class="head-title-group">
+            <span class="type-tag">{{ card.action === 'updated' ? '员工已迭代更新' : '新 AI 员工已就绪' }}</span>
+            <span class="card-title">{{ card.worker.name }}</span>
+          </div>
+          <button
+            type="button"
+            class="link-btn"
+            @click="goRoute('/ai/worker')"
+          >
+            查看员工管理 ↗
+          </button>
+        </header>
+
+        <div class="worker-hero">
+          <span class="worker-avatar">{{ card.worker.name.slice(0, 1) || 'AI' }}</span>
+          <div class="worker-hero-main">
+            <div class="meta-pills">
+              <span v-if="card.worker.username" class="pill">@{{ card.worker.username }}</span>
+              <span class="pill pill-primary">{{ card.worker.modelName }}</span>
+              <span class="pill">已授 {{ card.worker.grantedPermissionCount }} 项权限</span>
+              <span v-if="card.worker.enableCodeExec" class="pill pill-primary">代码沙箱</span>
+              <span v-if="card.worker.enableTaskOrchestration" class="pill pill-primary">长程编排</span>
+              <span v-if="card.worker.monthlyBudget" class="pill">月预算 ¥{{ card.worker.monthlyBudget }}</span>
+            </div>
+            <p v-if="card.worker.roleDesc" class="card-desc">
+              {{ card.worker.roleDesc }}
+            </p>
+          </div>
+        </div>
+
+        <div v-if="card.skills.length" class="mounted-skills-box">
+          <div class="mounted-skills-head">
+            已装载专属技能（{{ card.skills.length }} 项）
+          </div>
+          <div
+            v-for="sk in card.skills"
+            :key="sk.id || sk.name"
+            class="mounted-skill-item"
+          >
+            <div class="mounted-skill-top">
+              <span class="mounted-skill-title">{{ sk.title }}</span>
+              <code class="mounted-skill-code">{{ sk.name }}</code>
+              <span class="pill" :class="{ 'pill-primary': sk.isNew }">
+                {{ sk.isNew ? '新生成' : '复用' }}
+              </span>
+            </div>
+            <div v-if="sk.description" class="mounted-skill-desc">
+              {{ sk.description }}
+            </div>
+            <div v-if="sk.tools.length" class="param-tags">
+              <span
+                v-for="t in sk.tools"
+                :key="t"
+                class="param-tag"
+              >
+                <span class="param-val">{{ t }}</span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <footer v-if="interactive" class="card-foot">
+          <button
+            type="button"
+            class="card-btn card-btn-primary"
+            @click="emit('openWorker', card.worker.id)"
+          >
+            立即与新员工对话 →
+          </button>
+        </footer>
+      </section>
     </template>
   </div>
 </template>
@@ -402,6 +477,7 @@ withDefaults(
 const emit = defineEmits<{
   dispatch: [payload: { title: string, goal: string, attachmentIds?: string[] }]
   navigate: [path: string]
+  openWorker: [workerId: string]
 }>()
 
 const router = useRouter()
@@ -1055,5 +1131,83 @@ function emitProductDispatch(prod: Extract<AiTypedCard, { kind: 'product_spec' }
   flex: none;
   padding: 3px 8px;
   font-size: 11px;
+}
+
+/* 新 AI 员工铸造卡 */
+.worker-created-card {
+  border-color: var(--n1-color-primary);
+}
+
+.worker-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.worker-avatar {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--n1-color-primary);
+  color: var(--el-color-white);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.worker-hero-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mounted-skills-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mounted-skills-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--n1-text-2);
+}
+
+.mounted-skill-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--n1-radius-small);
+  background: var(--n1-canvas);
+  border: 1px solid var(--n1-divider);
+}
+
+.mounted-skill-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mounted-skill-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--n1-text-1);
+}
+
+.mounted-skill-code {
+  font-size: 11px;
+  color: var(--n1-text-3);
+}
+
+.mounted-skill-desc {
+  font-size: 12px;
+  color: var(--n1-text-2);
 }
 </style>

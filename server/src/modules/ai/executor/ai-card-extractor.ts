@@ -70,12 +70,39 @@ export interface AiProductSpecCard {
   products: AiProductSpecCardItem[]
 }
 
+export interface AiWorkerCreatedSkillItem {
+  id: string
+  name: string
+  title: string
+  description: string
+  tools: string[]
+  isNew: boolean
+}
+
+export interface AiWorkerCreatedCard {
+  kind: 'worker_created'
+  action: 'created' | 'updated'
+  worker: {
+    id: string
+    name: string
+    username: string
+    roleDesc: string
+    modelName: string
+    monthlyBudget: number | null
+    enableCodeExec: boolean
+    enableTaskOrchestration: boolean
+    grantedPermissionCount: number
+  }
+  skills: AiWorkerCreatedSkillItem[]
+}
+
 export type AiTypedCard
   = | AiFileParseCard
     | AiSiteOpsCard
     | AiSitePreviewCard
     | AiOutboxHealthCard
     | AiProductSpecCard
+    | AiWorkerCreatedCard
 
 const TOOL_LABELS: Record<string, string> = {
   inspect_sites_ops: '巡检独立站群状态',
@@ -96,6 +123,9 @@ const TOOL_LABELS: Record<string, string> = {
   lookup_customers: '查询客户联系人',
   lookup_inquiries: '查询询盘记录',
   lookup_prospects: '检索潜客线索证据',
+  inspect_ai_blueprint_catalog: '盘点平台能力目录与员工技能库',
+  upsert_ai_skill_package: '创建或更新 AI 技能包',
+  provision_ai_worker: '铸造新 AI 员工并装载专属技能',
   run_script: '执行沙箱脚本',
   report_result: '提交任务结论',
 }
@@ -118,6 +148,8 @@ export function summarizeToolArgs(_toolName: string, args: Record<string, unknow
     'taskType',
     'productSlug',
     'slug',
+    'name',
+    'title',
   ]
   for (const key of priorityKeys) {
     const val = args[key]
@@ -376,6 +408,50 @@ export function extractCardsFromToolResult(
     return products.length > 0 ? [{ kind: 'product_spec', products }] : []
   }
 
+  if (toolName === 'provision_ai_worker') {
+    const workerObj = asObj(output.worker)
+    if (!workerObj)
+      return []
+    const workerId = asStr(workerObj.id)
+    const workerName = asStr(workerObj.name)
+    if (!workerId || !workerName)
+      return []
+
+    const rawSkills = Array.isArray(output.skills) ? output.skills : []
+    const skills: AiWorkerCreatedSkillItem[] = rawSkills
+      .map(s => asObj(s))
+      .filter((s): s is Record<string, unknown> => s !== null)
+      .map(s => ({
+        id: asStr(s.id),
+        name: asStr(s.name),
+        title: asStr(s.title) || asStr(s.name),
+        description: asStr(s.description),
+        tools: Array.isArray(s.tools) ? s.tools.map(t => asStr(t)).filter(Boolean) : [],
+        isNew: s.isNew !== false,
+      }))
+
+    return [
+      {
+        kind: 'worker_created',
+        action: output.action === 'updated' ? 'updated' : 'created',
+        worker: {
+          id: workerId,
+          name: workerName,
+          username: asStr(workerObj.username),
+          roleDesc: asStr(workerObj.roleDesc),
+          modelName: asStr(workerObj.modelName) || 'deepseek-flash',
+          monthlyBudget: typeof workerObj.monthlyBudget === 'number' ? workerObj.monthlyBudget : null,
+          enableCodeExec: workerObj.enableCodeExec === true,
+          enableTaskOrchestration: workerObj.enableTaskOrchestration === true,
+          grantedPermissionCount: typeof workerObj.grantedPermissionCount === 'number'
+            ? workerObj.grantedPermissionCount
+            : 0,
+        },
+        skills,
+      },
+    ]
+  }
+
   return []
 }
 
@@ -464,6 +540,24 @@ export function summarizeToolResult(
   if (toolName === 'lookup_prospects') {
     const ev = Array.isArray(output.evidence) ? output.evidence : []
     return clamp(`命中 ${ev.length} 条潜客线索`)
+  }
+
+  if (toolName === 'inspect_ai_blueprint_catalog') {
+    const workers = Array.isArray(output.existingWorkers) ? output.existingWorkers.length : 0
+    const skills = Array.isArray(output.existingSkills) ? output.existingSkills.length : 0
+    const tools = Array.isArray(output.availableTools) ? output.availableTools.length : 0
+    return clamp(`盘点完成（现有 ${workers} 名员工 · ${skills} 个技能 · ${tools} 项可用工具）`)
+  }
+
+  if (toolName === 'upsert_ai_skill_package') {
+    const sk = asObj(output.skill)
+    return clamp(`技能「${asStr(sk?.title) || asStr(sk?.name)}」已${output.action === 'updated' ? '更新' : '创建'}`)
+  }
+
+  if (toolName === 'provision_ai_worker') {
+    const w = asObj(output.worker)
+    const sks = Array.isArray(output.skills) ? output.skills.length : 0
+    return clamp(`AI 员工「${asStr(w?.name)}」已铸造就绪并装载 ${sks} 项技能`)
   }
 
   return '查证完成'

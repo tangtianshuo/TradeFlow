@@ -133,6 +133,29 @@ export type AiTypedCard =
       publishedSites?: string[]
     }[]
   }
+  | {
+    kind: 'worker_created'
+    action: 'created' | 'updated'
+    worker: {
+      id: string
+      name: string
+      username: string
+      roleDesc: string
+      modelName: string
+      monthlyBudget: number | null
+      enableCodeExec: boolean
+      enableTaskOrchestration: boolean
+      grantedPermissionCount: number
+    }
+    skills: {
+      id: string
+      name: string
+      title: string
+      description: string
+      tools: string[]
+      isNew: boolean
+    }[]
+  }
 
 /** 对话 SSE 流事件回调集合 */
 export interface AiChatStreamCallbacks {

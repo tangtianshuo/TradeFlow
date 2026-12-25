@@ -243,6 +243,7 @@
                   :cards="extractTypedCards(message)"
                   @dispatch="handleCardQuickDispatch"
                   @navigate="emit('navigate')"
+                  @open-worker="handleOpenCreatedWorker"
                 />
               </div>
             </div>
@@ -310,6 +311,7 @@
                   :cards="extractTypedCards(message)"
                   @dispatch="handleCardQuickDispatch"
                   @navigate="emit('navigate')"
+                  @open-worker="handleOpenCreatedWorker"
                 />
               </div>
             </div>
@@ -391,6 +393,7 @@
                 :cards="store.streamingState.cards"
                 @dispatch="handleCardQuickDispatch"
                 @navigate="emit('navigate')"
+                @open-worker="handleOpenCreatedWorker"
               />
             </div>
           </div>
@@ -612,7 +615,7 @@ const expandedTraces = reactive(new Set<string>())
 const liveTraceCollapsed = ref(false)
 const dragDepth = ref(0)
 
-const quickPresets: QuickPresetItem[] = [
+const defaultQuickPresets: QuickPresetItem[] = [
   {
     label: '巡检双站与队列',
     prompt: '请巡检 poenyhome 与 safetybackpack 双站运维健康状态，并诊断 Outbox 异步任务队列是否存在异常积压。',
@@ -627,6 +630,26 @@ const quickPresets: QuickPresetItem[] = [
     needAttachmentHint: true,
   },
 ]
+
+const architectQuickPresets: QuickPresetItem[] = [
+  {
+    label: '定制询盘背调与跟单员工',
+    prompt: '我想定制一名专门负责外贸新询盘客户背调、历史订单核查与回复草稿撰写的 AI 员工，请通过 Grill 追问帮我明确需求并创建。',
+  },
+  {
+    label: '定制潜客线索猎手员工',
+    prompt: '我想定制一名负责从获客中心筛选高价值潜客证据并评估市场匹配的 AI 员工，请开始 Grill 追问。',
+  },
+  {
+    label: '盘点现有员工与技能库',
+    prompt: '请先盘点当前平台已有的 AI 员工、可复用技能包与全部可用工具清单。',
+  },
+]
+
+const quickPresets = computed<QuickPresetItem[]>(() => {
+  const title = `${activeConversation.value?.workerName ?? ''} ${activeConversation.value?.title ?? ''}`
+  return /架构师|造人|面试|HR/i.test(title) ? architectQuickPresets : defaultQuickPresets
+})
 
 const approvalLabels = ['待审批', '已批准', '已拒绝', '已取消', '已过期']
 
@@ -735,6 +758,13 @@ async function startConversation(workerId: string): Promise<void> {
   catch {
     ElMessage.error('创建会话失败')
   }
+}
+
+async function handleOpenCreatedWorker(workerId: string): Promise<void> {
+  if (!workerId)
+    return
+  await loadWorkers().catch(() => undefined)
+  await startConversation(workerId)
 }
 
 async function createGroup(): Promise<void> {

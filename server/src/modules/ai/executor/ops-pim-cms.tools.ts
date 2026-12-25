@@ -57,7 +57,7 @@ export const OPS_PIM_CMS_TOOL_PERMISSIONS: Record<string, string> = {
   manage_site_content: CMS_PERMISSION_CODES.SITE_UPDATE,
 }
 
-/** 允许在单聊轻对话（LightChatService）直答中调用的无副作用只读/预览工具 */
+/** 允许在单聊轻对话（LightChatService）直答中调用的无副作用只读/预览工具及架构师受控造人工具 */
 export const LIGHT_CHAT_SAFE_TOOL_NAMES = new Set<string>([
   'query_orders',
   'lookup_customers',
@@ -70,6 +70,9 @@ export const LIGHT_CHAT_SAFE_TOOL_NAMES = new Set<string>([
   'precheck_and_preview_site',
   'list_site_products',
   'list_site_categories',
+  'inspect_ai_blueprint_catalog',
+  'upsert_ai_skill_package',
+  'provision_ai_worker',
 ])
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
