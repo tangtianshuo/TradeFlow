@@ -28,6 +28,10 @@ export const CrmErrorCode = {
   CONTACT_NOT_EXISTS: new ErrorCode(600100001, '联系人不存在'),
   /** 不能将客户合并到自身 */
   ACCOUNT_MERGE_SELF_FORBIDDEN: new ErrorCode(600100002, '不能将客户合并到自身'),
+  /** 该联系方式已绑定至其他联系人，请核对或合并客户 */
+  CONTACT_IDENTITY_CONFLICT: new ErrorCode(600100004, '该联系方式已绑定至其他联系人，请核对或合并客户'),
+  /** 请先指定其他主联系人后再删除当前主联系人 */
+  CONTACT_PRIMARY_DELETE_FORBIDDEN: new ErrorCode(600100005, '请先指定其他主联系人后再删除当前主联系人'),
 
   // ===== 子域 002：询盘受理 =====
   /** 询盘不存在 */
@@ -44,6 +48,13 @@ export const CrmErrorCode = {
   INQUIRY_PRODUCT_INVALID: new ErrorCode(600200005, '所选商品或 SKU 已停用或在该站点不可用'),
   /** 询盘附件不合法或超出大小限制 */
   INQUIRY_ATTACHMENT_INVALID: new ErrorCode(600200006, '询盘附件不合法或超出大小限制'),
+  /** 站点品牌邮箱尚未配置就绪，请先在投产设置中完成邮箱绑定 */
+  INQUIRY_MAIL_PORT_UNAVAILABLE: new ErrorCode(
+    600200007,
+    '站点品牌邮箱尚未配置就绪，请先在投产设置中完成邮箱绑定',
+  ),
+  /** 当前询盘联系人未填写邮箱，无法通过邮件通道回复 */
+  INQUIRY_RECIPIENT_EMAIL_MISSING: new ErrorCode(600200008, '当前询盘联系人未填写邮箱，无法通过邮件通道回复'),
 
   // ===== 子域 003：商机 =====
   /** 商机不存在 */
@@ -62,6 +73,10 @@ export const CrmErrorCode = {
   ROUTING_RULE_NOT_EXISTS: new ErrorCode(600500000, '分单规则不存在'),
   /** 工作日历或 SLA 策略配置不合法 */
   SLA_POLICY_INVALID: new ErrorCode(600500001, '工作日历或 SLA 策略配置不合法'),
+  /** 直通默认负责人不存在、已停用或无该站点访问权限 */
+  INTAKE_POLICY_OWNER_INVALID: new ErrorCode(600500002, '直通默认负责人不存在、已停用或无该站点访问权限'),
+  /** 绑定的 AI 员工不存在、已停用或不属于当前直通负责人 */
+  INTAKE_POLICY_AI_WORKER_INVALID: new ErrorCode(600500003, '绑定的 AI 员工不存在、已停用或不属于当前直通负责人'),
 
   // ===== 子域 006：离职交接 =====
   /** 移交人与接手人不能为同一人 */
