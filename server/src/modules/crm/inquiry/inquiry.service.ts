@@ -583,7 +583,8 @@ export class CrmInquiryService {
 
   /**
    * 一键采纳 AI 预审建议的客户分级、标签（去重合并）、行业画像及（可选）询盘有效性判定：
-   * 前置调用幂等 ensureInquiryCrmContext 确保公共邮箱个人买家或历史单自动补齐客户档案。
+   * - 仅当 adoptProfile === true（且询盘非 DISPUTED 待裁决）时调用 ensureInquiryCrmContext 懒补建并更新客户档案；
+   * - 当 adoptProfile === false（如一键采纳标记为无效垃圾询盘）时，仅校验访问范围并更新询盘有效性，绝不为垃圾询盘新建客户/商机主档。
    */
   async adoptAiTriage(
     id: string,
@@ -592,13 +593,26 @@ export class CrmInquiryService {
   ): Promise<InquiryVo> {
     const preCheck = await this.getExistsInquiry(id)
     const snapshot = preCheck.aiTriageSnapshot
-    const hasExplicitOverride = dto.customerTier !== undefined
+    const hasExplicitProfileFields = Boolean(dto.companyName?.trim())
+      || dto.customerTier !== undefined
       || dto.tags !== undefined
       || dto.industry !== undefined
       || dto.aiProfileSummary !== undefined
-      || dto.validityStatus !== undefined
+    const hasExplicitOverride = hasExplicitProfileFields || dto.validityStatus !== undefined
     if (!snapshot && !hasExplicitOverride) {
       throw businessError('当前询盘尚无 AI 预审结果可供采纳')
+    }
+
+    const willAdoptValidity = dto.adoptValidity === true || dto.validityStatus !== undefined
+    const targetValidity = dto.validityStatus ?? snapshot?.suggestedValidity
+    const isMarkingInvalidOrDuplicate = willAdoptValidity && (
+      targetValidity === CRM_VALIDITY_STATUS.INVALID
+      || targetValidity === CRM_VALIDITY_STATUS.DUPLICATE
+    )
+    const adoptProfile = dto.adoptProfile ?? (!isMarkingInvalidOrDuplicate || hasExplicitProfileFields)
+
+    if (adoptProfile && preCheck.assignmentStatus === CRM_ASSIGNMENT_STATUS.DISPUTED) {
+      throw businessError('当前询盘处于匹配争议待裁决状态，请先完成裁决后再采纳客户画像')
     }
 
     const submitted = (preCheck.sourceSnapshot?.submittedContact ?? {}) as Record<string, unknown>
@@ -610,37 +624,45 @@ export class CrmInquiryService {
     const preferredCompanyName = explicitDtoCompany ?? submittedCompany ?? null
 
     await this.dataSource.transaction(async (manager) => {
-      const ensured = await this.requireContextEnsureService().ensureInquiryCrmContext(
-        id,
-        userId,
-        { preferredCompanyName },
-        manager,
-      )
-      await this.backfillSourceMailThreadIfNeeded(ensured, userId, manager)
-
-      const { inquiry, account, opportunity } = ensured
       const txAccountRepo = manager.getRepository(CrmAccountEntity)
       const txInquiryRepo = manager.getRepository(CrmInquiryEntity)
       const txLogRepo = manager.getRepository(CrmActivityLogEntity)
 
-      const adoptProfile = dto.adoptProfile !== false
       const adoptedFields: string[] = []
+      let targetInquiry: CrmInquiryEntity
+      let targetAccount: CrmAccountEntity | null = null
+      let targetOpportunityId: string | null = null
 
       if (adoptProfile) {
-        if (dto.companyName?.trim() && account.companyName !== dto.companyName.trim()) {
-          account.companyName = dto.companyName.trim().slice(0, 180)
+        const ensured = await this.requireContextEnsureService().ensureInquiryCrmContext(
+          id,
+          userId,
+          { preferredCompanyName },
+          manager,
+        )
+        await this.backfillSourceMailThreadIfNeeded(ensured, userId, manager)
+        targetInquiry = ensured.inquiry
+        targetAccount = ensured.account
+        targetOpportunityId = ensured.opportunity.id
+
+        if (targetInquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.DISPUTED) {
+          throw businessError('当前询盘处于匹配争议待裁决状态，请先完成裁决后再采纳客户画像')
+        }
+
+        if (dto.companyName?.trim() && targetAccount.companyName !== dto.companyName.trim()) {
+          targetAccount.companyName = dto.companyName.trim().slice(0, 180)
           adoptedFields.push('companyName')
         }
 
         const nextTier = dto.customerTier ?? snapshot?.suggestedTier
         if (typeof nextTier === 'number' && nextTier >= 0 && nextTier <= 4) {
-          account.customerTier = nextTier
+          targetAccount.customerTier = nextTier
           adoptedFields.push('customerTier')
         }
 
         const incomingTags = dto.tags ?? snapshot?.suggestedTags ?? []
         if (incomingTags.length > 0) {
-          const existingTags = Array.isArray(account.tags) ? account.tags : []
+          const existingTags = Array.isArray(targetAccount.tags) ? targetAccount.tags : []
           const merged = [
             ...new Set(
               [...existingTags, ...incomingTags]
@@ -648,55 +670,80 @@ export class CrmInquiryService {
                 .filter(Boolean),
             ),
           ]
-          account.tags = merged
+          targetAccount.tags = merged
           adoptedFields.push('tags')
         }
 
         const nextIndustry = dto.industry?.trim() ?? snapshot?.suggestedIndustry?.trim()
         if (nextIndustry) {
-          account.industry = nextIndustry.slice(0, 120)
+          targetAccount.industry = nextIndustry.slice(0, 120)
           adoptedFields.push('industry')
         }
 
         const nextProfile = dto.aiProfileSummary?.trim() ?? snapshot?.buyerProfileSummary?.trim()
         if (nextProfile) {
-          account.aiProfileSummary = nextProfile
+          targetAccount.aiProfileSummary = nextProfile
           adoptedFields.push('aiProfileSummary')
         }
 
         if (adoptedFields.length > 0)
-          await txAccountRepo.save(account)
+          await txAccountRepo.save(targetAccount)
+      }
+      else {
+        const currentInquiry = await txInquiryRepo.findOne({ where: { id } })
+        if (!currentInquiry) {
+          throw businessError(CrmErrorCode.INQUIRY_NOT_EXISTS.message, {
+            code: CrmErrorCode.INQUIRY_NOT_EXISTS,
+          })
+        }
+        if (
+          currentInquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.UNASSIGNED
+          || currentInquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.DISPUTED
+        ) {
+          await this.siteScopeService.assertSiteAccess(userId, currentInquiry.siteId)
+        }
+        else {
+          await this.siteScopeService.assertRecordAccess(
+            userId,
+            {
+              siteId: currentInquiry.siteId,
+              ownerId: currentInquiry.ownerId,
+              creatorId: currentInquiry.creator,
+            },
+            manager,
+          )
+        }
+        targetInquiry = currentInquiry
+        targetOpportunityId = currentInquiry.opportunityId
       }
 
-      if (dto.adoptValidity === true || dto.validityStatus !== undefined) {
-        const nextValidity = dto.validityStatus ?? snapshot?.suggestedValidity
+      if (willAdoptValidity) {
         if (
-          nextValidity === CRM_VALIDITY_STATUS.VALID
-          || nextValidity === CRM_VALIDITY_STATUS.INVALID
-          || nextValidity === CRM_VALIDITY_STATUS.DUPLICATE
+          targetValidity === CRM_VALIDITY_STATUS.VALID
+          || targetValidity === CRM_VALIDITY_STATUS.INVALID
+          || targetValidity === CRM_VALIDITY_STATUS.DUPLICATE
         ) {
-          inquiry.validityStatus = nextValidity
-          inquiry.invalidReason = nextValidity === CRM_VALIDITY_STATUS.VALID
+          targetInquiry.validityStatus = targetValidity
+          targetInquiry.invalidReason = targetValidity === CRM_VALIDITY_STATUS.VALID
             ? null
             : ((dto.invalidReason?.trim() ?? snapshot?.validityReason?.trim() ?? null)?.slice(0, 200) ?? null)
-          await txInquiryRepo.save(inquiry)
+          await txInquiryRepo.save(targetInquiry)
           adoptedFields.push('validityStatus')
         }
       }
 
       await txLogRepo.save(
         txLogRepo.create({
-          accountId: account.id,
-          opportunityId: opportunity.id,
-          inquiryId: inquiry.id,
+          accountId: targetAccount?.id ?? targetInquiry.accountId,
+          opportunityId: targetOpportunityId,
+          inquiryId: targetInquiry.id,
           actorId: userId,
           activityType: 'AI_TRIAGE_ADOPTED',
-          summary: `采纳询盘 ${inquiry.inquiryNo} 的 AI 预审建议（${adoptedFields.join('、') || '无变更'}）`,
+          summary: `采纳询盘 ${targetInquiry.inquiryNo} 的 AI 预审建议（${adoptedFields.join('、') || '无变更'}）`,
           metadata: {
             adoptedFields,
-            customerTier: account.customerTier,
-            tags: account.tags,
-            validityStatus: inquiry.validityStatus,
+            ...(targetAccount ? { customerTier: targetAccount.customerTier, tags: targetAccount.tags } : {}),
+            validityStatus: targetInquiry.validityStatus,
           },
           occurredAt: new Date(),
         }),

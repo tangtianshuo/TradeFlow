@@ -2,6 +2,7 @@ import { describe, expect, it, jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
 import type { IncomingMessage } from 'node:http'
 
+import { AiTaskDispatchHandler } from './ai-task-dispatch.handler'
 import { AiToolRegistry, TOOL_PERMISSION_MAP } from './ai-tool.registry'
 import type { ToolContext } from './ai-tool.registry'
 import {
@@ -26,7 +27,6 @@ import {
   CRM_TODO_TYPE,
   CRM_VALIDITY_STATUS,
 } from '../../crm/crm.constants'
-import type { CrmAiTriageSnapshot } from '../../crm/crm.constants'
 import { CrmAccountEntity } from '../../crm/entities/crm-account.entity'
 import { CrmContactEntity } from '../../crm/entities/crm-contact.entity'
 import { CrmInquiryAttachmentEntity } from '../../crm/entities/crm-inquiry-attachment.entity'
@@ -328,7 +328,7 @@ describe('AI 外贸跟单专员 5 项工具与零外发邮件不变量', () => {
   }
 
   function buildSalesToolHarness() {
-    const inquiry = Object.assign(new CrmInquiryEntity(), {
+    const inquiry: CrmInquiryEntity = Object.assign(new CrmInquiryEntity(), {
       id: INQUIRY_ID,
       inquiryNo: 'INQ-20261225-0088',
       siteId: SITE_ID,
@@ -344,7 +344,7 @@ describe('AI 外贸跟单专员 5 项工具与零外发邮件不变量', () => {
       countryCode: 'US',
       messageBody: 'Please quote 300 pcs wall-mounted emergency eyewash station.',
       customizationMeta: {
-        customizationType: 'oem',
+        customizationType: 'oem' as const,
         estimatedQuantity: 300,
         customNotes: 'Laser engraved brand plate',
       },
@@ -359,7 +359,7 @@ describe('AI 外贸跟单专员 5 项工具与零外发邮件不变量', () => {
       receivedAt: new Date('2026-12-25T10:00:00Z'),
       aiTriageStatus: CRM_AI_TRIAGE_STATUS.RUNNING,
       aiTriageTaskId: TASK_ID,
-      aiTriageSnapshot: null as CrmAiTriageSnapshot | null,
+      aiTriageSnapshot: null,
     })
 
     const account = Object.assign(new CrmAccountEntity(), {
@@ -620,6 +620,7 @@ describe('AI 外贸跟单专员 5 项工具与零外发邮件不变量', () => {
       account,
       tools,
       inquiryRepository,
+      inquiryItemRepository,
       accountRepository,
       scopeService,
       createDraftMock,
@@ -896,5 +897,98 @@ describe('AI 外贸跟单专员 5 项工具与零外发邮件不变量', () => {
       OWNER_ID,
     )
     expect(aiSkillService.assign).toHaveBeenCalledWith(WORKER_ID, ['skill-copilot-1'], true)
+  })
+
+  it('create_quote_draft_from_inquiry 对无客户/待裁决询盘跳过且绝不越界建档', async () => {
+    const { inquiry, tools, accountRepository, createDraftMock } = buildSalesToolHarness()
+    const quoteDraftTool = tools.find(t => t.spec.name === 'create_quote_draft_from_inquiry')!
+
+    // 1) 公共邮箱未建客户主档（accountId = null）时直接跳过，不触发建档与建报价
+    inquiry.accountId = null
+    const noAccountRes = await quoteDraftTool.execute({ inquiryId: INQUIRY_ID }, toolCtx)
+    expect(noAccountRes).toMatchObject({
+      ok: false,
+      skipped: true,
+    })
+    expect(inquiry.accountId).toBeNull()
+    expect(accountRepository.save).not.toHaveBeenCalled()
+    expect(createDraftMock).not.toHaveBeenCalled()
+
+    // 2) 处于 DISPUTED 待裁决状态时即便带关联 ID 也必须跳过
+    inquiry.accountId = ACCOUNT_ID
+    inquiry.assignmentStatus = CRM_ASSIGNMENT_STATUS.DISPUTED
+    const disputedRes = await quoteDraftTool.execute({ inquiryId: INQUIRY_ID }, toolCtx)
+    expect(disputedRes).toMatchObject({
+      ok: false,
+      skipped: true,
+      error: expect.stringContaining('待裁决'),
+    })
+    expect(createDraftMock).not.toHaveBeenCalled()
+  })
+
+  it('create_quote_draft_from_inquiry 对无商品明细且无预估定制数量的纯文本询盘跳过空转', async () => {
+    const { inquiry, tools, inquiryItemRepository, createDraftMock } = buildSalesToolHarness()
+    const quoteDraftTool = tools.find(t => t.spec.name === 'create_quote_draft_from_inquiry')!
+
+    inquiryItemRepository.find.mockResolvedValueOnce([])
+    inquiry.customizationMeta = null
+
+    const emptyRes = await quoteDraftTool.execute({ inquiryId: INQUIRY_ID }, toolCtx)
+    expect(emptyRes).toEqual({
+      ok: false,
+      skipped: true,
+      error: '当前询盘未包含明确询价商品明细或预估定制数量，暂跳过自动预建报价草稿',
+    })
+    expect(createDraftMock).not.toHaveBeenCalled()
+  })
+
+  it('AiTaskDispatchHandler 在模型 COMPLETED 却未调用 save_inquiry_ai_triage 时将残留 RUNNING(1) 兜底收敛为 FAILED(3)，AWAITING_APPROVAL 冻结态不误触', async () => {
+    let inquiryTriageStatus: number = CRM_AI_TRIAGE_STATUS.RUNNING
+    const inquiryRepo = {
+      update: jest.fn((where: { id: string, aiTriageStatus: number }, patch: { aiTriageStatus: number }) => {
+        if (where.id === INQUIRY_ID && inquiryTriageStatus === where.aiTriageStatus) {
+          inquiryTriageStatus = patch.aiTriageStatus
+          return Promise.resolve({ affected: 1 })
+        }
+        return Promise.resolve({ affected: 0 })
+      }),
+    }
+    const taskRepo = {
+      findOne: jest.fn(() => Promise.resolve({
+        id: TASK_ID,
+        status: AI_TASK_STATUS.DRAFT,
+        bizRef: `inquiry:${INQUIRY_ID}`,
+        orchestration: false,
+      })),
+    }
+    const runMock = jest.fn<() => Promise<{ status: number }>>()
+    const handler = new AiTaskDispatchHandler(
+      taskRepo as never,
+      { failInterrupted: jest.fn(() => Promise.resolve(true)) } as never,
+      { run: runMock } as never,
+      { expirePending: jest.fn() } as never,
+      inquiryRepo as never,
+    )
+
+    // 1) AWAITING_APPROVAL 冻结态不得把正在分诊中的询盘置为 FAILED
+    runMock.mockResolvedValueOnce({ status: AI_TASK_STATUS.AWAITING_APPROVAL })
+    await handler.handle({ id: 'outbox-1', payload: { taskId: TASK_ID, action: 'run' } } as never)
+    expect(inquiryRepo.update).not.toHaveBeenCalled()
+    expect(inquiryTriageStatus).toBe(CRM_AI_TRIAGE_STATUS.RUNNING)
+
+    // 2) 模型正常 COMPLETED 但漏调 save_inquiry_ai_triage，残留 RUNNING(1) 应自动收敛为 FAILED(3)
+    runMock.mockResolvedValueOnce({ status: AI_TASK_STATUS.COMPLETED })
+    await handler.handle({ id: 'outbox-2', payload: { taskId: TASK_ID, action: 'run' } } as never)
+    expect(inquiryRepo.update).toHaveBeenCalledWith(
+      { id: INQUIRY_ID, aiTriageStatus: CRM_AI_TRIAGE_STATUS.RUNNING },
+      { aiTriageStatus: CRM_AI_TRIAGE_STATUS.FAILED },
+    )
+    expect(inquiryTriageStatus).toBe(CRM_AI_TRIAGE_STATUS.FAILED)
+
+    // 3) 若工具已写 READY(2)，条件更新不改变 READY(2) 状态
+    inquiryTriageStatus = CRM_AI_TRIAGE_STATUS.READY
+    runMock.mockResolvedValueOnce({ status: AI_TASK_STATUS.COMPLETED })
+    await handler.handle({ id: 'outbox-3', payload: { taskId: TASK_ID, action: 'run' } } as never)
+    expect(inquiryTriageStatus).toBe(CRM_AI_TRIAGE_STATUS.READY)
   })
 })

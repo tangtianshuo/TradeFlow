@@ -541,6 +541,130 @@ describe('CrmInquiryService 手动触发 AI 预审（triggerAiTriage）与一键
     expect(adopted.accountSummary?.customerTier).toBe(CRM_CUSTOMER_TIER.B)
     expect(savedLogs.some(log => log.activityType === 'AI_TRIAGE_ADOPTED')).toBe(true)
   })
+
+  it('adoptAiTriage 在 adoptProfile=false（采纳标记公共邮箱垃圾询盘为无效）时不触发懒补建客户主档与商机', async () => {
+    const spamInquiry = Object.assign(new CrmInquiryEntity(), {
+      id: INQUIRY_ID,
+      inquiryNo: 'INQ-20261225-0199',
+      siteId: SITE_POENY_ID,
+      sourceType: 1,
+      accountId: null as string | null,
+      contactId: null as string | null,
+      opportunityId: null as string | null,
+      ownerId: OWNER_ID,
+      assignmentStatus: CRM_ASSIGNMENT_STATUS.ACCEPTED,
+      validityStatus: CRM_VALIDITY_STATUS.PENDING,
+      invalidReason: null as string | null,
+      locale: 'en',
+      receivedAt: new Date('2026-12-25T12:00:00Z'),
+      sourceSnapshot: {
+        submittedContact: {
+          fullName: 'SEO Spammer',
+          email: 'spam.seo.links@gmail.com',
+        },
+      },
+      aiTriageStatus: CRM_AI_TRIAGE_STATUS.READY,
+      aiTriageTaskId: 'spam-task-1',
+      aiTriageSnapshot: {
+        analyzedAt: '2026-12-25T12:01:00Z',
+        spamRisk: 'HIGH',
+        intentScore: 5,
+        suggestedValidity: CRM_VALIDITY_STATUS.INVALID,
+        validityReason: '典型外链推销垃圾广告，与保温杯采购无关',
+        suggestedTier: CRM_CUSTOMER_TIER.D,
+        suggestedTags: ['垃圾推销'],
+        buyerProfileSummary: '外链广告群发账号',
+        draftReplySubject: '',
+        draftReplyBodyHtml: '',
+      },
+    })
+
+    const savedLogs: Partial<CrmActivityLogEntity>[] = []
+    const inquiryRepo = {
+      findOne: jest.fn(() => Promise.resolve(spamInquiry)),
+      save: jest.fn((e: CrmInquiryEntity) => Promise.resolve(e)),
+    }
+    const accountRepo = {
+      findOne: jest.fn(() => Promise.resolve(null)),
+      save: jest.fn(),
+    }
+    const logRepo = {
+      create: jest.fn((e: Partial<CrmActivityLogEntity>) => e as CrmActivityLogEntity),
+      save: jest.fn((e: CrmActivityLogEntity) => {
+        savedLogs.push(e)
+        return Promise.resolve(e)
+      }),
+    }
+    const manager = {
+      getRepository: (target: unknown) => {
+        if (target === CrmInquiryEntity)
+          return inquiryRepo
+        if (target === CrmAccountEntity)
+          return accountRepo
+        if (target === CrmActivityLogEntity)
+          return logRepo
+        return null
+      },
+    }
+    const dataSource = {
+      transaction: <T>(cb: (em: unknown) => Promise<T>) => cb(manager),
+      getRepository: manager.getRepository,
+    }
+    const siteScopeService = {
+      assertSiteAccess: jest.fn(() => Promise.resolve()),
+      assertRecordAccess: jest.fn(() => Promise.resolve()),
+    }
+    const contextEnsureService = {
+      ensureInquiryCrmContext: jest.fn(),
+    }
+
+    const inquiryService = new CrmInquiryService(
+      inquiryRepo as never,
+      { find: () => Promise.resolve([]) } as never,
+      { find: () => Promise.resolve([]) } as never,
+      { findOne: () => Promise.resolve(null) } as never,
+      {} as never,
+      { findOne: () => Promise.resolve(null) } as never,
+      {} as never,
+      dataSource as never,
+      siteScopeService as never,
+      { getUserPermissionCodes: () => Promise.resolve([CRM_PERMISSION_CODES.INQUIRY_UPDATE]) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      contextEnsureService as never,
+      new CrmMailPortRegistry(),
+      new CrmQuotePortRegistry(),
+      accountRepo as never,
+    )
+
+    const result = await inquiryService.adoptAiTriage(
+      INQUIRY_ID,
+      {
+        adoptProfile: false,
+        adoptValidity: true,
+      },
+      OWNER_ID,
+    )
+
+    expect(siteScopeService.assertRecordAccess).toHaveBeenCalled()
+    expect(contextEnsureService.ensureInquiryCrmContext).not.toHaveBeenCalled()
+    expect(accountRepo.save).not.toHaveBeenCalled()
+    expect(spamInquiry.accountId).toBeNull()
+    expect(spamInquiry.contactId).toBeNull()
+    expect(spamInquiry.opportunityId).toBeNull()
+    expect(spamInquiry.validityStatus).toBe(CRM_VALIDITY_STATUS.INVALID)
+    expect(spamInquiry.invalidReason).toBe('典型外链推销垃圾广告，与保温杯采购无关')
+    expect(result.accountSummary).toBeNull()
+    expect(savedLogs).toEqual([
+      expect.objectContaining({
+        accountId: null,
+        opportunityId: null,
+        inquiryId: INQUIRY_ID,
+        activityType: 'AI_TRIAGE_ADOPTED',
+      }),
+    ])
+  })
 })
 
 describe('MailCrmPortService.inspectSiteMailReadiness 站点邮箱链路三要素检查', () => {

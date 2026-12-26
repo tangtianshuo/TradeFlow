@@ -77,6 +77,16 @@ export class AiTaskDispatchHandler implements OutboxTaskHandler {
       const { status } = await this.agentLoopService.run(taskId, {
         resume: action === 'resume', orchestrate: action === 'orchestrate',
       })
+      // 终态兜底收口：若模型正常结束（COMPLETED/FAILED/CANCELLED）但未调用 save_inquiry_ai_triage，
+      // 将仍滞留在 RUNNING(1) 的询盘收敛为 FAILED(3)，已置 READY(2) 的记录因条件不匹配保持不变；
+      // 注意 AWAITING_APPROVAL 冻结态与编排等待态不触发。
+      if (
+        status === AI_TASK_STATUS.COMPLETED
+        || status === AI_TASK_STATUS.FAILED
+        || status === AI_TASK_STATUS.CANCELLED
+      ) {
+        await this.markLinkedInquiryTriageFailed(task.bizRef)
+      }
       return { outcome: 'succeeded', result: { taskId, status, resumed: action === 'resume', orchestrated: action === 'orchestrate' } }
     }
     catch (err: unknown) {

@@ -14,7 +14,6 @@ import {
 } from './buyer-domain-research'
 import type { BuyerDomainResearchOptions } from './buyer-domain-research'
 import type { CmsSiteEntity } from '../../cms/entities/cms-site.entity'
-import type { CrmContextEnsureService } from '../../crm/account/crm-context-ensure.service'
 import type { CrmMailPortRegistry, CrmQuotePortRegistry } from '../../crm/crm-ports.registry'
 import {
   CRM_ACCOUNT_STATUS,
@@ -67,7 +66,6 @@ export interface CrmSalesToolDeps {
   skuRepository?: Repository<PimSkuEntity>
   siteRepository?: Repository<CmsSiteEntity>
   scopeService?: SiteScopeService
-  contextEnsureService?: CrmContextEnsureService
   mailPortRegistry?: CrmMailPortRegistry
   quotePortRegistry?: CrmQuotePortRegistry
   researchOptions?: BuyerDomainResearchOptions
@@ -678,7 +676,7 @@ export function buildCrmSalesTools(deps: CrmSalesToolDeps): AiTool[] {
         if (!key)
           return { ok: false, error: '请提供 inquiryId' }
 
-        let inquiry = await resolveScopedInquiry(deps, key, ctx)
+        const inquiry = await resolveScopedInquiry(deps, key, ctx)
         if (!inquiry)
           return { ok: false, error: `未找到询盘或无权访问：${key}` }
 
@@ -693,34 +691,44 @@ export function buildCrmSalesTools(deps: CrmSalesToolDeps): AiTool[] {
           }
         }
 
+        if (
+          !inquiry.accountId
+          || !inquiry.opportunityId
+          || inquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.DISPUTED
+        ) {
+          return {
+            ok: false,
+            skipped: true,
+            error: inquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.DISPUTED
+              ? '当前询盘处于匹配争议待裁决状态，暂跳过自动预建报价草稿'
+              : '当前询盘尚未关联客户公司或商机（如待人工核名建档），暂跳过自动预建报价草稿',
+          }
+        }
+
+        const inquiryItems = deps.inquiryItemRepository
+          ? await deps.inquiryItemRepository.find({ where: { inquiryId: inquiry.id } })
+          : []
+        const activeItemCount = inquiryItems.filter(row => !row.deletedAt).length
+        const estQty = Number(inquiry.customizationMeta?.estimatedQuantity)
+        const hasStructuredQty = Number.isFinite(estQty) && estQty > 0
+        if (activeItemCount === 0 && !hasStructuredQty) {
+          return {
+            ok: false,
+            skipped: true,
+            error: '当前询盘未包含明确询价商品明细或预估定制数量，暂跳过自动预建报价草稿',
+          }
+        }
+
         if (!deps.quotePortRegistry?.hasPort()) {
           return { ok: false, error: '快速报价端口尚未注册就绪' }
         }
 
         const ownerUserId = ownerIdOf(ctx)
-        let accountId = inquiry.accountId
-        let opportunityId = inquiry.opportunityId
-
-        if ((!accountId || !opportunityId) && deps.contextEnsureService) {
-          const ensured = await deps.contextEnsureService.ensureInquiryCrmContext(inquiry.id, ownerUserId)
-          inquiry = ensured.inquiry
-          accountId = ensured.account.id
-          opportunityId = ensured.opportunity.id
-        }
-
-        if (!accountId || !opportunityId) {
-          return {
-            ok: false,
-            skipped: true,
-            error: '当前询盘尚未关联客户公司或商机（如待人工核名建档），暂跳过自动预建报价草稿',
-          }
-        }
-
         const draft = await deps.quotePortRegistry.createDraftFromInquiry({
           inquiryId: inquiry.id,
           siteId: inquiry.siteId,
-          accountId,
-          opportunityId,
+          accountId: inquiry.accountId,
+          opportunityId: inquiry.opportunityId,
           userId: ownerUserId,
         })
 

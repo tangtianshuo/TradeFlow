@@ -21,7 +21,6 @@ import { CmsSiteCategoryService } from '../../cms/category/site-category.service
 import { CmsSiteEntity } from '../../cms/entities/cms-site.entity'
 import { CmsPublishService } from '../../cms/publish/publish.service'
 import { CmsSiteService } from '../../cms/site/site.service'
-import { CrmContextEnsureService } from '../../crm/account/crm-context-ensure.service'
 import { CrmMailPortRegistry, CrmQuotePortRegistry } from '../../crm/crm-ports.registry'
 import { CrmAccountEntity } from '../../crm/entities/crm-account.entity'
 import { CrmContactEntity } from '../../crm/entities/crm-contact.entity'
@@ -178,8 +177,6 @@ export class AiToolRegistry {
     @Optional()
     @InjectRepository(CrmSiteIntakePolicyEntity)
     private readonly intakePolicyRepository?: Repository<CrmSiteIntakePolicyEntity>,
-    @Optional()
-    private readonly crmContextEnsureService?: CrmContextEnsureService,
     @Optional()
     private readonly crmMailPortRegistry?: CrmMailPortRegistry,
     @Optional()
@@ -453,7 +450,6 @@ export class AiToolRegistry {
         skuRepository: this.skuRepository,
         siteRepository: this.siteRepository,
         scopeService: this.scopeService,
-        contextEnsureService: this.crmContextEnsureService,
         mailPortRegistry: this.crmMailPortRegistry,
         quotePortRegistry: this.crmQuotePortRegistry,
       }),
