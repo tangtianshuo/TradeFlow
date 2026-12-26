@@ -8,13 +8,6 @@ import { Inject, Module, OnModuleInit, Optional } from '@nestjs/common'
 import { InjectRepository, TypeOrmModule } from '@nestjs/typeorm'
 import type { Repository } from 'typeorm'
 
-import { OutboxTaskEntity } from '../../worker/entities/outbox-task.entity'
-import { CmsSiteEntity } from '../cms/entities/cms-site.entity'
-import { CrmMailPortRegistry } from '../crm/crm-ports.registry'
-import { CrmModule } from '../crm/crm.module'
-import { LetterPolicy } from '../growth/prospect/letter-policy'
-import { PermissionService } from '../system/permission.service'
-import { PermissionRegistry } from '../system/permissions'
 import { MailCampaignController } from './campaign/campaign.controller'
 import { MailCampaignService } from './campaign/campaign.service'
 import { MailEspWebhookPublicController } from './campaign/esp-webhook-public.controller'
@@ -58,12 +51,24 @@ import {
   MAIL_SMTP_CLIENT,
   NodemailerSmtpClient,
 } from './transport/mail-clients'
+import { OutboxTaskEntity } from '../../worker/entities/outbox-task.entity'
+import { AiApprovalEntity } from '../ai/entities/ai-approval.entity'
+import { AiWorkerEntity } from '../ai/entities/ai-worker.entity'
+import { CmsSiteEntity } from '../cms/entities/cms-site.entity'
+import { CrmMailPortRegistry } from '../crm/crm-ports.registry'
+import { CrmModule } from '../crm/crm.module'
 import { CrmAccountEntity } from '../crm/entities/crm-account.entity'
+import { CrmActivityLogEntity } from '../crm/entities/crm-activity-log.entity'
 import { CrmContactEntity } from '../crm/entities/crm-contact.entity'
 import { CrmInquiryEntity } from '../crm/entities/crm-inquiry.entity'
 import { CrmOpportunityEntity } from '../crm/entities/crm-opportunity.entity'
+import { CrmTodoEntity } from '../crm/entities/crm-todo.entity'
 import { CrmIntakeService } from '../crm/intake/intake.service'
+import { LetterPolicy } from '../growth/prospect/letter-policy'
+import { NotificationModule } from '../notification/notification.module'
 import { UserEntity } from '../system/entities/user.entity'
+import { PermissionService } from '../system/permission.service'
+import { PermissionRegistry } from '../system/permissions'
 import { SiteScopeService } from '../system/scope/site-scope.service'
 import { StorageAccessPolicyRegistry } from '../system/storage/storage-access-policy.registry'
 
@@ -82,17 +87,21 @@ const MAIL_ENTITIES = [
   MailCampaignSendEntity,
   MailCampaignRecipientEntity,
   MailEspWebhookEventEntity,
+  AiApprovalEntity,
+  AiWorkerEntity,
   CmsSiteEntity,
   UserEntity,
   CrmAccountEntity,
+  CrmActivityLogEntity,
   CrmContactEntity,
   CrmInquiryEntity,
   CrmOpportunityEntity,
+  CrmTodoEntity,
   OutboxTaskEntity,
 ]
 
 @Module({
-  imports: [TypeOrmModule.forFeature(MAIL_ENTITIES), CrmModule],
+  imports: [TypeOrmModule.forFeature(MAIL_ENTITIES), CrmModule, NotificationModule],
   controllers: [
     MailMailboxController,
     MailRouteController,

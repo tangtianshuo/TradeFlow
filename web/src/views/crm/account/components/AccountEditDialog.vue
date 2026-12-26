@@ -27,6 +27,39 @@
       <el-form-item label="客户官网">
         <el-input v-model="form.website" placeholder="https://www.acme.com" />
       </el-form-item>
+      <el-form-item label="客户分层">
+        <el-select v-model="form.customerTier" style="width: 100%">
+          <el-option
+            v-for="item in CRM_CUSTOMER_TIER_OPTIONS"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="所属行业">
+        <el-input v-model="form.industry" placeholder="例如：家纺品牌商 / 户外安防分销商" maxlength="120" />
+      </el-form-item>
+      <el-form-item label="客户标签">
+        <el-select
+          v-model="form.tags"
+          multiple
+          filterable
+          allow-create
+          default-first-option
+          placeholder="输入标签后回车添加"
+          style="width: 100%"
+        />
+      </el-form-item>
+      <el-form-item label="AI 画像摘要">
+        <el-input
+          v-model="form.aiProfileSummary"
+          type="textarea"
+          :rows="3"
+          placeholder="沉淀买家企业规模、业务渠道与采购偏好"
+          maxlength="5000"
+        />
+      </el-form-item>
       <el-form-item label="主负责人">
         <el-select
           v-model="form.ownerId"
@@ -61,7 +94,7 @@ import { ElMessage } from 'element-plus'
 import { reactive, ref } from 'vue'
 
 import type { CrmAccountVO } from '@/api/crm/account'
-import { updateAccountApi } from '@/api/crm/account'
+import { CRM_CUSTOMER_TIER, CRM_CUSTOMER_TIER_OPTIONS, updateAccountApi } from '@/api/crm/account'
 import type { UserVO } from '@/api/system/user'
 
 defineOptions({ name: 'AccountEditDialog' })
@@ -82,6 +115,10 @@ const form = reactive({
   countryCode: '',
   emailDomain: '',
   website: '',
+  customerTier: CRM_CUSTOMER_TIER.UNRATED as number,
+  industry: '',
+  tags: [] as string[],
+  aiProfileSummary: '',
   ownerId: '',
 })
 
@@ -95,6 +132,10 @@ function open(account: CrmAccountVO): void {
   form.countryCode = account.countryCode ?? ''
   form.emailDomain = account.emailDomain ?? ''
   form.website = account.website ?? ''
+  form.customerTier = account.customerTier ?? CRM_CUSTOMER_TIER.UNRATED
+  form.industry = account.industry ?? ''
+  form.tags = [...(account.tags ?? [])]
+  form.aiProfileSummary = account.aiProfileSummary ?? ''
   form.ownerId = account.ownerId ?? ''
   visible.value = true
 }
@@ -111,6 +152,10 @@ async function handleSubmit(): Promise<void> {
       countryCode: form.countryCode.trim() || undefined,
       emailDomain: form.emailDomain.trim() || undefined,
       website: form.website.trim() || undefined,
+      customerTier: form.customerTier,
+      industry: form.industry.trim() || null,
+      tags: form.tags.map(t => t.trim()).filter(Boolean),
+      aiProfileSummary: form.aiProfileSummary.trim() || null,
       ownerId: form.ownerId || undefined,
     })
     ElMessage.success('客户主档已更新')

@@ -9,7 +9,7 @@ import { InjectRepository, TypeOrmModule } from '@nestjs/typeorm'
 import type { Repository } from 'typeorm'
 
 import { CmsModule } from '../cms/cms.module'
-import { CrmOrderLookupRegistry } from '../crm/crm-ports.registry'
+import { CrmOrderLookupRegistry, CrmQuotePortRegistry } from '../crm/crm-ports.registry'
 import { CrmModule } from '../crm/crm.module'
 import { NotificationModule } from '../notification/notification.module'
 import { PimModule } from '../pim/pim.module'
@@ -44,6 +44,7 @@ import {
   ORDER_QUOTE_PDF_PREFIX,
 } from './order.constants'
 import { ORDER_MODULE_NAME, ORDER_PERMISSIONS, ORDER_PERMISSION_CODES } from './permissions'
+import { CrmQuotePortService } from './quote/crm-quote-port.service'
 import { OrderQuoteMailSendHandler } from './quote/quote-mail-send.handler'
 import { QuotePdfRenderer } from './quote/quote-pdf.renderer'
 import { OrderConfirmationController } from './quote/quote.controller'
@@ -102,9 +103,15 @@ const ORDER_ENTITIES = [
     QuotePdfRenderer,
     OrderNameResolver,
     OrderCrmLookupProvider,
+    CrmQuotePortService,
   ],
   // Outbox 处理器由 WorkerModule 注入登记（见 worker.module.spec 的装配契约守护）
-  exports: [OrderQuoteService, OrderQuoteMailSendHandler, OrderReceivableOverdueHandler],
+  exports: [
+    OrderQuoteService,
+    OrderQuoteMailSendHandler,
+    OrderReceivableOverdueHandler,
+    CrmQuotePortService,
+  ],
 })
 export class OrderModule implements OnModuleInit {
   constructor(
@@ -126,6 +133,10 @@ export class OrderModule implements OnModuleInit {
     private readonly permissionService?: PermissionService,
     @Optional()
     private readonly siteScopeService?: SiteScopeService,
+    @Optional()
+    private readonly crmQuotePortRegistry?: CrmQuotePortRegistry,
+    @Optional()
+    private readonly crmQuotePortService?: CrmQuotePortService,
   ) {}
 
   onModuleInit(): void {
@@ -134,8 +145,11 @@ export class OrderModule implements OnModuleInit {
       points: ORDER_PERMISSIONS,
     })
 
-    // 模块自包含注册：向 CRM 订单查询端口注入本模块的只读实现（重复注册由注册表 fail-fast）
+    // 模块自包含注册：向 CRM 订单查询端口与快速报价端口注入本模块实现（重复注册由注册表 fail-fast）
     this.crmOrderLookupRegistry.register(this.crmLookupProvider)
+    if (this.crmQuotePortRegistry && this.crmQuotePortService) {
+      this.crmQuotePortRegistry.register(this.crmQuotePortService)
+    }
 
     this.registerStoragePolicies()
   }

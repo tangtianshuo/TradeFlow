@@ -7,7 +7,12 @@
 import { Column, Entity, Index } from 'typeorm'
 
 import { BaseEntity } from '../../../common/orm/base.entity'
-import { CRM_ASSIGNMENT_STATUS, CRM_VALIDITY_STATUS } from '../crm.constants'
+import {
+  CRM_AI_TRIAGE_STATUS,
+  CRM_ASSIGNMENT_STATUS,
+  CRM_VALIDITY_STATUS,
+} from '../crm.constants'
+import type { CrmAiTriageSnapshot, CrmInquiryCustomizationMeta } from '../crm.constants'
 
 @Entity('crm_inquiry')
 @Index('uk_crm_inquiry_no', ['inquiryNo'], { unique: true, where: 'deleted_at IS NULL' })
@@ -100,4 +105,20 @@ export class CrmInquiryEntity extends BaseEntity {
   /** 原始受理/收信时刻 */
   @Column({ type: 'timestamptz' })
   receivedAt: Date
+
+  /** 结构化 OEM/ODM 定制诉求元数据 */
+  @Column({ type: 'jsonb', nullable: true })
+  customizationMeta: CrmInquiryCustomizationMeta | null
+
+  /** AI 预审分诊状态：0=未触发，1=分析中，2=已就绪，3=分析失败 */
+  @Column({ type: 'smallint', default: CRM_AI_TRIAGE_STATUS.IDLE })
+  aiTriageStatus: number
+
+  /** 最近一次关联的 AI 任务 ID（逻辑外键 ai_tasks.id） */
+  @Column({ type: 'uuid', nullable: true })
+  aiTriageTaskId: string | null
+
+  /** AI 分诊产出快照（背调摘要、垃圾风险、回信草稿与草稿报价索引） */
+  @Column({ type: 'jsonb', nullable: true })
+  aiTriageSnapshot: CrmAiTriageSnapshot | null
 }

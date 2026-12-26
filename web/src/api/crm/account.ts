@@ -89,6 +89,62 @@ export function canReopenOpportunity(stage: number): boolean {
   return stage === CRM_OPPORTUNITY_STAGE.LOST
 }
 
+/** 客户分层等级：0=未分级，1=A 级重点，2=B 级潜力，3=C 级常规，4=D 级观察 */
+export const CRM_CUSTOMER_TIER = {
+  UNRATED: 0,
+  A: 1,
+  B: 2,
+  C: 3,
+  D: 4,
+} as const
+
+export type CrmCustomerTier = (typeof CRM_CUSTOMER_TIER)[keyof typeof CRM_CUSTOMER_TIER]
+
+export const CRM_CUSTOMER_TIER_OPTIONS: readonly { value: CrmCustomerTier, label: string }[] = [
+  { value: CRM_CUSTOMER_TIER.UNRATED, label: '未分级' },
+  { value: CRM_CUSTOMER_TIER.A, label: 'A 级重点' },
+  { value: CRM_CUSTOMER_TIER.B, label: 'B 级潜力' },
+  { value: CRM_CUSTOMER_TIER.C, label: 'C 级常规' },
+  { value: CRM_CUSTOMER_TIER.D, label: 'D 级观察' },
+]
+
+export function getCustomerTierMeta(tier: number | undefined): CrmAccountStatusMeta {
+  switch (tier) {
+    case CRM_CUSTOMER_TIER.A:
+      return { label: 'A 级重点', tagType: 'danger' }
+    case CRM_CUSTOMER_TIER.B:
+      return { label: 'B 级潜力', tagType: 'warning' }
+    case CRM_CUSTOMER_TIER.C:
+      return { label: 'C 级常规', tagType: 'primary' }
+    case CRM_CUSTOMER_TIER.D:
+      return { label: 'D 级观察', tagType: 'info' }
+    default:
+      return { label: '未分级', tagType: 'info' }
+  }
+}
+
+/** 人工跟进记录渠道 */
+export const CRM_FOLLOW_UP_CHANNEL = {
+  WHATSAPP: 'WHATSAPP',
+  PHONE: 'PHONE',
+  EXTERNAL_MAIL: 'EXTERNAL_MAIL',
+  MEETING: 'MEETING',
+  NOTE: 'NOTE',
+} as const
+
+export type CrmFollowUpChannel = (typeof CRM_FOLLOW_UP_CHANNEL)[keyof typeof CRM_FOLLOW_UP_CHANNEL]
+
+export const CRM_FOLLOW_UP_CHANNEL_OPTIONS: readonly {
+  value: CrmFollowUpChannel
+  label: string
+}[] = [
+  { value: CRM_FOLLOW_UP_CHANNEL.WHATSAPP, label: 'WhatsApp 沟通' },
+  { value: CRM_FOLLOW_UP_CHANNEL.PHONE, label: '电话沟通' },
+  { value: CRM_FOLLOW_UP_CHANNEL.EXTERNAL_MAIL, label: '邮件外部沟通' },
+  { value: CRM_FOLLOW_UP_CHANNEL.MEETING, label: '线下/视频会面' },
+  { value: CRM_FOLLOW_UP_CHANNEL.NOTE, label: '内部跟进备注' },
+]
+
 /** 渠道身份类型：1=EMAIL，2=WHATSAPP，3=PHONE，4=SOCIAL */
 export const CRM_IDENTITY_TYPE = {
   EMAIL: 1,
@@ -128,6 +184,7 @@ export interface CrmContactVO {
   jobTitle: string | null
   primaryEmail: string | null
   phone: string | null
+  whatsapp?: string | null
   locale: string | null
   ownerId: string | null
   isPrimary: boolean
@@ -185,6 +242,10 @@ export interface CrmAccountVO {
   primarySiteName?: string | null
   status: CrmAccountStatus
   mergedIntoId: string | null
+  customerTier?: number
+  tags?: string[]
+  industry?: string | null
+  aiProfileSummary?: string | null
   contactsCount?: number
   openOpportunityCount?: number
   createTime: number
@@ -205,12 +266,57 @@ export interface CrmAccountPageParam extends Partial<PageParam> {
 }
 
 export interface CrmAccountUpdateData {
-  companyName: string
-  countryCode?: string
-  emailDomain?: string
-  website?: string
+  companyName?: string
+  countryCode?: string | null
+  emailDomain?: string | null
+  website?: string | null
   ownerId?: string
   status?: CrmAccountStatus
+  customerTier?: number
+  tags?: string[]
+  industry?: string | null
+  aiProfileSummary?: string | null
+}
+
+export interface CrmContactIdentityInput {
+  identityType: number
+  identityValue: string
+  isSharedMailbox?: boolean
+}
+
+export interface CrmContactSaveData {
+  fullName: string
+  jobTitle?: string | null
+  primaryEmail?: string | null
+  phone?: string | null
+  whatsapp?: string | null
+  locale?: string | null
+  isPrimary?: boolean
+  identities?: CrmContactIdentityInput[]
+}
+
+export interface CrmFollowUpCreateData {
+  inquiryId?: string
+  opportunityId?: string
+  accountId?: string
+  channel: CrmFollowUpChannel
+  content: string
+  nextStep?: string | null
+  nextFollowAt?: string | null
+  advanceStage?: CrmOpportunityStage
+  lostReason?: string | null
+}
+
+export interface CrmFollowUpVO {
+  activityLogId: string
+  accountId: string | null
+  opportunityId: string | null
+  inquiryId: string | null
+  stage: number | null
+  nextStep: string | null
+  nextFollowAt: string | null
+  todoId: string | null
+  occurredAt: string
 }
 
 export interface CrmAccountMergeData {
@@ -309,4 +415,34 @@ export async function reopenOpportunityApi(
   payload: CrmOpportunityReopenData,
 ): Promise<void> {
   await http.post<null>(`/crm/opportunities/${id}/reopen`, payload)
+}
+
+/** 在客户档案下新增联系人及多渠道身份 */
+export async function createAccountContactApi(
+  accountId: string,
+  payload: CrmContactSaveData,
+): Promise<CrmContactVO> {
+  const { data } = await http.post<CrmContactVO>(`/crm/accounts/${accountId}/contacts`, payload)
+  return data!
+}
+
+/** 编辑联系人信息、主联系人标记与多渠道身份 */
+export async function updateContactApi(
+  contactId: string,
+  payload: Partial<CrmContactSaveData>,
+): Promise<CrmContactVO> {
+  const { data } = await http.put<CrmContactVO>(`/crm/contacts/${contactId}`, payload)
+  return data!
+}
+
+/** 软删除联系人并释放其渠道身份唯一占位 */
+export async function deleteContactApi(contactId: string): Promise<{ deleted: true }> {
+  const { data } = await http.delete<{ deleted: true }>(`/crm/contacts/${contactId}`)
+  return data!
+}
+
+/** 登记人工跟进小记（可选推进商机阶段与生成跟进待办） */
+export async function createFollowUpApi(payload: CrmFollowUpCreateData): Promise<CrmFollowUpVO> {
+  const { data } = await http.post<CrmFollowUpVO>('/crm/follow-ups', payload)
+  return data!
 }

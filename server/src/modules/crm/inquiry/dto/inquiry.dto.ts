@@ -19,6 +19,8 @@ import {
 } from 'class-validator'
 
 import { PageParamDto } from '../../../../common/dto/page.dto'
+import type { CrmOpportunityMailThreadItem } from '../../crm-ports.registry'
+import type { CrmAiTriageSnapshot, CrmInquiryCustomizationMeta } from '../../crm.constants'
 import { PublicInquiryItemDto } from '../../intake/dto/intake.dto'
 
 export class InquiryPageDto extends PageParamDto {
@@ -186,6 +188,125 @@ export class ResolveMatchReviewDto {
   assignOwnerId?: string
 }
 
+export class InquiryReplyMailDto {
+  @ApiProperty({ description: '回复邮件主题' })
+  @IsString({ message: '邮件主题不能为空' })
+  @MinLength(1, { message: '邮件主题不能为空' })
+  @MaxLength(200, { message: '邮件主题长度不能超过 200' })
+  subject: string
+
+  @ApiProperty({ description: '回复邮件正文 HTML' })
+  @IsString({ message: '邮件正文不能为空' })
+  @MinLength(1, { message: '邮件正文不能为空' })
+  bodyHtml: string
+
+  @ApiPropertyOptional({ description: '指定品牌发信身份 ID（缺省取该站默认发信身份）' })
+  @IsOptional()
+  @IsUUID('4', { message: 'senderIdentityId 必须为合法 UUID' })
+  senderIdentityId?: string
+
+  @ApiPropertyOptional({ description: '附带的当前商机报价单版本 ID' })
+  @IsOptional()
+  @IsUUID('4', { message: 'attachQuoteId 必须为合法 UUID' })
+  attachQuoteId?: string
+}
+
+export class InquiryEnsureAccountDto {
+  @ApiPropertyOptional({ description: '指定客户公司名称（缺省自动取提交公司名或个人占位名）' })
+  @IsOptional()
+  @IsString({ message: 'preferredCompanyName 必须为字符串' })
+  @MaxLength(180, { message: '公司名称长度不能超过 180' })
+  preferredCompanyName?: string
+}
+
+export class InquiryTriggerAiTriageDto {
+  @ApiPropertyOptional({ description: '可选：指定执行的 AI 员工 ID（缺省取站点策略绑定的 aiWorkerId）' })
+  @IsOptional()
+  @IsUUID('4', { message: 'workerId 必须为合法 UUID' })
+  workerId?: string
+}
+
+export class InquiryAdoptAiTriageDto {
+  @ApiPropertyOptional({ description: '可选：指定或修正客户公司名称' })
+  @IsOptional()
+  @IsString({ message: 'companyName 必须为字符串' })
+  @MaxLength(180, { message: '公司名称长度不能超过 180' })
+  companyName?: string
+
+  @ApiPropertyOptional({ description: '是否采纳客户画像、等级、标签与行业（默认 true）', default: true })
+  @IsOptional()
+  @IsBoolean({ message: 'adoptProfile 必须为布尔值' })
+  adoptProfile?: boolean
+
+  @ApiPropertyOptional({ description: '可选：覆盖客户分层等级（0~4，缺省取 AI 建议等级）' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsIn([0, 1, 2, 3, 4], { message: 'customerTier 仅支持 0~4' })
+  customerTier?: number
+
+  @ApiPropertyOptional({ description: '可选：指定要合并的客户标签（缺省取 AI 建议标签并与既有标签去重合并）', type: [String] })
+  @IsOptional()
+  @IsArray({ message: 'tags 必须为数组' })
+  @IsString({ each: true, message: '标签必须为字符串' })
+  tags?: string[]
+
+  @ApiPropertyOptional({ description: '可选：覆盖客户所属行业（缺省取 AI 建议行业）' })
+  @IsOptional()
+  @IsString({ message: 'industry 必须为字符串' })
+  @MaxLength(120, { message: '行业长度不能超过 120' })
+  industry?: string
+
+  @ApiPropertyOptional({ description: '可选：覆盖客户背调画像摘要（缺省取 AI 背调摘要）' })
+  @IsOptional()
+  @IsString({ message: 'aiProfileSummary 必须为字符串' })
+  aiProfileSummary?: string
+
+  @ApiPropertyOptional({ description: '是否同步采纳 AI 建议的询盘有效性判定（默认 false）', default: false })
+  @IsOptional()
+  @IsBoolean({ message: 'adoptValidity 必须为布尔值' })
+  adoptValidity?: boolean
+
+  @ApiPropertyOptional({ description: '可选：显式指定询盘有效性（1=有效，2=无效，3=重复；缺省取 AI suggestedValidity）' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsIn([1, 2, 3], { message: 'validityStatus 仅支持 1/2/3' })
+  validityStatus?: number
+
+  @ApiPropertyOptional({ description: '可选：无效或重复原因（缺省取 AI validityReason）' })
+  @IsOptional()
+  @IsString({ message: 'invalidReason 必须为字符串' })
+  @MaxLength(200, { message: '原因长度不能超过 200' })
+  invalidReason?: string
+}
+
+export interface InquiryTriggerAiTriageResultVo {
+  inquiryId: string
+  aiTriageStatus: number
+  aiTriageTaskId: string
+}
+
+export interface InquiryReplyMailResultVo {
+  mailMessageId?: string
+  quoteSent?: boolean
+  opportunityStage: number
+}
+
+export interface InquiryEnsureAccountResultVo {
+  accountId: string
+  contactId: string
+  opportunityId: string
+}
+
+export interface InquiryAccountSummaryVo {
+  id: string
+  accountNo: string
+  companyName: string
+  customerTier: number
+  tags: string[]
+  industry: string | null
+  aiProfileSummary: string | null
+}
+
 export interface InquiryItemVo {
   id: string
   productId: string | null
@@ -229,6 +350,13 @@ export interface InquiryVo {
   firstReplyDeadlineAt: Date | null
   acceptedAt: Date | null
   receivedAt: Date
+  customizationMeta?: CrmInquiryCustomizationMeta | null
+  aiTriageStatus?: number
+  aiTriageTaskId?: string | null
+  aiTriageSnapshot?: CrmAiTriageSnapshot | null
+  accountSummary?: InquiryAccountSummaryVo | null
+  mailThreads?: CrmOpportunityMailThreadItem[]
+  quotes?: unknown[]
   crossSiteNotice?: string | null
   items?: InquiryItemVo[]
   attachments?: InquiryAttachmentVo[]

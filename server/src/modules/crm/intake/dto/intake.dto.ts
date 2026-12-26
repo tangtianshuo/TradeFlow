@@ -10,6 +10,7 @@ import {
   ArrayMaxSize,
   IsArray,
   IsEmail,
+  IsIn,
   IsNotEmpty,
   IsNumber,
   IsObject,
@@ -20,6 +21,34 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator'
+
+import type { CrmInquiryCustomizationMeta } from '../../crm.constants'
+
+export class PublicInquiryCustomizationMetaDto implements CrmInquiryCustomizationMeta {
+  @ApiPropertyOptional({ description: 'OEM/ODM 定制模式', enum: ['oem', 'odm', 'undecided'] })
+  @IsOptional()
+  @IsIn(['oem', 'odm', 'undecided'], { message: 'customizationType 仅支持 oem/odm/undecided' })
+  customizationType?: 'oem' | 'odm' | 'undecided'
+
+  @ApiPropertyOptional({ description: '预估定制采购数量' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({}, { message: 'estimatedQuantity 必须为数字' })
+  @Min(0, { message: 'estimatedQuantity 不能小于 0' })
+  estimatedQuantity?: number
+
+  @ApiPropertyOptional({ description: '目标销售市场' })
+  @IsOptional()
+  @IsString({ message: 'targetMarket 必须为字符串' })
+  @MaxLength(120, { message: 'targetMarket 长度不能超过 120' })
+  targetMarket?: string
+
+  @ApiPropertyOptional({ description: '补充定制要求说明' })
+  @IsOptional()
+  @IsString({ message: 'customNotes 必须为字符串' })
+  @MaxLength(2000, { message: 'customNotes 长度不能超过 2000' })
+  customNotes?: string
+}
 
 export class PublicInquiryItemDto {
   @ApiPropertyOptional({ description: 'PIM 产品 ID' })
@@ -169,6 +198,13 @@ export class PublicInquirySubmitDto {
   @Type(() => PublicInquiryAttachmentDto)
   attachments?: PublicInquiryAttachmentDto[]
 
+  @ApiPropertyOptional({ description: '结构化 OEM/ODM 定制诉求元数据', type: PublicInquiryCustomizationMetaDto })
+  @IsOptional()
+  @IsObject({ message: 'customizationMeta 必须为对象' })
+  @ValidateNested()
+  @Type(() => PublicInquiryCustomizationMetaDto)
+  customizationMeta?: PublicInquiryCustomizationMetaDto
+
   @ApiPropertyOptional({ description: '补充归因或地域原始信息' })
   @IsOptional()
   @IsObject({ message: 'attribution 必须为对象' })
@@ -190,4 +226,8 @@ export interface PublicInquirySubmitVo {
   inquiryNo: string
   assignmentStatus: number
   deduplicated: boolean
+  accountId?: string | null
+  contactId?: string | null
+  opportunityId?: string | null
+  ownerId?: string | null
 }

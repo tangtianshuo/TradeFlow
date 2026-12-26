@@ -33,28 +33,41 @@
         <el-descriptions-item label="首建来源站点">
           {{ detail.primarySiteName || detail.primarySiteId || '-' }}
         </el-descriptions-item>
+        <el-descriptions-item label="客户分层">
+          <el-tag :type="getCustomerTierMeta(detail.customerTier).tagType" size="small">
+            {{ getCustomerTierMeta(detail.customerTier).label }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="所属行业">
+          {{ detail.industry || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="客户标签" :span="2">
+          <div v-if="detail.tags?.length" class="tag-list">
+            <el-tag
+              v-for="tag in detail.tags"
+              :key="tag"
+              size="small"
+              type="primary"
+              effect="plain"
+            >
+              {{ tag }}
+            </el-tag>
+          </div>
+          <span v-else>-</span>
+        </el-descriptions-item>
+        <el-descriptions-item v-if="detail.aiProfileSummary" label="AI 企业画像" :span="2">
+          <div class="profile-summary">
+            {{ detail.aiProfileSummary }}
+          </div>
+        </el-descriptions-item>
       </el-descriptions>
 
       <div v-if="detail" class="section-block">
-        <h4 class="section-title">
-          联系人与渠道身份
-        </h4>
-        <N1Table
-          persist-key="CrmAccount:contacts"
-          :columns="contactColumns"
-          :data="detail.contacts || []"
-        >
-          <template #identities="{ row }">
-            <el-tag
-              v-for="idn in row.identities || []"
-              :key="idn.id"
-              size="small"
-              style="margin-right: 4px"
-            >
-              {{ getIdentityTypeLabel(idn.identityType) }}: {{ idn.identityValue }}
-            </el-tag>
-          </template>
-        </N1Table>
+        <CrmContactManager
+          :account-id="detail.id"
+          :contacts="detail.contacts || []"
+          @changed="handleChildUpdated"
+        />
       </div>
 
       <div v-if="detail" class="section-block">
@@ -104,6 +117,13 @@
       </div>
 
       <div v-if="detail" class="section-block">
+        <CrmFollowUpForm
+          :account-id="detail.id"
+          @saved="handleChildUpdated"
+        />
+      </div>
+
+      <div v-if="detail" class="section-block">
         <h4 class="section-title">
           客户活动时间线（不可篡改审计轨迹）
         </h4>
@@ -144,13 +164,15 @@ import {
   canReopenOpportunity,
   getAccountDetailApi,
   getAccountStatusMeta,
-  getIdentityTypeLabel,
+  getCustomerTierMeta,
   getOpportunityStageMeta,
   reopenOpportunityApi,
 } from '@/api/crm/account'
 import N1Table from '@/components/N1Table/index.vue'
 import type { N1TableColumn } from '@/components/N1Table/types'
 import { dateTimeFormatter, formatDateTime } from '@/utils/format'
+import CrmContactManager from '@/views/crm/components/CrmContactManager.vue'
+import CrmFollowUpForm from '@/views/crm/components/CrmFollowUpForm.vue'
 
 defineOptions({ name: 'AccountDetailDrawer' })
 
@@ -159,14 +181,6 @@ const emit = defineEmits<{
   editOpportunity: [opportunity: CrmOpportunityVO]
   updated: []
 }>()
-
-const contactColumns: N1TableColumn[] = [
-  { field: 'fullName', title: '姓名', minWidth: 110 },
-  { field: 'jobTitle', title: '职位', minWidth: 100 },
-  { field: 'primaryEmail', title: '主邮箱', minWidth: 160 },
-  { field: 'phone', title: '电话', minWidth: 120 },
-  { field: 'identities', title: '多渠道身份', minWidth: 200, slot: 'identities' },
-]
 
 const oppColumns: N1TableColumn[] = [
   { field: 'oppNo', title: '商机编号', minWidth: 140 },
@@ -197,6 +211,11 @@ async function refresh(): Promise<void> {
   if (detail.value && visible.value) {
     detail.value = await getAccountDetailApi(detail.value.id)
   }
+}
+
+async function handleChildUpdated(): Promise<void> {
+  await refresh()
+  emit('updated')
 }
 
 async function handleReopen(opp: CrmOpportunityVO): Promise<void> {
@@ -268,6 +287,18 @@ defineExpose({ open, refresh })
 }
 
 .timeline-summary {
+  font-size: 13px;
+  color: var(--n1-text-1);
+}
+
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.profile-summary {
+  white-space: pre-wrap;
   font-size: 13px;
   color: var(--n1-text-1);
 }

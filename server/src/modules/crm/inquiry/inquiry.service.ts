@@ -4,11 +4,12 @@
  *
  * 描述: 询盘工作台、团队队列、原子认领、主管改派、有效性判定与匹配争议裁决服务
  */
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable, Logger, Optional } from '@nestjs/common'
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
 import { In, IsNull, LessThan } from 'typeorm'
-import type { DataSource, Repository } from 'typeorm'
+import type { DataSource, EntityManager, Repository } from 'typeorm'
 
+import { GlobalErrorCode } from '../../../common/errors/error-code'
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
 import { MailThreadEntity } from '../../mail/entities/mail-thread.entity'
@@ -22,8 +23,16 @@ import { SystemErrorCode } from '../../system/error-codes'
 import { PermissionService } from '../../system/permission.service'
 import { SiteScopeService } from '../../system/scope/site-scope.service'
 import { DATA_SCOPE_SELF, DATA_SCOPE_SITE, DATA_SCOPE_TEAM } from '../../system/system.constants'
+import { CrmContextEnsureService } from '../account/crm-context-ensure.service'
+import type { EnsuredInquiryCrmContext } from '../account/crm-context-ensure.service'
+import {
+  CrmAiTriagePortRegistry,
+  CrmMailPortRegistry,
+  CrmQuotePortRegistry,
+} from '../crm-ports.registry'
 import {
   CRM_ACCOUNT_STATUS,
+  CRM_AI_TRIAGE_STATUS,
   CRM_ASSIGNMENT_STATUS,
   CRM_IDENTITY_TYPE,
   CRM_INQUIRY_SOURCE,
@@ -44,14 +53,23 @@ import { CrmInquiryItemEntity } from '../entities/crm-inquiry-item.entity'
 import { CrmInquiryEntity } from '../entities/crm-inquiry.entity'
 import { CrmMatchReviewEntity } from '../entities/crm-match-review.entity'
 import { CrmOpportunityEntity } from '../entities/crm-opportunity.entity'
+import { CrmSiteIntakePolicyEntity } from '../entities/crm-site-intake-policy.entity'
 import { CrmTodoEntity } from '../entities/crm-todo.entity'
 import { CrmErrorCode } from '../error-codes'
 import { CrmIntakeService } from '../intake/intake.service'
 import { CRM_PERMISSION_CODES } from '../permissions'
 import { CrmRoutingService } from '../routing/routing.service'
 import type {
+  InquiryAccountSummaryVo,
+  InquiryAdoptAiTriageDto,
+  InquiryEnsureAccountDto,
+  InquiryEnsureAccountResultVo,
   InquiryPageDto,
   InquiryReassignDto,
+  InquiryReplyMailDto,
+  InquiryReplyMailResultVo,
+  InquiryTriggerAiTriageDto,
+  InquiryTriggerAiTriageResultVo,
   InquiryValidityDto,
   InquiryVo,
   ManualInquiryCreateDto,
@@ -62,6 +80,21 @@ import type {
   WorkbenchQuery,
   WorkbenchVo,
 } from './dto/inquiry.dto'
+
+interface CrmOpportunityQuoteSummary {
+  id: string
+  quoteGroupNo?: string
+  versionNo?: number
+  opportunityId: string
+  siteId: string
+  status: number
+  pdfStorageKey?: string | null
+  pdfSha256?: string | null
+}
+
+const QUOTE_STATUS_DRAFT = 0
+const QUOTE_STATUS_READY_TO_SEND = 2
+const QUOTE_STATUS_SENT = 3
 
 @Injectable()
 export class CrmInquiryService {
@@ -89,6 +122,20 @@ export class CrmInquiryService {
     private readonly intakeService: CrmIntakeService,
     private readonly routingService: CrmRoutingService,
     private readonly notificationService: NotificationService,
+    @Optional()
+    private readonly contextEnsureService?: CrmContextEnsureService,
+    @Optional()
+    private readonly mailPortRegistry?: CrmMailPortRegistry,
+    @Optional()
+    private readonly quotePortRegistry?: CrmQuotePortRegistry,
+    @Optional()
+    @InjectRepository(CrmAccountEntity)
+    private readonly accountRepo?: Repository<CrmAccountEntity>,
+    @Optional()
+    private readonly aiTriagePortRegistry?: CrmAiTriagePortRegistry,
+    @Optional()
+    @InjectRepository(CrmSiteIntakePolicyEntity)
+    private readonly intakePolicyRepo?: Repository<CrmSiteIntakePolicyEntity>,
   ) {}
 
   /** 我的工作台：待接单、待首复、逾期跟进与个人待办统计 */
@@ -391,7 +438,552 @@ export class CrmInquiryService {
       scanStatus: att.scanStatus,
       scanDetail: att.scanDetail,
     }))
+
+    if (crossSiteNotice) {
+      vo.accountSummary = null
+      vo.mailThreads = []
+      vo.quotes = []
+      return vo
+    }
+
+    const resolvedAccountRepo = this.accountRepo ?? this.tryGetRepository(CrmAccountEntity)
+    const [account, mailThreads, quotes] = await Promise.all([
+      inquiry.accountId && resolvedAccountRepo
+        ? resolvedAccountRepo.findOne({ where: { id: inquiry.accountId } })
+        : Promise.resolve(null),
+      this.mailPortRegistry && (inquiry.opportunityId || inquiry.sourceMailMessageId)
+        ? this.mailPortRegistry.listThreadsByOpportunity({
+            siteId: inquiry.siteId,
+            opportunityId: inquiry.opportunityId,
+            sourceMailMessageId: inquiry.sourceMailMessageId,
+            userId,
+          })
+        : Promise.resolve([]),
+      this.quotePortRegistry && inquiry.opportunityId
+        ? this.quotePortRegistry.listQuotesByOpportunity(inquiry.opportunityId, userId)
+        : Promise.resolve([]),
+    ])
+
+    vo.accountSummary = account ? this.toAccountSummaryVo(account) : null
+    vo.mailThreads = mailThreads
+    vo.quotes = quotes
     return vo
+  }
+
+  /** 为公共邮箱个人买家或历史迁移询盘显式/幂等补建关联客户、联系人与商机 */
+  async ensureAccountForInquiry(
+    id: string,
+    userId: string,
+    dto?: InquiryEnsureAccountDto,
+  ): Promise<InquiryEnsureAccountResultVo> {
+    const ensured = await this.requireContextEnsureService().ensureInquiryCrmContext(
+      id,
+      userId,
+      { preferredCompanyName: dto?.preferredCompanyName },
+    )
+    await this.backfillSourceMailThreadIfNeeded(ensured, userId)
+    return {
+      accountId: ensured.account.id,
+      contactId: ensured.contact.id,
+      opportunityId: ensured.opportunity.id,
+    }
+  }
+
+  /** 手动触发或重跑单条询盘的 AI 预审与草稿准备任务 */
+  async triggerAiTriage(
+    id: string,
+    userId: string,
+    dto?: InquiryTriggerAiTriageDto,
+  ): Promise<InquiryTriggerAiTriageResultVo> {
+    const inquiry = await this.getExistsInquiry(id)
+    if (
+      inquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.UNASSIGNED
+      || inquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.DISPUTED
+    ) {
+      await this.siteScopeService.assertSiteAccess(userId, inquiry.siteId)
+    }
+    else {
+      await this.siteScopeService.assertRecordAccess(userId, {
+        siteId: inquiry.siteId,
+        ownerId: inquiry.ownerId,
+        creatorId: inquiry.creator,
+      })
+    }
+
+    const resolvedPolicyRepo = this.intakePolicyRepo ?? this.tryGetRepository(CrmSiteIntakePolicyEntity)
+    const policy = resolvedPolicyRepo
+      ? await resolvedPolicyRepo.findOne({ where: { siteId: inquiry.siteId } })
+      : null
+
+    const trimmedWorkerId = dto?.workerId?.trim()
+    const explicitWorkerId = trimmedWorkerId && trimmedWorkerId.length > 0 ? trimmedWorkerId : null
+    const workerId = explicitWorkerId ?? policy?.aiWorkerId ?? null
+    const ownerUserId = explicitWorkerId
+      ? userId
+      : (policy?.directOwnerId ?? inquiry.ownerId ?? userId)
+
+    if (!workerId || !this.aiTriagePortRegistry?.hasPort()) {
+      throw businessError(CrmErrorCode.INTAKE_POLICY_AI_WORKER_INVALID.message, {
+        code: CrmErrorCode.INTAKE_POLICY_AI_WORKER_INVALID,
+      })
+    }
+
+    const dispatched = await this.aiTriagePortRegistry.dispatchInquiryTriage({
+      inquiryId: inquiry.id,
+      siteId: inquiry.siteId,
+      workerId,
+      ownerUserId,
+    })
+    if (!dispatched?.taskId) {
+      throw businessError(CrmErrorCode.INTAKE_POLICY_AI_WORKER_INVALID.message, {
+        code: CrmErrorCode.INTAKE_POLICY_AI_WORKER_INVALID,
+      })
+    }
+
+    inquiry.aiTriageStatus = CRM_AI_TRIAGE_STATUS.RUNNING
+    inquiry.aiTriageTaskId = dispatched.taskId
+    if (typeof this.inquiryRepo.createQueryBuilder === 'function') {
+      const res = await this.inquiryRepo
+        .createQueryBuilder()
+        .update(CrmInquiryEntity)
+        .set({
+          aiTriageStatus: CRM_AI_TRIAGE_STATUS.RUNNING,
+          aiTriageTaskId: dispatched.taskId,
+        })
+        .where('id = :id AND deleted_at IS NULL AND ai_triage_status <> :readyStatus', {
+          id: inquiry.id,
+          readyStatus: CRM_AI_TRIAGE_STATUS.READY,
+        })
+        .execute()
+
+      if ((res.affected ?? 0) === 0) {
+        await this.inquiryRepo
+          .createQueryBuilder()
+          .update(CrmInquiryEntity)
+          .set({ aiTriageTaskId: dispatched.taskId })
+          .where('id = :id AND deleted_at IS NULL AND ai_triage_task_id IS NULL', {
+            id: inquiry.id,
+          })
+          .execute()
+      }
+    }
+    else if (typeof this.inquiryRepo.update === 'function') {
+      await this.inquiryRepo.update(
+        { id: inquiry.id },
+        {
+          aiTriageStatus: CRM_AI_TRIAGE_STATUS.RUNNING,
+          aiTriageTaskId: dispatched.taskId,
+        },
+      )
+    }
+    else if (typeof this.inquiryRepo.save === 'function') {
+      await this.inquiryRepo.save(inquiry)
+    }
+
+    const logRepo = this.tryGetRepository(CrmActivityLogEntity)
+    if (logRepo) {
+      await logRepo.save(
+        logRepo.create({
+          accountId: inquiry.accountId,
+          opportunityId: inquiry.opportunityId,
+          inquiryId: inquiry.id,
+          actorId: userId,
+          activityType: 'AI_TRIAGE_TRIGGERED',
+          summary: `手动触发询盘 ${inquiry.inquiryNo} 的 AI 预审与草稿生成任务`,
+          metadata: {
+            workerId,
+            taskId: dispatched.taskId,
+          },
+          occurredAt: new Date(),
+        }),
+      )
+    }
+
+    return {
+      inquiryId: inquiry.id,
+      aiTriageStatus: CRM_AI_TRIAGE_STATUS.RUNNING,
+      aiTriageTaskId: dispatched.taskId,
+    }
+  }
+
+  /**
+   * 一键采纳 AI 预审建议的客户分级、标签（去重合并）、行业画像及（可选）询盘有效性判定：
+   * - 仅当 adoptProfile === true（且询盘非 DISPUTED 待裁决）时调用 ensureInquiryCrmContext 懒补建并更新客户档案；
+   * - 当 adoptProfile === false（如一键采纳标记为无效垃圾询盘）时，仅校验访问范围并更新询盘有效性，绝不为垃圾询盘新建客户/商机主档。
+   */
+  async adoptAiTriage(
+    id: string,
+    dto: InquiryAdoptAiTriageDto,
+    userId: string,
+  ): Promise<InquiryVo> {
+    const preCheck = await this.getExistsInquiry(id)
+    const snapshot = preCheck.aiTriageSnapshot
+    const hasExplicitProfileFields = Boolean(dto.companyName?.trim())
+      || dto.customerTier !== undefined
+      || dto.tags !== undefined
+      || dto.industry !== undefined
+      || dto.aiProfileSummary !== undefined
+    const hasExplicitOverride = hasExplicitProfileFields || dto.validityStatus !== undefined
+    if (!snapshot && !hasExplicitOverride) {
+      throw businessError('当前询盘尚无 AI 预审结果可供采纳')
+    }
+
+    const willAdoptValidity = dto.adoptValidity === true || dto.validityStatus !== undefined
+    const targetValidity = dto.validityStatus ?? snapshot?.suggestedValidity
+    const isMarkingInvalidOrDuplicate = willAdoptValidity && (
+      targetValidity === CRM_VALIDITY_STATUS.INVALID
+      || targetValidity === CRM_VALIDITY_STATUS.DUPLICATE
+    )
+    const adoptProfile = dto.adoptProfile ?? (!isMarkingInvalidOrDuplicate || hasExplicitProfileFields)
+
+    if (adoptProfile && preCheck.assignmentStatus === CRM_ASSIGNMENT_STATUS.DISPUTED) {
+      throw businessError('当前询盘处于匹配争议待裁决状态，请先完成裁决后再采纳客户画像')
+    }
+
+    const submitted = (preCheck.sourceSnapshot?.submittedContact ?? {}) as Record<string, unknown>
+    const submittedCompany = typeof submitted.companyName === 'string' && submitted.companyName.trim()
+      ? submitted.companyName.trim()
+      : null
+    const trimmedDtoCompany = dto.companyName?.trim()
+    const explicitDtoCompany = trimmedDtoCompany && trimmedDtoCompany.length > 0 ? trimmedDtoCompany : null
+    const preferredCompanyName = explicitDtoCompany ?? submittedCompany ?? null
+
+    await this.dataSource.transaction(async (manager) => {
+      const txAccountRepo = manager.getRepository(CrmAccountEntity)
+      const txInquiryRepo = manager.getRepository(CrmInquiryEntity)
+      const txLogRepo = manager.getRepository(CrmActivityLogEntity)
+
+      const adoptedFields: string[] = []
+      let targetInquiry: CrmInquiryEntity
+      let targetAccount: CrmAccountEntity | null = null
+      let targetOpportunityId: string | null = null
+
+      if (adoptProfile) {
+        const ensured = await this.requireContextEnsureService().ensureInquiryCrmContext(
+          id,
+          userId,
+          { preferredCompanyName },
+          manager,
+        )
+        await this.backfillSourceMailThreadIfNeeded(ensured, userId, manager)
+        targetInquiry = ensured.inquiry
+        targetAccount = ensured.account
+        targetOpportunityId = ensured.opportunity.id
+
+        if (targetInquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.DISPUTED) {
+          throw businessError('当前询盘处于匹配争议待裁决状态，请先完成裁决后再采纳客户画像')
+        }
+
+        if (dto.companyName?.trim() && targetAccount.companyName !== dto.companyName.trim()) {
+          targetAccount.companyName = dto.companyName.trim().slice(0, 180)
+          adoptedFields.push('companyName')
+        }
+
+        const nextTier = dto.customerTier ?? snapshot?.suggestedTier
+        if (typeof nextTier === 'number' && nextTier >= 0 && nextTier <= 4) {
+          targetAccount.customerTier = nextTier
+          adoptedFields.push('customerTier')
+        }
+
+        const incomingTags = dto.tags ?? snapshot?.suggestedTags ?? []
+        if (incomingTags.length > 0) {
+          const existingTags = Array.isArray(targetAccount.tags) ? targetAccount.tags : []
+          const merged = [
+            ...new Set(
+              [...existingTags, ...incomingTags]
+                .map(tag => tag.trim())
+                .filter(Boolean),
+            ),
+          ]
+          targetAccount.tags = merged
+          adoptedFields.push('tags')
+        }
+
+        const nextIndustry = dto.industry?.trim() ?? snapshot?.suggestedIndustry?.trim()
+        if (nextIndustry) {
+          targetAccount.industry = nextIndustry.slice(0, 120)
+          adoptedFields.push('industry')
+        }
+
+        const nextProfile = dto.aiProfileSummary?.trim() ?? snapshot?.buyerProfileSummary?.trim()
+        if (nextProfile) {
+          targetAccount.aiProfileSummary = nextProfile
+          adoptedFields.push('aiProfileSummary')
+        }
+
+        if (adoptedFields.length > 0)
+          await txAccountRepo.save(targetAccount)
+      }
+      else {
+        const currentInquiry = await txInquiryRepo.findOne({ where: { id } })
+        if (!currentInquiry) {
+          throw businessError(CrmErrorCode.INQUIRY_NOT_EXISTS.message, {
+            code: CrmErrorCode.INQUIRY_NOT_EXISTS,
+          })
+        }
+        if (
+          currentInquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.UNASSIGNED
+          || currentInquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.DISPUTED
+        ) {
+          await this.siteScopeService.assertSiteAccess(userId, currentInquiry.siteId)
+        }
+        else {
+          await this.siteScopeService.assertRecordAccess(
+            userId,
+            {
+              siteId: currentInquiry.siteId,
+              ownerId: currentInquiry.ownerId,
+              creatorId: currentInquiry.creator,
+            },
+            manager,
+          )
+        }
+        targetInquiry = currentInquiry
+        targetOpportunityId = currentInquiry.opportunityId
+      }
+
+      if (willAdoptValidity) {
+        if (
+          targetValidity === CRM_VALIDITY_STATUS.VALID
+          || targetValidity === CRM_VALIDITY_STATUS.INVALID
+          || targetValidity === CRM_VALIDITY_STATUS.DUPLICATE
+        ) {
+          targetInquiry.validityStatus = targetValidity
+          targetInquiry.invalidReason = targetValidity === CRM_VALIDITY_STATUS.VALID
+            ? null
+            : ((dto.invalidReason?.trim() ?? snapshot?.validityReason?.trim() ?? null)?.slice(0, 200) ?? null)
+          await txInquiryRepo.save(targetInquiry)
+          adoptedFields.push('validityStatus')
+        }
+      }
+
+      await txLogRepo.save(
+        txLogRepo.create({
+          accountId: targetAccount?.id ?? targetInquiry.accountId,
+          opportunityId: targetOpportunityId,
+          inquiryId: targetInquiry.id,
+          actorId: userId,
+          activityType: 'AI_TRIAGE_ADOPTED',
+          summary: `采纳询盘 ${targetInquiry.inquiryNo} 的 AI 预审建议（${adoptedFields.join('、') || '无变更'}）`,
+          metadata: {
+            adoptedFields,
+            ...(targetAccount ? { customerTier: targetAccount.customerTier, tags: targetAccount.tags } : {}),
+            validityStatus: targetInquiry.validityStatus,
+          },
+          occurredAt: new Date(),
+        }),
+      )
+    })
+
+    return this.getDetail(id, userId)
+  }
+
+  /** 从询盘商品明细与定制参数一键创建（或幂等复用）商机报价单草稿 */
+  async createQuoteDraftFromInquiry(id: string, userId: string): Promise<unknown> {
+    await this.assertDownstreamPermission(userId, 'order:quote:create')
+
+    const ensured = await this.requireContextEnsureService()
+      .ensureInquiryCrmContext(id, userId)
+    await this.backfillSourceMailThreadIfNeeded(ensured, userId)
+    const { inquiry, account, opportunity } = ensured
+
+    if (!this.quotePortRegistry?.hasPort()) {
+      throw businessError('快速报价模块端口尚未就绪，无法生成报价草稿')
+    }
+
+    const draft = await this.quotePortRegistry.createDraftFromInquiry({
+      inquiryId: inquiry.id,
+      siteId: inquiry.siteId,
+      accountId: account.id,
+      opportunityId: opportunity.id,
+      userId,
+    })
+
+    const draftRecord = (typeof draft === 'object' && draft !== null ? draft : {}) as Record<string, unknown>
+    const logRepo = this.tryGetRepository(CrmActivityLogEntity)
+    if (logRepo) {
+      await logRepo.save(
+        logRepo.create({
+          accountId: account.id,
+          opportunityId: opportunity.id,
+          inquiryId: inquiry.id,
+          actorId: userId,
+          activityType: 'INQUIRY_QUOTE_DRAFT_CREATED',
+          summary: `从询盘 ${inquiry.inquiryNo} 生成/打开快速报价草稿`,
+          metadata: {
+            quoteId: typeof draftRecord.id === 'string' ? draftRecord.id : null,
+            quoteGroupNo: typeof draftRecord.quoteGroupNo === 'string' ? draftRecord.quoteGroupNo : null,
+          },
+          occurredAt: new Date(),
+        }),
+      )
+    }
+
+    return draft
+  }
+
+  /**
+   * 询盘单屏品牌邮箱回复（合并正式报价状态机）：
+   * - 未附带报价单或附带已冻结 SENT 报价：校验 mail:message:send，经 CrmMailPort 直接入队品牌发信并推进 NEW 商机至 QUALIFYING
+   * - 附带未发出 DRAFT / READY_TO_SEND 报价：校验 order:quote:send，委托 OrderQuoteService.send（支持单人自审直发与自定义正文）
+   */
+  async replyInquiryMail(
+    id: string,
+    dto: InquiryReplyMailDto,
+    userId: string,
+  ): Promise<InquiryReplyMailResultVo> {
+    const ensured = await this.requireContextEnsureService()
+      .ensureInquiryCrmContext(id, userId)
+    const { inquiry, account, contact, opportunity } = ensured
+
+    const trimmedEmail = contact.primaryEmail?.trim()
+    const recipientEmail = trimmedEmail && trimmedEmail.length > 0 ? trimmedEmail : null
+    if (!recipientEmail) {
+      throw businessError(CrmErrorCode.INQUIRY_RECIPIENT_EMAIL_MISSING.message, {
+        code: CrmErrorCode.INQUIRY_RECIPIENT_EMAIL_MISSING,
+      })
+    }
+
+    let attachedSentQuote: CrmOpportunityQuoteSummary | null = null
+
+    if (dto.attachQuoteId) {
+      if (!this.quotePortRegistry?.hasPort()) {
+        throw businessError('快速报价模块端口尚未就绪，无法附带报价单')
+      }
+
+      const quotes = (await this.quotePortRegistry.listQuotesByOpportunity(
+        opportunity.id,
+        userId,
+      )) as CrmOpportunityQuoteSummary[]
+      const targetQuote = quotes.find(item => item.id === dto.attachQuoteId)
+      if (
+        targetQuote?.opportunityId !== opportunity.id
+        || targetQuote.siteId !== inquiry.siteId
+      ) {
+        throw businessError('所选报价单不存在或不属于当前询盘关联商机')
+      }
+
+      if (
+        targetQuote.status === QUOTE_STATUS_DRAFT
+        || targetQuote.status === QUOTE_STATUS_READY_TO_SEND
+      ) {
+        await this.assertDownstreamPermission(userId, 'order:quote:send')
+        await this.backfillSourceMailThreadIfNeeded(ensured, userId)
+        await this.quotePortRegistry.sendQuoteFromInquiry({
+          quoteId: targetQuote.id,
+          recipientEmail,
+          senderIdentityId: dto.senderIdentityId ?? null,
+          subject: dto.subject.trim(),
+          bodyHtml: dto.bodyHtml,
+          autoApproveIfPermitted: true,
+          userId,
+        })
+
+        const logRepo = this.tryGetRepository(CrmActivityLogEntity)
+        if (logRepo) {
+          await logRepo.save(
+            logRepo.create({
+              accountId: account.id,
+              opportunityId: opportunity.id,
+              inquiryId: inquiry.id,
+              actorId: userId,
+              activityType: 'INQUIRY_QUOTE_MAIL_SENT',
+              summary: `从询盘 ${inquiry.inquiryNo} 通过品牌邮箱发送正式报价单（${targetQuote.quoteGroupNo ?? targetQuote.id}）`,
+              metadata: {
+                quoteId: targetQuote.id,
+                quoteGroupNo: targetQuote.quoteGroupNo ?? null,
+                toEmail: recipientEmail,
+                subject: dto.subject.trim(),
+              },
+              occurredAt: new Date(),
+            }),
+          )
+        }
+
+        const latestOpp = await this.oppRepo.findOne({ where: { id: opportunity.id } })
+        return {
+          quoteSent: true,
+          opportunityStage: latestOpp?.stage ?? opportunity.stage,
+        }
+      }
+
+      if (targetQuote.status === QUOTE_STATUS_SENT) {
+        if (!targetQuote.pdfStorageKey) {
+          throw businessError('所选已发出报价单缺少冻结 PDF 附件，无法随邮件重发')
+        }
+        attachedSentQuote = targetQuote
+      }
+      else {
+        throw businessError('所选报价单状态不可随邮件发送，请选择草稿、待发送或已正式发出的报价版本')
+      }
+    }
+
+    await this.assertDownstreamPermission(userId, 'mail:message:send')
+    if (!this.mailPortRegistry?.hasPort()) {
+      throw businessError(CrmErrorCode.INQUIRY_MAIL_PORT_UNAVAILABLE.message, {
+        code: CrmErrorCode.INQUIRY_MAIL_PORT_UNAVAILABLE,
+      })
+    }
+
+    const now = new Date()
+    return this.dataSource.transaction(async (manager) => {
+      await this.backfillSourceMailThreadIfNeeded(ensured, userId, manager)
+
+      const mailRes = await this.mailPortRegistry!.enqueueOneToOneMail(
+        {
+          recommendationTaskId: `inquiry-reply:${inquiry.id}:${now.getTime()}`,
+          siteId: inquiry.siteId,
+          accountId: account.id,
+          contactId: contact.id,
+          opportunityId: opportunity.id,
+          toEmail: recipientEmail,
+          senderIdentityId: dto.senderIdentityId ?? null,
+          subject: dto.subject.trim(),
+          bodyHtml: dto.bodyHtml,
+          ownerId: userId,
+          ...(attachedSentQuote
+            ? {
+                attachmentStorageKey: attachedSentQuote.pdfStorageKey ?? null,
+                attachmentSha256: attachedSentQuote.pdfSha256 ?? null,
+                attachmentFileName: `Quotation-${attachedSentQuote.quoteGroupNo ?? 'Quote'}-v${attachedSentQuote.versionNo ?? 1}.pdf`,
+              }
+            : {}),
+        },
+        manager,
+      )
+
+      const txOppRepo = manager.getRepository(CrmOpportunityEntity)
+      const currentOpp = (await txOppRepo.findOne({ where: { id: opportunity.id } })) ?? opportunity
+      if (currentOpp.stage === CRM_OPPORTUNITY_STAGE.NEW) {
+        currentOpp.stage = CRM_OPPORTUNITY_STAGE.QUALIFYING
+        await txOppRepo.save(currentOpp)
+      }
+
+      const txLogRepo = manager.getRepository(CrmActivityLogEntity)
+      await txLogRepo.save(
+        txLogRepo.create({
+          accountId: account.id,
+          opportunityId: opportunity.id,
+          inquiryId: inquiry.id,
+          actorId: userId,
+          activityType: 'INQUIRY_REPLY_MAIL_SENT',
+          summary: `通过品牌邮箱回复询盘 ${inquiry.inquiryNo}：${dto.subject.trim()}`,
+          metadata: {
+            mailMessageId: mailRes.mailMessageId,
+            toEmail: recipientEmail,
+            subject: dto.subject.trim(),
+            attachedQuoteId: attachedSentQuote?.id ?? null,
+          },
+          occurredAt: now,
+        }),
+      )
+
+      return {
+        mailMessageId: mailRes.mailMessageId,
+        quoteSent: false,
+        opportunityStage: currentOpp.stage,
+      }
+    })
   }
 
   /** 销售手工登记线下/电话等真实询盘 */
@@ -601,7 +1193,7 @@ export class CrmInquiryService {
             bizId: inquiry.id,
             title: `【主管改派询盘】${inquiry.inquiryNo}`,
             summary: '主管已将该询盘改派给您跟进，请及时查看并认领。',
-            deepLinkPath: `/crm/inquiries/${inquiry.id}`,
+            deepLinkPath: `/crm/inquiry?inquiryId=${inquiry.id}`,
             dueAt: deadlines.acceptDeadlineAt,
           },
           manager,
@@ -957,6 +1549,71 @@ export class CrmInquiryService {
       firstReplyDeadlineAt: entity.firstReplyDeadlineAt,
       acceptedAt: entity.acceptedAt,
       receivedAt: entity.receivedAt,
+      customizationMeta: entity.customizationMeta ?? null,
+      aiTriageStatus: entity.aiTriageStatus ?? CRM_AI_TRIAGE_STATUS.IDLE,
+      aiTriageTaskId: entity.aiTriageTaskId ?? null,
+      aiTriageSnapshot: entity.aiTriageSnapshot ?? null,
+    }
+  }
+
+  private toAccountSummaryVo(account: CrmAccountEntity): InquiryAccountSummaryVo {
+    return {
+      id: account.id,
+      accountNo: account.accountNo,
+      companyName: account.companyName,
+      customerTier: account.customerTier,
+      tags: Array.isArray(account.tags) ? account.tags : [],
+      industry: account.industry,
+      aiProfileSummary: account.aiProfileSummary,
+    }
+  }
+
+  private requireContextEnsureService(): CrmContextEnsureService {
+    if (!this.contextEnsureService) {
+      throw businessError('询盘客户上下文补建服务尚未注入')
+    }
+    return this.contextEnsureService
+  }
+
+  /** 当入站邮件询盘经懒补建激活客户/联系人/商机后，幂等回填至原邮件线程，防止发报价分裂线程或阻断买家回信确认 */
+  private async backfillSourceMailThreadIfNeeded(
+    ensured: EnsuredInquiryCrmContext,
+    userId: string,
+    manager?: EntityManager,
+  ): Promise<void> {
+    if (!ensured.inquiry.sourceMailMessageId || !this.mailPortRegistry?.hasPort())
+      return
+
+    await this.mailPortRegistry.backfillThreadCrmContext(
+      {
+        mailMessageId: ensured.inquiry.sourceMailMessageId,
+        accountId: ensured.account.id,
+        contactId: ensured.contact.id,
+        opportunityId: ensured.opportunity.id,
+        ownerId: ensured.inquiry.ownerId ?? userId,
+      },
+      manager,
+    )
+  }
+
+  private async assertDownstreamPermission(userId: string, code: string): Promise<void> {
+    const codes = await this.permissionService.getUserPermissionCodes(userId)
+    if (!codes.includes(code)) {
+      throw businessError(`缺少操作权限（${code}）`, {
+        status: 403,
+        code: GlobalErrorCode.FORBIDDEN,
+      })
+    }
+  }
+
+  private tryGetRepository<T extends object>(target: new () => T): Repository<T> | null {
+    if (typeof this.dataSource?.getRepository !== 'function')
+      return null
+    try {
+      return this.dataSource.getRepository(target) ?? null
+    }
+    catch {
+      return null
     }
   }
 

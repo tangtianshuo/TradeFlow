@@ -201,6 +201,9 @@ function buildHarness() {
   const verifyBuyerReply = jest.fn<() => Promise<boolean>>().mockResolvedValue(true)
   const mailPortRegistry = { hasPort: jest.fn().mockReturnValue(false), getPort: () => ({ verifyBuyerReply }) }
   const outboxService = { enqueue: jest.fn(() => Promise.resolve({ task: { id: 'outbox-1' }, deduplicated: false })) }
+  const permissionService = {
+    getUserPermissionCodes: jest.fn<() => Promise<string[]>>().mockResolvedValue([]),
+  }
 
   const service = new OrderQuoteService(
     quoteRepo as unknown as Repository<OrderQuoteEntity>,
@@ -216,6 +219,7 @@ function buildHarness() {
     mailPortRegistry as unknown as CrmMailPortRegistry,
     outboxService as never,
     storageService as unknown as StorageService,
+    permissionService as never,
   )
 
   return {
@@ -235,6 +239,7 @@ function buildHarness() {
     renderer,
     mailPortRegistry,
     outboxService,
+    permissionService,
   }
 }
 
@@ -539,6 +544,135 @@ describe('OrderQuoteService 异常审批与发送冻结', () => {
 
     expect(pendingApproval.status).toBe(ORDER_QUOTE_APPROVAL_STATUS.REJECTED)
     expect(pending.status).toBe(ORDER_QUOTE_STATUS.DRAFT)
+  })
+
+  it('单人模式低毛利草稿传 autoApproveIfPermitted=true 且持有 order:quote:approve 时自动落自审通过记录并入队发送自定义正文', async () => {
+    const draft = buildQuote({
+      status: ORDER_QUOTE_STATUS.DRAFT,
+      estimatedMarginRate: '0.0800',
+      pdfStorageKey: 'private/order/quotes/site-1/q-1/quote.pdf',
+    })
+    h.quoteRepo.findOne.mockResolvedValue(draft)
+    h.mailPortRegistry.hasPort.mockReturnValue(true)
+    h.permissionService.getUserPermissionCodes.mockResolvedValue(['order:quote:send', 'order:quote:approve'])
+
+    await h.service.send(
+      QUOTE_ID,
+      {
+        channel: 'MAIL',
+        recipientEmail: 'buyer@example.com',
+        subject: 'Custom Subject',
+        bodyHtml: '<p>Custom Body From Cockpit</p>',
+        autoApproveIfPermitted: true,
+      },
+      USER_ID,
+    )
+
+    const createdApproval = h.txApprovalRepo.create.mock.calls.map(call => call[0])[0]
+    expect(createdApproval).toMatchObject({
+      quoteId: QUOTE_ID,
+      status: ORDER_QUOTE_APPROVAL_STATUS.APPROVED,
+      approverId: USER_ID,
+      triggerReason: '单人模式发送报价自动提审',
+      comment: '单人持审批权限合并自审通过',
+    })
+    expect(createdApproval?.decidedAt).toBeInstanceOf(Date)
+    expect(draft.status).toBe(ORDER_QUOTE_STATUS.READY_TO_SEND)
+    expect(h.outboxService.enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      taskType: 'order.quote.mail_send',
+      payload: expect.objectContaining({
+        quoteId: QUOTE_ID,
+        recipientEmail: 'buyer@example.com',
+        subject: 'Custom Subject',
+        bodyHtml: '<p>Custom Body From Cockpit</p>',
+      }),
+    }))
+  })
+
+  it('单人模式低毛利草稿传 autoApproveIfPermitted=true 但缺少 order:quote:approve 时仍抛 QUOTE_APPROVAL_REQUIRED', async () => {
+    const draft = buildQuote({
+      status: ORDER_QUOTE_STATUS.DRAFT,
+      estimatedMarginRate: '0.0800',
+      pdfStorageKey: 'private/order/quotes/site-1/q-1/quote.pdf',
+    })
+    h.quoteRepo.findOne.mockResolvedValue(draft)
+    h.mailPortRegistry.hasPort.mockReturnValue(true)
+    h.permissionService.getUserPermissionCodes.mockResolvedValue(['order:quote:send'])
+
+    await expect(
+      h.service.send(
+        QUOTE_ID,
+        {
+          channel: 'MAIL',
+          recipientEmail: 'buyer@example.com',
+          autoApproveIfPermitted: true,
+        },
+        USER_ID,
+      ),
+    ).rejects.toMatchObject({
+      code: OrderErrorCode.QUOTE_APPROVAL_REQUIRED.code,
+    })
+    expect(h.txApprovalRepo.save).not.toHaveBeenCalled()
+    expect(h.outboxService.enqueue).not.toHaveBeenCalled()
+  })
+
+  it('单人模式自审加锁后若报价已被并发推进至 SENT 或毛利率不再触发审批，不再落重复审批单', async () => {
+    const staleDraft = buildQuote({
+      status: ORDER_QUOTE_STATUS.DRAFT,
+      estimatedMarginRate: '0.0800',
+      pdfStorageKey: 'private/order/quotes/site-1/q-1/quote.pdf',
+    })
+    const alreadySent = buildQuote({
+      status: ORDER_QUOTE_STATUS.SENT,
+      estimatedMarginRate: '0.0800',
+      pdfStorageKey: 'private/order/quotes/site-1/q-1/quote.pdf',
+    })
+    h.quoteRepo.findOne
+      .mockResolvedValueOnce(staleDraft)
+      .mockResolvedValueOnce(alreadySent)
+    h.mailPortRegistry.hasPort.mockReturnValue(true)
+    h.permissionService.getUserPermissionCodes.mockResolvedValue(['order:quote:send', 'order:quote:approve'])
+
+    await expect(
+      h.service.send(
+        QUOTE_ID,
+        {
+          channel: 'MAIL',
+          recipientEmail: 'buyer@example.com',
+          autoApproveIfPermitted: true,
+        },
+        USER_ID,
+      ),
+    ).rejects.toMatchObject({
+      code: OrderErrorCode.QUOTE_STATUS_INVALID.code,
+    })
+    expect(h.txApprovalRepo.save).not.toHaveBeenCalled()
+    expect(h.txQuoteRepo.save).not.toHaveBeenCalled()
+    expect(h.outboxService.enqueue).not.toHaveBeenCalled()
+
+    // 若加锁后毛利率已不低于阈值，则直接返回 current，不落冗余审批单也不改写状态，直接继续投递
+    const raisedMarginDraft = buildQuote({
+      status: ORDER_QUOTE_STATUS.DRAFT,
+      estimatedMarginRate: '0.2500',
+      pdfStorageKey: 'private/order/quotes/site-1/q-1/quote.pdf',
+      updateTime: staleDraft.updateTime,
+    })
+    h.quoteRepo.findOne
+      .mockResolvedValueOnce(staleDraft)
+      .mockResolvedValueOnce(raisedMarginDraft)
+    await h.service.send(
+      QUOTE_ID,
+      {
+        channel: 'MAIL',
+        recipientEmail: 'buyer@example.com',
+        autoApproveIfPermitted: true,
+      },
+      USER_ID,
+    )
+    expect(h.txApprovalRepo.save).not.toHaveBeenCalled()
+    expect(h.txQuoteRepo.save).not.toHaveBeenCalled()
+    expect(raisedMarginDraft.status).toBe(ORDER_QUOTE_STATUS.DRAFT)
+    expect(h.outboxService.enqueue).toHaveBeenCalledTimes(1)
   })
 })
 
