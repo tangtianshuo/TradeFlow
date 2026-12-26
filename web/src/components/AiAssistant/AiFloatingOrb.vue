@@ -2,38 +2,31 @@
   作者: Void
   创建: 2026-12-16
 
-  描述: AI 助手全局悬浮球与右侧浮层工作台：立体可拖拽球体（运行旋转光环/未读角标/气泡轮播）+ FLIP 展开收起动效 +
+  描述: AI 助手全局悬浮球与右侧浮层工作台：可拖拽青碧猫耳助手（运行旋转光环/未读角标/气泡轮播）+ FLIP 展开收起动效 +
         标准单栏（440px）↔ 宽屏双栏工作台（940px）一键切换 + 跳转独立全屏路由工作台 /ai/workbench
 -->
 <template>
   <div class="ai-assistant-root">
-    <!-- 悬浮球：立体渐变球体 + 状态环 + 未读角标，支持自由拖拽 -->
+    <!-- 悬浮球：青碧猫耳助手 + 状态环 + 未读角标，支持自由拖拽 -->
     <div
       v-show="!store.panelVisible"
       ref="orbRef"
       class="ai-orb"
       :class="[`orb-${orbState}`, { dragging }]"
-      :style="{ ...orbStyle, ...bubbleAnchorStyle }"
+      :style="orbStyle"
       role="button"
       aria-label="AI 助手"
+      tabindex="0"
+      @keydown.enter.prevent="expand()"
+      @keydown.space.prevent="expand()"
       @click="expand()"
       @pointerdown="onDragStart"
     >
-      <span v-if="orbState === 'running'" class="orb-ring" />
+      <span v-if="orbState === 'running'" class="orb-ring" :class="{ 'has-thought': expression === 'curious' }" />
+      <AiOrbAvatar v-if="!store.panelVisible" :state="expression" />
       <span v-if="store.unreadCount > 0" class="orb-badge">
         {{ store.unreadCount > 99 ? '99+' : store.unreadCount }}
       </span>
-      <svg
-        class="orb-icon"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.8"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
-      </svg>
     </div>
 
     <!-- 气泡通知层（球体上方轮播） -->
@@ -117,14 +110,16 @@
 
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { useAssistantStore, type OrbState } from '@/stores/assistant'
+import { useAssistantStore, type OrbExpression, type OrbState } from '@/stores/assistant'
 
 import AiChatWorkspace from './AiChatWorkspace.vue'
+import AiOrbAvatar from './AiOrbAvatar.vue'
 
 const ORB_POS_KEY = 'AI_ORB_POS'
+const ORB_SIZE = 54
 
 const router = useRouter()
 const store = useAssistantStore()
@@ -137,15 +132,67 @@ const panelAnimStyle = ref<Record<string, string>>({})
 const dragging = ref(false)
 const orbPos = ref<{ x: number, y: number }>(loadOrbPos())
 
-const orbState = computed<OrbState>(() => store.orbState)
+// 成功反馈不占用会话状态，也不会遮盖下一次执行。
+const celebrating = ref(false)
+const orbState = computed<OrbState | 'done'>(() =>
+  celebrating.value && store.orbState !== 'running' ? 'done' : store.orbState,
+)
+watch(() => store.orbCompletionSeq, (seq, _, onCleanup) => {
+  if (!seq)
+    return
+  celebrating.value = true
+  const timer = setTimeout(() => { celebrating.value = false }, 2400)
+  onCleanup(() => clearTimeout(timer))
+})
+watch(() => store.orbState, (state) => {
+  if (state === 'running')
+    celebrating.value = false
+})
+
+// 只有缺少具体进度的等待阶段才轮换。收到工作流事件、展开或卸载时立即停止。
+const pondering = ref(false)
+watch(() => !store.panelVisible && store.orbActivity === 'waiting', (waiting, _, onCleanup) => {
+  pondering.value = false
+  if (!waiting || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+    return
+  const timer = setInterval(() => { pondering.value = !pondering.value }, 3200)
+  onCleanup(() => clearInterval(timer))
+}, { immediate: true })
+
+const expression = computed<OrbExpression>(() => {
+  const state = orbState.value
+  if (state !== 'running')
+    return state
+  switch (store.orbActivity) {
+    case 'tool': return 'inspect'
+    case 'reasoning': return 'deep'
+    case 'waiting': return pondering.value ? 'deep' : 'curious'
+    default: return 'curious'
+  }
+})
+
 const activeTitle = computed(() => store.activeConversation?.title ?? '')
 const bubbles = computed(() => store.bubbles)
 const orbStyle = computed(() => ({ left: `${orbPos.value.x}px`, top: `${orbPos.value.y}px` }))
 const bubbleAnchorStyle = computed(() => ({
-  left: `${orbPos.value.x - 6}px`,
+  left: `${Math.max(8, Math.min(orbPos.value.x - 6, window.innerWidth - 308))}px`,
   top: `${orbPos.value.y - 8}px`,
   transform: 'translateY(-100%)',
 }))
+
+function clampPosition(x: number, y: number) {
+  return {
+    x: Math.max(8, Math.min(x, window.innerWidth - ORB_SIZE - 8)),
+    y: Math.max(8, Math.min(y, window.innerHeight - ORB_SIZE - 8)),
+  }
+}
+
+function fitWindow() {
+  orbPos.value = clampPosition(orbPos.value.x, orbPos.value.y)
+}
+
+onMounted(() => window.addEventListener('resize', fitWindow))
+onBeforeUnmount(() => window.removeEventListener('resize', fitWindow))
 
 function loadOrbPos(): { x: number, y: number } {
   try {
@@ -153,13 +200,13 @@ function loadOrbPos(): { x: number, y: number } {
     if (saved) {
       const parsed = JSON.parse(saved) as { x: number, y: number }
       if (Number.isFinite(parsed.x) && Number.isFinite(parsed.y))
-        return parsed
+        return clampPosition(parsed.x, parsed.y)
     }
   }
   catch {
     // localStorage 不可用时落右下默认位
   }
-  return { x: window.innerWidth - 80, y: window.innerHeight - 96 }
+  return clampPosition(window.innerWidth - 80, window.innerHeight - 96)
 }
 
 function persistOrbPos(): void {
@@ -246,16 +293,12 @@ function onDragStart(event: PointerEvent): void {
       dragging.value = true
     if (!dragging.value)
       return
-    const maxX = window.innerWidth - rect.width
-    const maxY = window.innerHeight - rect.height
-    orbPos.value = {
-      x: Math.min(Math.max(8, moveEvent.clientX - dragOffset.x), maxX - 8),
-      y: Math.min(Math.max(8, moveEvent.clientY - dragOffset.y), maxY - 8),
-    }
+    orbPos.value = clampPosition(moveEvent.clientX - dragOffset.x, moveEvent.clientY - dragOffset.y)
   }
   const onUp = () => {
     window.removeEventListener('pointermove', onMove)
     window.removeEventListener('pointerup', onUp)
+    window.removeEventListener('pointercancel', onUp)
     setTimeout(() => {
       dragging.value = false
     }, 0)
@@ -263,6 +306,7 @@ function onDragStart(event: PointerEvent): void {
   }
   window.addEventListener('pointermove', onMove)
   window.addEventListener('pointerup', onUp)
+  window.addEventListener('pointercancel', onUp)
 }
 </script>
 
@@ -281,29 +325,22 @@ function onDragStart(event: PointerEvent): void {
 /* ---------- 悬浮球 ---------- */
 .ai-orb {
   position: absolute;
-  width: 54px;
-  height: 54px;
-  border-radius: 50%;
+  width: v-bind('ORB_SIZE + "px"');
+  height: v-bind('ORB_SIZE + "px"');
+  border-radius: 46%;
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--el-color-white);
-  background: radial-gradient(
-    circle at 32% 28%,
-    var(--n1-color-primary-hover) 0%,
-    var(--n1-color-primary) 58%,
-    var(--n1-color-primary-active) 100%
-  );
-  border: 2px solid var(--n1-card-bg);
-  box-shadow: var(--n1-shadow-popup);
-  transition:
-    transform 0.18s ease,
-    box-shadow 0.18s ease;
+  user-select: none;
+  touch-action: none;
+  transition: transform 0.18s ease;
+}
+
+.ai-orb:focus-visible {
+  outline: 2px solid var(--n1-color-primary);
+  outline-offset: 4px;
 }
 
 .ai-orb:hover {
-  transform: translateY(-2px) scale(1.04);
+  transform: scale(1.035);
 }
 
 .ai-orb:active {
@@ -312,27 +349,30 @@ function onDragStart(event: PointerEvent): void {
 
 .ai-orb.dragging {
   transition: none;
+  transform: none;
   cursor: grabbing;
-}
-
-.orb-icon {
-  width: 25px;
-  height: 25px;
 }
 
 .orb-ring {
   position: absolute;
-  inset: -5px;
+  inset: -4px;
+  pointer-events: none;
+  border: 2px solid var(--n1-color-primary-bg-light);
   border-radius: 50%;
-  background: conic-gradient(
-    from 0deg,
-    transparent 0 230deg,
-    var(--n1-color-primary) 305deg,
-    transparent 360deg
-  );
-  mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), var(--el-color-white) calc(100% - 3px));
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), var(--el-color-white) calc(100% - 3px));
-  animation: orb-spin 1.5s linear infinite;
+}
+
+.orb-ring.has-thought {
+  mask-image: conic-gradient(black 0deg 307deg, transparent 308deg 338deg, black 339deg);
+}
+
+.orb-ring::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border: 2px solid transparent;
+  border-top-color: var(--n1-color-primary);
+  border-radius: 50%;
+  animation: orb-spin 1.35s linear infinite;
 }
 
 @keyframes orb-spin {
@@ -343,19 +383,27 @@ function onDragStart(event: PointerEvent): void {
 
 .orb-badge {
   position: absolute;
-  top: -4px;
+  top: -3px;
   right: -4px;
+  pointer-events: none;
+  border: 2px solid var(--n1-card-bg);
   min-width: 20px;
   height: 20px;
   padding: 0 5px;
   border-radius: 10px;
   font-size: 11px;
   font-weight: 600;
-  line-height: 20px;
+  line-height: 16px;
   text-align: center;
   color: var(--el-color-white);
   background: var(--el-color-danger);
   box-shadow: var(--n1-card-shadow);
+}
+
+/* 给右上角的灯泡留出空间。 */
+.orb-done .orb-badge {
+  right: auto;
+  left: -4px;
 }
 
 .orb-attention {
@@ -368,6 +416,13 @@ function onDragStart(event: PointerEvent): void {
   }
   50% {
     transform: scale(1.12);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-orb, .orb-ring::after {
+    animation: none;
+    transition: none;
   }
 }
 

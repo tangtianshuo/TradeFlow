@@ -31,6 +31,8 @@ import { useAuthStore } from '@/stores/auth'
 
 /** 悬浮球状态 */
 export type OrbState = 'idle' | 'running' | 'attention'
+export type OrbExpression = 'idle' | 'attention' | 'curious' | 'deep' | 'inspect' | 'done'
+type OrbActivity = 'waiting' | 'reasoning' | 'tool' | 'writing'
 
 /** 气泡通知项 */
 export interface OrbBubble {
@@ -44,6 +46,7 @@ export interface OrbBubble {
 export interface AssistantStreamingState {
   active: boolean
   conversationId: string
+  phase?: 'reasoning' | 'writing'
   reasoning: string
   text: string
   steps: AiToolStepItem[]
@@ -52,6 +55,8 @@ export interface AssistantStreamingState {
 
 /** 会话内后台任务实时进度缓存项 */
 export interface TaskLiveProgressItem {
+  /** 仅表示当前进度，区别于任务卡保留的上次工具名称 */
+  executingTool?: boolean
   status?: number
   stepCount?: number
   tool?: string
@@ -122,6 +127,8 @@ export const useAssistantStore = defineStore('assistant', {
     taskLiveProgress: {} as Record<string, TaskLiveProgressItem>,
     /** 运行中任务数（以服务端统计为准） */
     runningCount: 0,
+    /** 悬浮球完成表情的触发序号，空回执、停止或失败时不递增 */
+    orbCompletionSeq: 0,
     /** 待审批/未读引发的注意态 */
     unreadCount: 0,
     /** 气泡队列（球上方轮播） */
@@ -132,12 +139,32 @@ export const useAssistantStore = defineStore('assistant', {
   }),
 
   getters: {
-    /** 球体状态：有未读/待办 > 运行中（含流式回复中） > 空闲 */
-    orbState(state): OrbState {
-      if (state.unreadCount > 0 || state.pendingCount > 0)
-        return 'attention'
-      if (state.runningCount > 0 || state.streamingState?.active)
+    orbTaskActivity(state): OrbActivity | null {
+      const tasks = Object.values(state.taskLiveProgress)
+      if (tasks.some(task => task.status === AI_TASK_STATUS.RUNNING && task.executingTool))
+        return 'tool'
+      return tasks.some(task => task.status === AI_TASK_STATUS.PLANNING || task.status === AI_TASK_STATUS.RUNNING)
+        ? 'reasoning'
+        : null
+    },
+    /** 优先跟随当前对话，其次展示后台执行步骤；不从消息文案推断状态。 */
+    orbActivity(): OrbActivity | null {
+      const stream = this.streamingState
+      if (stream?.active) {
+        if (stream.steps.some(step => step.status === 'running'))
+          return 'tool'
+        return stream.phase ?? 'waiting'
+      }
+      if (this.sending)
+        return 'waiting'
+      return this.orbTaskActivity ?? (this.runningCount > 0 ? 'waiting' : null)
+    },
+    orbState(): OrbState {
+      if (this.orbActivity)
         return 'running'
+      if (this.unreadCount > 0 || this.pendingCount > 0
+        || Object.values(this.taskLiveProgress).some(task => task.status === AI_TASK_STATUS.AWAITING_APPROVAL))
+        return 'attention'
       return 'idle'
     },
     activeConversation(state): AiConversationVO | null {
@@ -225,6 +252,8 @@ export const useAssistantStore = defineStore('assistant', {
         const { userMessage, reply } = await sendAiChatMessageApi(conversationId, content, id)
         if (session !== this.session)
           return
+        if (reply?.senderType === 1)
+          this.orbCompletionSeq++
         this.retry = null
         if (this.activeConversationId !== conversationId)
           return
@@ -280,6 +309,9 @@ export const useAssistantStore = defineStore('assistant', {
         cards: [],
       }
 
+      // 停止后可以立即再发，同一会话的旧回调不能改写新一轮输出阶段。
+      const ownsStream = () => session === this.session && this.abortController === controller
+      const acceptsEvents = () => ownsStream() && !controller.signal.aborted
       let streamErrorMessage = ''
 
       try {
@@ -291,7 +323,7 @@ export const useAssistantStore = defineStore('assistant', {
           signal: controller.signal,
           callbacks: {
             onUserMessage: ({ userMessage }) => {
-              if (session !== this.session)
+              if (!acceptsEvents())
                 return
               this.retry = null
               if (this.activeConversationId !== conversationId)
@@ -315,12 +347,14 @@ export const useAssistantStore = defineStore('assistant', {
               this.appendMessage({ ...userMessage, content: msgContent })
             },
             onReasoningDelta: ({ delta }) => {
-              if (session !== this.session || this.streamingState?.conversationId !== conversationId)
+              if (!acceptsEvents() || this.streamingState?.conversationId !== conversationId)
                 return
+              if (delta)
+                this.streamingState.phase = 'reasoning'
               this.streamingState.reasoning += delta
             },
             onToolStart: ({ stepId, tool, label, argsSummary }) => {
-              if (session !== this.session || this.streamingState?.conversationId !== conversationId)
+              if (!acceptsEvents() || this.streamingState?.conversationId !== conversationId)
                 return
               const existing = this.streamingState.steps.find(item => item.stepId === stepId)
               if (existing) {
@@ -339,9 +373,10 @@ export const useAssistantStore = defineStore('assistant', {
               }
             },
             onToolEnd: ({ stepId, tool, label, status, durationMs, resultSummary, cards }) => {
-              if (session !== this.session || this.streamingState?.conversationId !== conversationId)
+              if (!acceptsEvents() || this.streamingState?.conversationId !== conversationId)
                 return
               const existing = this.streamingState.steps.find(item => item.stepId === stepId)
+              this.streamingState.phase = 'reasoning'
               const finalStatus = status === 'error' ? 'error' : 'done'
               if (existing) {
                 existing.status = finalStatus
@@ -366,13 +401,17 @@ export const useAssistantStore = defineStore('assistant', {
                 this.streamingState.cards.push(...cards)
             },
             onTextDelta: ({ delta }) => {
-              if (session !== this.session || this.streamingState?.conversationId !== conversationId)
+              if (!acceptsEvents() || this.streamingState?.conversationId !== conversationId)
                 return
+              if (delta)
+                this.streamingState.phase = 'writing'
               this.streamingState.text += delta
             },
             onDone: ({ reply }) => {
-              if (session !== this.session)
+              if (!acceptsEvents())
                 return
+              if (reply?.senderType === 1 && !streamErrorMessage)
+                this.orbCompletionSeq++
               this.retry = null
               if (reply && this.activeConversationId === conversationId) {
                 const enrichedContent = { ...reply.content }
@@ -391,7 +430,7 @@ export const useAssistantStore = defineStore('assistant', {
               void this.loadConversations().catch(() => undefined)
             },
             onError: ({ message, reply }) => {
-              if (session !== this.session)
+              if (!acceptsEvents())
                 return
               this.retry = null
               if (reply && this.activeConversationId === conversationId)
@@ -405,7 +444,7 @@ export const useAssistantStore = defineStore('assistant', {
           throw new ApiError(streamErrorMessage, -1)
       }
       catch (err) {
-        if (session !== this.session)
+        if (!ownsStream())
           return
 
         // 用户主动点击「停止生成」：保留已流式输出的片段并优雅收尾
@@ -440,8 +479,10 @@ export const useAssistantStore = defineStore('assistant', {
         // 若服务端未开启流式路由（404/405），自动优雅回退到同步消息接口
         if (err instanceof ApiError && (err.code === 404 || err.code === 405)) {
           const { userMessage, reply } = await sendAiChatMessageApi(conversationId, content, id, attachmentIds)
-          if (session !== this.session)
+          if (!acceptsEvents())
             return
+          if (reply?.senderType === 1)
+            this.orbCompletionSeq++
           this.retry = null
           if (this.activeConversationId === conversationId) {
             this.appendMessage(userMessage)
@@ -456,7 +497,7 @@ export const useAssistantStore = defineStore('assistant', {
 
         if (err instanceof ApiError && err.code === -1 && !streamErrorMessage) {
           await this.loadMessages(conversationId)
-          if (session !== this.session || this.activeConversationId !== conversationId)
+          if (!acceptsEvents() || this.activeConversationId !== conversationId)
             return
           if (this.messages.some(m => m.content.clientMessageId === id)) {
             this.retry = null
@@ -466,9 +507,8 @@ export const useAssistantStore = defineStore('assistant', {
         throw err
       }
       finally {
-        if (this.abortController === controller)
+        if (ownsStream()) {
           this.abortController = null
-        if (session === this.session) {
           this.sending = false
           if (this.streamingState?.conversationId === conversationId)
             this.streamingState = null
@@ -478,10 +518,7 @@ export const useAssistantStore = defineStore('assistant', {
 
     /** 中止当前正在进行的流式回复生成 */
     stopStreaming(): void {
-      if (this.abortController) {
-        this.abortController.abort()
-        this.abortController = null
-      }
+      this.abortController?.abort()
     },
 
     /** 会话内一键转派后台任务，将用户消息与任务进度卡直接推入当前会话流 */
@@ -548,6 +585,7 @@ export const useAssistantStore = defineStore('assistant', {
           const prev = this.taskLiveProgress[event.taskId]
           this.taskLiveProgress[event.taskId] = {
             status: event.status ?? prev?.status ?? AI_TASK_STATUS.RUNNING,
+            executingTool: Boolean(event.tool),
             stepCount: event.stepCount ?? prev?.stepCount,
             tool: event.tool ?? prev?.tool,
             summary: event.summary || prev?.summary || '',
@@ -568,6 +606,9 @@ export const useAssistantStore = defineStore('assistant', {
             summary: event.summary || prev?.summary || '',
             updatedAt: Date.now(),
           }
+          if (event.type === 'task.changed' && event.status === AI_TASK_STATUS.COMPLETED
+            && prev?.status !== event.status && !this.sending && !this.orbTaskActivity)
+            this.orbCompletionSeq++
         }
         void this.refreshTaskCounts().catch(() => undefined)
         this.pushBubble({ summary: event.summary, conversationId: event.conversationId, taskId: event.taskId })
