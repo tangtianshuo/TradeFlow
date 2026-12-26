@@ -626,4 +626,78 @@ describe('CRM 单屏跟单指挥抽屉聚合动作与 CrmQuotePortService', () =
     expect(detail.mailThreads).toHaveLength(1)
     expect(detail.quotes).toHaveLength(1)
   })
+
+  it('入站邮件询盘（带 sourceMailMessageId）在 ensureAccountForInquiry、createQuoteDraftFromInquiry 与 replyInquiryMail 分支 B 发报价前均应先回填原 MailThread 上下文', async () => {
+    const SOURCE_MAIL_ID = '00000000-0000-4000-8000-000000000701'
+    const ctx = buildContext({ sourceMailMessageId: SOURCE_MAIL_ID })
+    contextEnsureService.ensureInquiryCrmContext.mockResolvedValue(ctx)
+    oppRepo.findOne.mockResolvedValue(ctx.opportunity)
+
+    const callOrder: string[] = []
+    const backfillThreadCrmContext = jest.fn<() => Promise<void>>().mockImplementation(() => {
+      callOrder.push('backfillThreadCrmContext')
+      return Promise.resolve()
+    })
+    mailPortRegistry.register({
+      checkSuppression: jest.fn(() => Promise.resolve({ suppressed: false })),
+      enqueueOneToOneMail: jest.fn<() => Promise<{ mailMessageId: string }>>(),
+      backfillThreadCrmContext,
+    })
+
+    const createDraftFromInquiry = jest.fn<() => Promise<unknown>>().mockImplementation(() => {
+      callOrder.push('createDraftFromInquiry')
+      return Promise.resolve({ id: QUOTE_ID, quoteGroupNo: 'QT-20261225-0009' })
+    })
+    const sendQuoteFromInquiry = jest.fn<() => Promise<void>>().mockImplementation(() => {
+      callOrder.push('sendQuoteFromInquiry')
+      return Promise.resolve()
+    })
+    quotePortRegistry.register({
+      listQuotesByOpportunity: jest.fn<() => Promise<unknown[]>>().mockResolvedValue([
+        {
+          id: QUOTE_ID,
+          quoteGroupNo: 'QT-20261225-0009',
+          versionNo: 1,
+          opportunityId: OPP_ID,
+          siteId: SITE_ID,
+          status: ORDER_QUOTE_STATUS.DRAFT,
+          pdfStorageKey: null,
+        },
+      ]),
+      createDraftFromInquiry,
+      sendQuoteFromInquiry,
+    })
+
+    const expectedBackfillInput = {
+      mailMessageId: SOURCE_MAIL_ID,
+      accountId: ACCOUNT_ID,
+      contactId: CONTACT_ID,
+      opportunityId: OPP_ID,
+      ownerId: USER_ID,
+    }
+
+    // 1. ensureAccountForInquiry 回填原入站线程
+    await inquiryService.ensureAccountForInquiry(INQUIRY_ID, USER_ID)
+    expect(backfillThreadCrmContext).toHaveBeenNthCalledWith(1, expectedBackfillInput, undefined)
+
+    // 2. createQuoteDraftFromInquiry 在生成草稿前先回填原入站线程
+    callOrder.length = 0
+    await inquiryService.createQuoteDraftFromInquiry(INQUIRY_ID, USER_ID)
+    expect(backfillThreadCrmContext).toHaveBeenNthCalledWith(2, expectedBackfillInput, undefined)
+    expect(callOrder).toEqual(['backfillThreadCrmContext', 'createDraftFromInquiry'])
+
+    // 3. replyInquiryMail 分支 B（附带 DRAFT 报价）在委托 sendQuoteFromInquiry 之前先回填原入站线程
+    callOrder.length = 0
+    await inquiryService.replyInquiryMail(
+      INQUIRY_ID,
+      {
+        subject: 'Re: Inbound Mail Quotation',
+        bodyHtml: '<p>Quotation attached.</p>',
+        attachQuoteId: QUOTE_ID,
+      },
+      USER_ID,
+    )
+    expect(backfillThreadCrmContext).toHaveBeenNthCalledWith(3, expectedBackfillInput, undefined)
+    expect(callOrder).toEqual(['backfillThreadCrmContext', 'sendQuoteFromInquiry'])
+  })
 })

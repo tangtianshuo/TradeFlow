@@ -7,7 +7,7 @@
 import { Injectable, Logger, Optional } from '@nestjs/common'
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
 import { In, IsNull, LessThan } from 'typeorm'
-import type { DataSource, Repository } from 'typeorm'
+import type { DataSource, EntityManager, Repository } from 'typeorm'
 
 import { GlobalErrorCode } from '../../../common/errors/error-code'
 import { businessError } from '../../../common/exceptions/business-error'
@@ -24,6 +24,7 @@ import { PermissionService } from '../../system/permission.service'
 import { SiteScopeService } from '../../system/scope/site-scope.service'
 import { DATA_SCOPE_SELF, DATA_SCOPE_SITE, DATA_SCOPE_TEAM } from '../../system/system.constants'
 import { CrmContextEnsureService } from '../account/crm-context-ensure.service'
+import type { EnsuredInquiryCrmContext } from '../account/crm-context-ensure.service'
 import { CrmMailPortRegistry, CrmQuotePortRegistry } from '../crm-ports.registry'
 import {
   CRM_ACCOUNT_STATUS,
@@ -467,6 +468,7 @@ export class CrmInquiryService {
       userId,
       { preferredCompanyName: dto?.preferredCompanyName },
     )
+    await this.backfillSourceMailThreadIfNeeded(ensured, userId)
     return {
       accountId: ensured.account.id,
       contactId: ensured.contact.id,
@@ -478,8 +480,10 @@ export class CrmInquiryService {
   async createQuoteDraftFromInquiry(id: string, userId: string): Promise<unknown> {
     await this.assertDownstreamPermission(userId, 'order:quote:create')
 
-    const { inquiry, account, opportunity } = await this.requireContextEnsureService()
+    const ensured = await this.requireContextEnsureService()
       .ensureInquiryCrmContext(id, userId)
+    await this.backfillSourceMailThreadIfNeeded(ensured, userId)
+    const { inquiry, account, opportunity } = ensured
 
     if (!this.quotePortRegistry?.hasPort()) {
       throw businessError('快速报价模块端口尚未就绪，无法生成报价草稿')
@@ -526,8 +530,9 @@ export class CrmInquiryService {
     dto: InquiryReplyMailDto,
     userId: string,
   ): Promise<InquiryReplyMailResultVo> {
-    const { inquiry, account, contact, opportunity } = await this.requireContextEnsureService()
+    const ensured = await this.requireContextEnsureService()
       .ensureInquiryCrmContext(id, userId)
+    const { inquiry, account, contact, opportunity } = ensured
 
     const trimmedEmail = contact.primaryEmail?.trim()
     const recipientEmail = trimmedEmail && trimmedEmail.length > 0 ? trimmedEmail : null
@@ -561,6 +566,7 @@ export class CrmInquiryService {
         || targetQuote.status === QUOTE_STATUS_READY_TO_SEND
       ) {
         await this.assertDownstreamPermission(userId, 'order:quote:send')
+        await this.backfillSourceMailThreadIfNeeded(ensured, userId)
         await this.quotePortRegistry.sendQuoteFromInquiry({
           quoteId: targetQuote.id,
           recipientEmail,
@@ -619,18 +625,7 @@ export class CrmInquiryService {
 
     const now = new Date()
     return this.dataSource.transaction(async (manager) => {
-      if (inquiry.sourceMailMessageId) {
-        await this.mailPortRegistry!.backfillThreadCrmContext(
-          {
-            mailMessageId: inquiry.sourceMailMessageId,
-            accountId: account.id,
-            contactId: contact.id,
-            opportunityId: opportunity.id,
-            ownerId: inquiry.ownerId ?? userId,
-          },
-          manager,
-        )
-      }
+      await this.backfillSourceMailThreadIfNeeded(ensured, userId, manager)
 
       const mailRes = await this.mailPortRegistry!.enqueueOneToOneMail(
         {
@@ -1276,6 +1271,27 @@ export class CrmInquiryService {
       throw businessError('询盘客户上下文补建服务尚未注入')
     }
     return this.contextEnsureService
+  }
+
+  /** 当入站邮件询盘经懒补建激活客户/联系人/商机后，幂等回填至原邮件线程，防止发报价分裂线程或阻断买家回信确认 */
+  private async backfillSourceMailThreadIfNeeded(
+    ensured: EnsuredInquiryCrmContext,
+    userId: string,
+    manager?: EntityManager,
+  ): Promise<void> {
+    if (!ensured.inquiry.sourceMailMessageId || !this.mailPortRegistry?.hasPort())
+      return
+
+    await this.mailPortRegistry.backfillThreadCrmContext(
+      {
+        mailMessageId: ensured.inquiry.sourceMailMessageId,
+        accountId: ensured.account.id,
+        contactId: ensured.contact.id,
+        opportunityId: ensured.opportunity.id,
+        ownerId: ensured.inquiry.ownerId ?? userId,
+      },
+      manager,
+    )
   }
 
   private async assertDownstreamPermission(userId: string, code: string): Promise<void> {
