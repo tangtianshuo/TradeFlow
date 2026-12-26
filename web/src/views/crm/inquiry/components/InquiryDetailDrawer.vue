@@ -958,7 +958,7 @@ async function open(inquiryId: string): Promise<void> {
   }
 }
 
-async function reloadDetail(): Promise<void> {
+async function reloadDetail(options?: { preserveEmptyBody?: boolean }): Promise<void> {
   if (!detail.value) {
     return
   }
@@ -967,7 +967,7 @@ async function reloadDetail(): Promise<void> {
     const res = await getInquiryDetailApi(detail.value.id)
     detail.value = res
     await loadSupplementalData(res)
-    if (!replyForm.body && res.aiTriageSnapshot) {
+    if (!options?.preserveEmptyBody && !replyForm.body && res.aiTriageSnapshot) {
       fillReplyFromAiDraft()
     }
   }
@@ -1051,8 +1051,9 @@ async function handleSendBrandReply(): Promise<void> {
       attachQuoteId: replyForm.attachQuoteId || undefined,
     })
     ElMessage.success(res.quoteSent ? '已合并正式发出报价单并入队发送' : '品牌回复邮件已入队发送')
+    replyForm.body = ''
     replyForm.attachQuoteId = ''
-    await reloadDetail()
+    await reloadDetail({ preserveEmptyBody: true })
     emit('updated')
   }
   finally {

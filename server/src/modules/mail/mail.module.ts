@@ -53,6 +53,7 @@ import {
 } from './transport/mail-clients'
 import { OutboxTaskEntity } from '../../worker/entities/outbox-task.entity'
 import { AiApprovalEntity } from '../ai/entities/ai-approval.entity'
+import { AiWorkerEntity } from '../ai/entities/ai-worker.entity'
 import { CmsSiteEntity } from '../cms/entities/cms-site.entity'
 import { CrmMailPortRegistry } from '../crm/crm-ports.registry'
 import { CrmModule } from '../crm/crm.module'
@@ -87,6 +88,7 @@ const MAIL_ENTITIES = [
   MailCampaignRecipientEntity,
   MailEspWebhookEventEntity,
   AiApprovalEntity,
+  AiWorkerEntity,
   CmsSiteEntity,
   UserEntity,
   CrmAccountEntity,

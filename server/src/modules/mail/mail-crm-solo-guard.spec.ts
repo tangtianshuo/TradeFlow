@@ -27,6 +27,7 @@ import type { OutboxTaskEntity } from '../../worker/entities/outbox-task.entity'
 import type { OutboxService } from '../../worker/outbox.service'
 import { AI_APPROVAL_STATUS } from '../ai/ai.constants'
 import { AiApprovalEntity } from '../ai/entities/ai-approval.entity'
+import { AiWorkerEntity } from '../ai/entities/ai-worker.entity'
 import { CmsSiteEntity } from '../cms/entities/cms-site.entity'
 import {
   CrmAiTriagePortRegistry,
@@ -79,6 +80,7 @@ describe('Mail-CRM 单人与 AI 协同硬门禁及双向联动契约', () => {
       user: Partial<UserEntity> | null
       approver?: Partial<UserEntity> | null
       approval?: Partial<AiApprovalEntity> | null
+      worker?: Partial<AiWorkerEntity> | null
     }) {
       const threadRepo = createRepoMock<MailThreadEntity>()
       const messageRepo = createRepoMock<MailMessageEntity>()
@@ -87,6 +89,7 @@ describe('Mail-CRM 单人与 AI 协同硬门禁及双向联动契约', () => {
       const suppressionRepo = createRepoMock<MailSuppressionListEntity>()
       const userRepo = createRepoMock<UserEntity>()
       const aiApprovalRepo = createRepoMock<AiApprovalEntity>()
+      const aiWorkerRepo = createRepoMock<AiWorkerEntity>()
       const inquiryRepo = createRepoMock<CrmInquiryEntity>()
 
       ;(senderIdentityRepo.findOne as ReturnType<typeof jest.fn>).mockResolvedValue({
@@ -114,6 +117,17 @@ describe('Mail-CRM 单人与 AI 协同硬门禁及双向联动契约', () => {
         },
       )
       ;(aiApprovalRepo.findOne as ReturnType<typeof jest.fn>).mockResolvedValue(options.approval ?? null)
+      const defaultWorker: Partial<AiWorkerEntity> | null = options.user?.isAi
+        ? { id: 'worker-1', userId: options.user.id }
+        : null
+      const resolvedWorker = options.worker !== undefined ? options.worker : defaultWorker
+      ;(aiWorkerRepo.findOne as ReturnType<typeof jest.fn>).mockImplementation(
+        ({ where }: { where: { userId?: string } }) => {
+          if (resolvedWorker && where?.userId === resolvedWorker.userId)
+            return Promise.resolve(resolvedWorker)
+          return Promise.resolve(null)
+        },
+      )
 
       const manager = {
         getRepository: (entity: unknown) => {
@@ -129,6 +143,8 @@ describe('Mail-CRM 单人与 AI 协同硬门禁及双向联动契约', () => {
             return userRepo
           if (entity === AiApprovalEntity)
             return aiApprovalRepo
+          if (entity === AiWorkerEntity)
+            return aiWorkerRepo
           if (entity === CrmInquiryEntity)
             return inquiryRepo
           return createRepoMock()
@@ -169,6 +185,8 @@ describe('Mail-CRM 单人与 AI 协同硬门禁及双向联动契约', () => {
         dataSource as never,
         undefined,
         aiApprovalRepo as unknown as Repository<AiApprovalEntity>,
+        inquiryRepo as unknown as Repository<CrmInquiryEntity>,
+        aiWorkerRepo as unknown as Repository<AiWorkerEntity>,
       )
 
       const crmPort = new MailCrmPortService(
@@ -247,6 +265,7 @@ describe('Mail-CRM 单人与 AI 协同硬门禁及双向联动契约', () => {
         approval: {
           id: 'appr-ok',
           taskId: 'task-1',
+          workerId: 'worker-1',
           status: AI_APPROVAL_STATUS.APPROVED,
           approverId: 'human-owner-1',
         },
@@ -332,6 +351,31 @@ describe('Mail-CRM 单人与 AI 协同硬门禁及双向联动契约', () => {
           { resolution: 'REPLAY', note: 'AI 尝试重放外发' },
           'ai-user-1',
         ),
+      ).rejects.toThrow('未经真人显式授权，AI 员工账号禁止对外发送邮件')
+
+      // 审批单 workerId 不属于当前调用 AI 服务账号 -> 必须拒绝
+      const mismatchWorkerStack = buildMailStack({
+        user: { id: 'ai-user-1', isAi: true, status: true },
+        worker: { id: 'worker-1', userId: 'ai-user-1' },
+        approval: {
+          id: 'appr-other-worker',
+          taskId: 'task-1',
+          workerId: 'worker-other',
+          status: AI_APPROVAL_STATUS.APPROVED,
+          approverId: 'human-owner-1',
+        },
+      })
+      await expect(
+        mismatchWorkerStack.crmPort.enqueueOneToOneMail({
+          recommendationTaskId: 'rec-1',
+          siteId: 'site-1',
+          accountId: 'acc-1',
+          toEmail: 'buyer@example.com',
+          subject: '跨 AI 员工借用审批单',
+          bodyHtml: '<p>Bypass</p>',
+          ownerId: 'ai-user-1',
+          approvedAiApprovalId: 'appr-other-worker',
+        }),
       ).rejects.toThrow('未经真人显式授权，AI 员工账号禁止对外发送邮件')
     })
 

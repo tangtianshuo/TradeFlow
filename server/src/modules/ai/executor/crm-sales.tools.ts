@@ -143,18 +143,23 @@ async function resolveScopedInquiry(
   }
 
   if (deps.scopeService) {
-    if (
-      inquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.UNASSIGNED
-      || inquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.DISPUTED
-    ) {
-      await deps.scopeService.assertSiteAccess(ownerUserId, inquiry.siteId)
+    try {
+      if (
+        inquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.UNASSIGNED
+        || inquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.DISPUTED
+      ) {
+        await deps.scopeService.assertSiteAccess(ownerUserId, inquiry.siteId)
+      }
+      else {
+        await deps.scopeService.assertRecordAccess(ownerUserId, {
+          siteId: inquiry.siteId,
+          ownerId: inquiry.ownerId,
+          creatorId: inquiry.creator,
+        })
+      }
     }
-    else {
-      await deps.scopeService.assertRecordAccess(ownerUserId, {
-        siteId: inquiry.siteId,
-        ownerId: inquiry.ownerId,
-        creatorId: inquiry.creator,
-      })
+    catch {
+      return null
     }
   }
 
@@ -631,12 +636,23 @@ export function buildCrmSalesTools(deps: CrmSalesToolDeps): AiTool[] {
           ...(draftQuoteGroupNo ? { draftQuoteGroupNo } : {}),
         }
 
-        // 安全红线：仅更新 aiTriageSnapshot 与 aiTriageStatus，绝不改写 inquiry.validityStatus / invalidReason
-        inquiry.aiTriageSnapshot = snapshot
-        inquiry.aiTriageStatus = CRM_AI_TRIAGE_STATUS.READY
-        if (ctx.taskId && UUID_RE.test(ctx.taskId))
-          inquiry.aiTriageTaskId = ctx.taskId
-        await deps.inquiryRepository.save(inquiry)
+        // 安全红线：仅按列局部更新 aiTriageSnapshot / aiTriageStatus / aiTriageTaskId，绝不整行 save 覆写并发人工字段（如 validityStatus / ownerId）
+        const triagePatch: {
+          aiTriageSnapshot: CrmAiTriageSnapshot
+          aiTriageStatus: number
+          aiTriageTaskId?: string
+        } = {
+          aiTriageSnapshot: snapshot,
+          aiTriageStatus: CRM_AI_TRIAGE_STATUS.READY,
+          ...(ctx.taskId && UUID_RE.test(ctx.taskId) ? { aiTriageTaskId: ctx.taskId } : {}),
+        }
+        Object.assign(inquiry, triagePatch)
+        if (typeof deps.inquiryRepository.update === 'function') {
+          await deps.inquiryRepository.update({ id: inquiry.id }, triagePatch)
+        }
+        else {
+          await deps.inquiryRepository.save(inquiry)
+        }
 
         // 若关联客户主档 aiProfileSummary 尚为空，顺带沉淀初版画像（不覆盖人工已编辑内容）
         if (inquiry.accountId && deps.accountRepository && snapshot.buyerProfileSummary) {
@@ -741,7 +757,7 @@ export function buildCrmSalesTools(deps: CrmSalesToolDeps): AiTool[] {
           return { ok: false, error: '报价草稿生成结果缺少报价单 ID' }
 
         const prev = inquiry.aiTriageSnapshot
-        inquiry.aiTriageSnapshot = {
+        const nextSnapshot: CrmAiTriageSnapshot = {
           analyzedAt: prev?.analyzedAt ?? new Date().toISOString(),
           spamRisk: prev?.spamRisk ?? 'LOW',
           intentScore: prev?.intentScore ?? 0,
@@ -757,7 +773,13 @@ export function buildCrmSalesTools(deps: CrmSalesToolDeps): AiTool[] {
           draftQuoteId,
           ...(draftQuoteGroupNo ? { draftQuoteGroupNo } : {}),
         }
-        await deps.inquiryRepository.save(inquiry)
+        inquiry.aiTriageSnapshot = nextSnapshot
+        if (typeof deps.inquiryRepository.update === 'function') {
+          await deps.inquiryRepository.update({ id: inquiry.id }, { aiTriageSnapshot: nextSnapshot })
+        }
+        else {
+          await deps.inquiryRepository.save(inquiry)
+        }
 
         return {
           ok: true,

@@ -70,7 +70,10 @@ export class CrmContextEnsureService {
     const txOppRepo = manager.getRepository(CrmOpportunityEntity)
     const txLogRepo = manager.getRepository(CrmActivityLogEntity)
 
-    const inquiry = await txInquiryRepo.findOne({ where: { id: inquiryId } })
+    const inquiry = await txInquiryRepo.findOne({
+      where: { id: inquiryId },
+      lock: { mode: 'pessimistic_write' },
+    })
     if (!inquiry) {
       throw businessError(CrmErrorCode.INQUIRY_NOT_EXISTS.message, {
         code: CrmErrorCode.INQUIRY_NOT_EXISTS,

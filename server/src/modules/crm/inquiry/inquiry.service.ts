@@ -542,8 +542,30 @@ export class CrmInquiryService {
 
     inquiry.aiTriageStatus = CRM_AI_TRIAGE_STATUS.RUNNING
     inquiry.aiTriageTaskId = dispatched.taskId
-    if (typeof this.inquiryRepo.save === 'function') {
-      await this.inquiryRepo.save(inquiry)
+    if (typeof this.inquiryRepo.createQueryBuilder === 'function') {
+      const res = await this.inquiryRepo
+        .createQueryBuilder()
+        .update(CrmInquiryEntity)
+        .set({
+          aiTriageStatus: CRM_AI_TRIAGE_STATUS.RUNNING,
+          aiTriageTaskId: dispatched.taskId,
+        })
+        .where('id = :id AND deleted_at IS NULL AND ai_triage_status <> :readyStatus', {
+          id: inquiry.id,
+          readyStatus: CRM_AI_TRIAGE_STATUS.READY,
+        })
+        .execute()
+
+      if ((res.affected ?? 0) === 0) {
+        await this.inquiryRepo
+          .createQueryBuilder()
+          .update(CrmInquiryEntity)
+          .set({ aiTriageTaskId: dispatched.taskId })
+          .where('id = :id AND deleted_at IS NULL AND ai_triage_task_id IS NULL', {
+            id: inquiry.id,
+          })
+          .execute()
+      }
     }
     else if (typeof this.inquiryRepo.update === 'function') {
       await this.inquiryRepo.update(
@@ -553,6 +575,9 @@ export class CrmInquiryService {
           aiTriageTaskId: dispatched.taskId,
         },
       )
+    }
+    else if (typeof this.inquiryRepo.save === 'function') {
+      await this.inquiryRepo.save(inquiry)
     }
 
     const logRepo = this.tryGetRepository(CrmActivityLogEntity)
@@ -1168,7 +1193,7 @@ export class CrmInquiryService {
             bizId: inquiry.id,
             title: `【主管改派询盘】${inquiry.inquiryNo}`,
             summary: '主管已将该询盘改派给您跟进，请及时查看并认领。',
-            deepLinkPath: `/crm/inquiries/${inquiry.id}`,
+            deepLinkPath: `/crm/inquiry?inquiryId=${inquiry.id}`,
             dueAt: deadlines.acceptDeadlineAt,
           },
           manager,

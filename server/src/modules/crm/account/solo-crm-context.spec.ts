@@ -259,6 +259,12 @@ describe('CRM 懒补建上下文、联系人 CRUD 与跟进小记闭环', () => 
 
       const first = await contextEnsureService.ensureInquiryCrmContext(inquiry.id, USER_ID)
 
+      expect(inquiryStore.repo.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: inquiry.id },
+          lock: { mode: 'pessimistic_write' },
+        }),
+      )
       expect(siteScopeService.assertRecordAccess).toHaveBeenCalled()
       expect(first.account.companyName).toBe('Daniel Green (个人/待补公司)')
       expect(first.account.emailDomain).toBeNull()

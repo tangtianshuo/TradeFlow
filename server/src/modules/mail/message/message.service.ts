@@ -28,6 +28,7 @@ import type { PageResult } from '../../../common/interfaces/page-result.interfac
 import { OutboxService } from '../../../worker/outbox.service'
 import { AI_APPROVAL_STATUS } from '../../ai/ai.constants'
 import { AiApprovalEntity } from '../../ai/entities/ai-approval.entity'
+import { AiWorkerEntity } from '../../ai/entities/ai-worker.entity'
 import { CmsSiteEntity } from '../../cms/entities/cms-site.entity'
 import { CRM_INQUIRY_SOURCE } from '../../crm/crm.constants'
 import { CrmAccountEntity } from '../../crm/entities/crm-account.entity'
@@ -105,12 +106,21 @@ export class MailMessageService {
     @Optional()
     @InjectRepository(CrmInquiryEntity)
     private readonly inquiryRepo?: Repository<CrmInquiryEntity>,
+    @Optional()
+    @InjectRepository(AiWorkerEntity)
+    private readonly aiWorkerRepo?: Repository<AiWorkerEntity>,
   ) {}
 
   /**
    * AI 服务账号外发硬门禁（设计文档 §8.1 单一真相源）：
    * 凡调用主体为 system_users.is_ai === true，必须持有状态为 APPROVED 的 ai_approvals 授权单，
-   * 且审批人 approverId 必须非空、对应启用态真人账号（approver.isAi === false && approver.status === true）。
+   * 审批单 workerId 须归属当前调用 AI 服务账号，且审批人 approverId 必须非空、对应启用态真人账号（approver.isAi === false && approver.status === true）。
+   *
+   * 安全纵深警示：当前版本 AI 外发邮件能力在工具权限与业务入口均全链路禁用；
+   * 未来若需正式开放「经审批的 AI 自动外发邮件」，上线前必须在本门禁补充强校验：
+   * 1) `approval.actionSnapshot.kind` 必须为明确的外发邮件动作类型；
+   * 2) 收件人、主题与正文摘要（recipient/body hash）必须与 `approval.actionSnapshot` 严格绑定；
+   * 3) 审批单必须具备单次原子消费机制（single-use atomic consumption），防止同一审批单被重放复用。
    */
   async assertHumanOrApprovedAiSender(
     actorUserId: string | null | undefined,
@@ -140,6 +150,17 @@ export class MailMessageService {
       || approverId === normalizedUserId
     ) {
       throw businessError('未经真人显式授权，AI 员工账号禁止对外发送邮件')
+    }
+
+    const wRepo = manager ? manager.getRepository(AiWorkerEntity) : this.aiWorkerRepo
+    const approvalWorkerId = approval.workerId?.trim()
+    if (wRepo && (approvalWorkerId || this.aiWorkerRepo)) {
+      if (!approvalWorkerId)
+        throw businessError('未经真人显式授权，AI 员工账号禁止对外发送邮件')
+      const callerWorker = await wRepo.findOne({ where: { userId: normalizedUserId } })
+      if (callerWorker?.id !== approvalWorkerId) {
+        throw businessError('未经真人显式授权，AI 员工账号禁止对外发送邮件')
+      }
     }
 
     const approver = uRepo ? await uRepo.findOne({ where: { id: approverId } }) : null

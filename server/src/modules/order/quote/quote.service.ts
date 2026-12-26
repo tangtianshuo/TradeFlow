@@ -500,8 +500,17 @@ export class OrderQuoteService {
             })
           }
         }
+        let autoApproved = false
         quote = await this.dataSource.transaction(async (manager) => {
           const current = await this.lockVersion(manager, quote)
+          const lockedMarginRate = current.estimatedMarginRate != null ? toNumber(current.estimatedMarginRate) : null
+          if (
+            current.status !== ORDER_QUOTE_STATUS.DRAFT
+            || Boolean(current.mailMessageId)
+            || !requiresQuoteApproval(lockedMarginRate)
+          ) {
+            return current
+          }
           const txApprovalRepo = manager.getRepository(OrderQuoteApprovalEntity)
           const now = new Date()
           await txApprovalRepo.save(
@@ -517,9 +526,11 @@ export class OrderQuoteService {
             }),
           )
           current.status = ORDER_QUOTE_STATUS.READY_TO_SEND
+          autoApproved = true
           return manager.getRepository(OrderQuoteEntity).save(current)
         })
-        this.logger.log(`报价 ${quote.quoteGroupNo} v${quote.versionNo} 单人持审批权限合并自审通过（${userId}）`)
+        if (autoApproved)
+          this.logger.log(`报价 ${quote.quoteGroupNo} v${quote.versionNo} 单人持审批权限合并自审通过（${userId}）`)
       }
     }
 

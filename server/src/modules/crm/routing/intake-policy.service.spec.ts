@@ -419,9 +419,14 @@ describe('CrmInquiryService 手动触发 AI 预审（triggerAiTriage）与一键
     })
 
     const savedLogs: Partial<CrmActivityLogEntity>[] = []
+    const qbExecute = jest.fn(() => Promise.resolve({ affected: 1 }))
+    const qbWhere = jest.fn().mockReturnValue({ execute: qbExecute })
+    const qbSet = jest.fn().mockReturnValue({ where: qbWhere })
+    const qbUpdate = jest.fn().mockReturnValue({ set: qbSet })
     const inquiryRepo = {
       findOne: jest.fn(() => Promise.resolve(inquiry)),
       save: jest.fn((e: CrmInquiryEntity) => Promise.resolve(e)),
+      createQueryBuilder: jest.fn(() => ({ update: qbUpdate })),
     }
     const accountRepo = {
       findOne: jest.fn(() => Promise.resolve(account)),
@@ -515,6 +520,17 @@ describe('CrmInquiryService 手动触发 AI 预审（triggerAiTriage）与一键
       aiTriageStatus: CRM_AI_TRIAGE_STATUS.RUNNING,
       aiTriageTaskId: 'new-triage-task-1',
     })
+    // triggerAiTriage 必须使用按列局部 UPDATE，绝不调用整行 save(inquiry)
+    expect(qbUpdate).toHaveBeenCalledWith(CrmInquiryEntity)
+    expect(qbSet).toHaveBeenCalledWith({
+      aiTriageStatus: CRM_AI_TRIAGE_STATUS.RUNNING,
+      aiTriageTaskId: 'new-triage-task-1',
+    })
+    expect(qbWhere).toHaveBeenCalledWith(
+      'id = :id AND deleted_at IS NULL AND ai_triage_status <> :readyStatus',
+      { id: INQUIRY_ID, readyStatus: CRM_AI_TRIAGE_STATUS.READY },
+    )
+    expect(inquiryRepo.save).not.toHaveBeenCalled()
 
     // 模拟预审完成后一键采纳画像、分级、标签与有效性
     inquiry.aiTriageStatus = CRM_AI_TRIAGE_STATUS.READY

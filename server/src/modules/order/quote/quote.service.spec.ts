@@ -615,6 +615,65 @@ describe('OrderQuoteService 异常审批与发送冻结', () => {
     expect(h.txApprovalRepo.save).not.toHaveBeenCalled()
     expect(h.outboxService.enqueue).not.toHaveBeenCalled()
   })
+
+  it('单人模式自审加锁后若报价已被并发推进至 SENT 或毛利率不再触发审批，不再落重复审批单', async () => {
+    const staleDraft = buildQuote({
+      status: ORDER_QUOTE_STATUS.DRAFT,
+      estimatedMarginRate: '0.0800',
+      pdfStorageKey: 'private/order/quotes/site-1/q-1/quote.pdf',
+    })
+    const alreadySent = buildQuote({
+      status: ORDER_QUOTE_STATUS.SENT,
+      estimatedMarginRate: '0.0800',
+      pdfStorageKey: 'private/order/quotes/site-1/q-1/quote.pdf',
+    })
+    h.quoteRepo.findOne
+      .mockResolvedValueOnce(staleDraft)
+      .mockResolvedValueOnce(alreadySent)
+    h.mailPortRegistry.hasPort.mockReturnValue(true)
+    h.permissionService.getUserPermissionCodes.mockResolvedValue(['order:quote:send', 'order:quote:approve'])
+
+    await expect(
+      h.service.send(
+        QUOTE_ID,
+        {
+          channel: 'MAIL',
+          recipientEmail: 'buyer@example.com',
+          autoApproveIfPermitted: true,
+        },
+        USER_ID,
+      ),
+    ).rejects.toMatchObject({
+      code: OrderErrorCode.QUOTE_STATUS_INVALID.code,
+    })
+    expect(h.txApprovalRepo.save).not.toHaveBeenCalled()
+    expect(h.txQuoteRepo.save).not.toHaveBeenCalled()
+    expect(h.outboxService.enqueue).not.toHaveBeenCalled()
+
+    // 若加锁后毛利率已不低于阈值，则直接返回 current，不落冗余审批单也不改写状态，直接继续投递
+    const raisedMarginDraft = buildQuote({
+      status: ORDER_QUOTE_STATUS.DRAFT,
+      estimatedMarginRate: '0.2500',
+      pdfStorageKey: 'private/order/quotes/site-1/q-1/quote.pdf',
+      updateTime: staleDraft.updateTime,
+    })
+    h.quoteRepo.findOne
+      .mockResolvedValueOnce(staleDraft)
+      .mockResolvedValueOnce(raisedMarginDraft)
+    await h.service.send(
+      QUOTE_ID,
+      {
+        channel: 'MAIL',
+        recipientEmail: 'buyer@example.com',
+        autoApproveIfPermitted: true,
+      },
+      USER_ID,
+    )
+    expect(h.txApprovalRepo.save).not.toHaveBeenCalled()
+    expect(h.txQuoteRepo.save).not.toHaveBeenCalled()
+    expect(raisedMarginDraft.status).toBe(ORDER_QUOTE_STATUS.DRAFT)
+    expect(h.outboxService.enqueue).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('OrderQuoteService 买家确认与旧版复核', () => {

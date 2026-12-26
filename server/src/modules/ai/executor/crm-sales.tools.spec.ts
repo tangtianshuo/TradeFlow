@@ -420,6 +420,7 @@ describe('AI 外贸跟单专员 5 项工具与零外发邮件不变量', () => {
       findOne: jest.fn(() => Promise.resolve(inquiry)),
       find: jest.fn(() => Promise.resolve([inquiry])),
       save: jest.fn((entity: CrmInquiryEntity) => Promise.resolve(entity)),
+      update: jest.fn(() => Promise.resolve({ affected: 1 })),
       createQueryBuilder: jest.fn(() => ({
         where: jest.fn().mockReturnThis(),
         andWhere: jest.fn().mockReturnThis(),
@@ -688,7 +689,18 @@ describe('AI 外贸跟单专员 5 项工具与零外发邮件不变量', () => {
     }, toolCtx)
 
     expect(triageResult).toMatchObject({ ok: true, aiTriageStatus: CRM_AI_TRIAGE_STATUS.READY })
-    expect(inquiryRepository.save).toHaveBeenCalled()
+    expect(inquiryRepository.update).toHaveBeenCalledWith(
+      { id: INQUIRY_ID },
+      expect.objectContaining({
+        aiTriageStatus: CRM_AI_TRIAGE_STATUS.READY,
+        aiTriageTaskId: TASK_ID,
+        aiTriageSnapshot: expect.objectContaining({
+          spamRisk: 'HIGH',
+          draftQuoteId: QUOTE_ID,
+        }),
+      }),
+    )
+    expect(inquiryRepository.save).not.toHaveBeenCalled()
     expect(inquiry.aiTriageStatus).toBe(CRM_AI_TRIAGE_STATUS.READY)
     // 核心红线：AI 建议无效不直接覆写正式 validityStatus，保持原 PENDING(0) 待真人采纳
     expect(inquiry.validityStatus).toBe(CRM_VALIDITY_STATUS.PENDING)
@@ -712,6 +724,26 @@ describe('AI 外贸跟单专员 5 项工具与零外发邮件不变量', () => {
       pendingFirstReplies: expect.any(Array),
       dueOrOverdueOpportunities: expect.any(Array),
       pendingTodos: expect.any(Array),
+    })
+  })
+
+  it('resolveScopedInquiry 遇 UUID 越权（assertRecordAccess / assertSiteAccess 抛 403）时静默返回未找到而非抛出异常中断流', async () => {
+    const { tools, scopeService, inquiry } = buildSalesToolHarness()
+    scopeService.assertRecordAccess.mockRejectedValueOnce(new Error('403 Forbidden'))
+
+    const getCtxTool = tools.find(t => t.spec.name === 'get_inquiry_full_context')!
+    const deniedAssigned = await getCtxTool.execute({ inquiryId: INQUIRY_ID }, toolCtx)
+    expect(deniedAssigned).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('未找到'),
+    })
+
+    inquiry.assignmentStatus = CRM_ASSIGNMENT_STATUS.UNASSIGNED
+    scopeService.assertSiteAccess.mockRejectedValueOnce(new Error('403 Site Forbidden'))
+    const deniedUnassigned = await getCtxTool.execute({ inquiryId: INQUIRY_ID }, toolCtx)
+    expect(deniedUnassigned).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('未找到'),
     })
   })
 
