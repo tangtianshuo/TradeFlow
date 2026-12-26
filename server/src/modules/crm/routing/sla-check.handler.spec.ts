@@ -151,6 +151,7 @@ describe('CrmSlaCheckHandler 超时自动改派', () => {
     expect(notificationService.dispatchNotification).toHaveBeenCalledWith(expect.objectContaining({
       recipientUserId: 'sales-new',
       eventType: 'INQUIRY_REASSIGNED',
+      deepLinkPath: '/crm/inquiry?inquiryId=inq-1',
     }))
   })
 

@@ -2,13 +2,13 @@
  * 作者: Void
  * 创建: 2026-12-11
  *
- * 描述: 统一询盘受理服务（CrmIntakeService）：站点与 SKU 快照校验、三层去重匹配、分单、待办与通知入队
+ * 描述: 统一询盘受理服务（CrmIntakeService）：站点与 SKU 快照校验、三层去重匹配、单人直通分单、自动回执、AI 预审派单与待办通知入队
  */
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { In, Not } from 'typeorm'
-import type { DataSource, EntityManager, Repository } from 'typeorm'
+import type { DataSource, EntityManager, ObjectLiteral, Repository } from 'typeorm'
 
 import { businessError } from '../../../common/exceptions/business-error'
 import { STORAGE_SERVICE } from '../../../common/storage/storage.interface'
@@ -27,11 +27,20 @@ import { PimSiteProductEntity } from '../../pim/entities/pim-site-product.entity
 import { PimSkuVersionEntity } from '../../pim/entities/pim-sku-version.entity'
 import { PimSkuEntity } from '../../pim/entities/pim-sku.entity'
 import { PIM_PRODUCT_STATUS, PIM_SKU_STATUS } from '../../pim/pim.constants'
+import { UserEntity } from '../../system/entities/user.entity'
+import { PermissionService } from '../../system/permission.service'
+import { SiteScopeService } from '../../system/scope/site-scope.service'
+import {
+  CrmAiTriagePortRegistry,
+  CrmMailPortRegistry,
+} from '../crm-ports.registry'
 import {
   CRM_ACCOUNT_STATUS,
+  CRM_AI_TRIAGE_STATUS,
   CRM_ASSIGNMENT_STATUS,
-  CRM_ATTACHMENT_MAX_BYTES,
   CRM_ATTACHMENT_SCAN_STATUS,
+  CRM_ATTACHMENT_SINGLE_MAX_BYTES,
+  CRM_ATTACHMENT_TOTAL_MAX_BYTES,
   CRM_IDENTITY_TYPE,
   CRM_INQUIRY_ATTACHMENTS_PREFIX,
   CRM_INQUIRY_SOURCE,
@@ -41,6 +50,10 @@ import {
   CRM_TODO_STATUS,
   CRM_TODO_TYPE,
   CRM_VALIDITY_STATUS,
+} from '../crm.constants'
+import type {
+  CrmAutoReceiptTemplateI18n,
+  CrmInquiryCustomizationMeta,
 } from '../crm.constants'
 import {
   computePayloadHash,
@@ -57,8 +70,10 @@ import { CrmInquiryItemEntity } from '../entities/crm-inquiry-item.entity'
 import { CrmInquiryEntity } from '../entities/crm-inquiry.entity'
 import { CrmMatchReviewEntity } from '../entities/crm-match-review.entity'
 import { CrmOpportunityEntity } from '../entities/crm-opportunity.entity'
+import { CrmSiteIntakePolicyEntity } from '../entities/crm-site-intake-policy.entity'
 import { CrmTodoEntity } from '../entities/crm-todo.entity'
 import { CrmErrorCode } from '../error-codes'
+import { CRM_PERMISSION_CODES } from '../permissions'
 import { CrmRoutingService } from '../routing/routing.service'
 import type {
   PublicInquiryAttachmentDto,
@@ -95,6 +110,15 @@ interface PreparedAttachment {
   storageKey: string
   buffer: Buffer
 }
+
+interface IntakeTxOutput {
+  vo: PublicInquirySubmitVo
+  inquiry: CrmInquiryEntity
+  policy: CrmSiteIntakePolicyEntity | null
+  email: string | null
+}
+
+const MAX_INQUIRY_ATTACHMENT_COUNT = 5
 
 const COUNTRY_NAME_TO_ISO2: Record<string, string> = {
   'united states': 'US',
@@ -289,6 +313,34 @@ export function normalizeInquiryCountry(
   }
 }
 
+function escapeHtml(raw: string): string {
+  return raw
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('\'', '&#39;')
+}
+
+function normalizeCustomizationMeta(
+  meta?: CrmInquiryCustomizationMeta | null,
+): CrmInquiryCustomizationMeta | null {
+  if (!meta || typeof meta !== 'object')
+    return null
+
+  const normalized: CrmInquiryCustomizationMeta = {}
+  if (meta.customizationType)
+    normalized.customizationType = meta.customizationType
+  if (meta.estimatedQuantity !== undefined && meta.estimatedQuantity !== null)
+    normalized.estimatedQuantity = Number(meta.estimatedQuantity)
+  if (meta.targetMarket?.trim())
+    normalized.targetMarket = meta.targetMarket.trim()
+  if (meta.customNotes?.trim())
+    normalized.customNotes = meta.customNotes.trim()
+
+  return Object.keys(normalized).length > 0 ? normalized : null
+}
+
 @Injectable()
 export class CrmIntakeService {
   private readonly logger = new Logger(CrmIntakeService.name)
@@ -316,6 +368,20 @@ export class CrmIntakeService {
     @Optional()
     @InjectRepository(PimSiteProductSkuEntity)
     private readonly siteProductSkuRepo?: Repository<PimSiteProductSkuEntity>,
+    @Optional()
+    @InjectRepository(CrmSiteIntakePolicyEntity)
+    private readonly intakePolicyRepo?: Repository<CrmSiteIntakePolicyEntity>,
+    @Optional()
+    @InjectRepository(UserEntity)
+    private readonly userRepo?: Repository<UserEntity>,
+    @Optional()
+    private readonly siteScopeService?: SiteScopeService,
+    @Optional()
+    private readonly mailPortRegistry?: CrmMailPortRegistry,
+    @Optional()
+    private readonly aiTriagePortRegistry?: CrmAiTriagePortRegistry,
+    @Optional()
+    private readonly permissionService?: PermissionService,
   ) {}
 
   /** 独立站公开表单统一受理入口 */
@@ -327,7 +393,10 @@ export class CrmIntakeService {
     if (!hasContact)
       throw businessError('请至少填写邮箱、电话或 WhatsApp 中的一项联系方式')
 
-    const hasContent = Boolean(dto.messageBody?.trim()) || (dto.items?.length ?? 0) > 0
+    const normalizedMeta = normalizeCustomizationMeta(dto.customizationMeta)
+    const hasContent = Boolean(dto.messageBody?.trim())
+      || (dto.items?.length ?? 0) > 0
+      || normalizedMeta !== null
     if (!hasContent)
       throw businessError('请填写询盘需求留言或至少选择一项询价商品')
 
@@ -339,10 +408,10 @@ export class CrmIntakeService {
 
   /**
    * 统一询盘受理引擎（支持独立站表单、站点邮件与销售手工登记）：
-   * 1. 校验站点启用态、商品/SKU 在售与版本快照冻结
+   * 1. 校验站点启用态、商品/SKU 在售与版本快照冻结、附件体积上限
    * 2. 第 1 层：同 (siteId, submissionKey) 载荷哈希幂等与冲突拦截
-   * 3. 第 2 层：三层身份去重匹配（精确唯一 / 共享邮箱与域名歧义 / 跨站撞单隔离 / 新建）
-   * 4. 第 3 层：开放同项目商机归并或新开商机 + 分单规则 + SLA + 待办 + 非阻断通知 + 私有附件入库扫描
+   * 3. 第 2 层：三层身份去重匹配（支持单人直通模式免裁决归并）
+   * 4. 第 3 层：开放同项目商机归并或新开商机 + 分单规则/单人直通 + 待办 + 通知 + 自动回执 + 线程回填 + AI 预审触发
    */
   async intake(input: UnifiedIntakeInput): Promise<PublicInquirySubmitVo> {
     const site = await this.siteRepo.findOne({ where: { id: input.siteId } })
@@ -353,13 +422,23 @@ export class CrmIntakeService {
     }
 
     const countryInfo = normalizeInquiryCountry(input.countryCode)
+    const normalizedCustomizationMeta = normalizeCustomizationMeta(input.customizationMeta)
     const normalizedInput: UnifiedIntakeInput = {
       ...input,
       countryCode: countryInfo.countryCode ?? undefined,
+      customizationMeta: normalizedCustomizationMeta ?? undefined,
       attribution: countryInfo.preservedCountryName
         ? { ...(input.attribution ?? {}), countryName: countryInfo.preservedCountryName }
         : input.attribution,
     }
+
+    const attachmentDigests = (normalizedInput.attachments?.length ?? 0) > 0
+      ? normalizedInput.attachments!.map(att => ({
+          fileName: att.fileName.trim(),
+          mimeType: att.mimeType.trim(),
+          sha256: createHash('sha256').update(att.contentBase64.trim()).digest('hex'),
+        }))
+      : undefined
 
     const submissionKey = (normalizedInput.submissionKey ?? '').trim() || null
     const payloadHash = computePayloadHash({
@@ -374,6 +453,8 @@ export class CrmIntakeService {
       projectTitle: normalizedInput.projectTitle?.trim() ?? null,
       messageBody: normalizedInput.messageBody?.trim() ?? null,
       items: normalizedInput.items ?? [],
+      customizationMeta: normalizedCustomizationMeta ?? undefined,
+      attachments: attachmentDigests,
     })
 
     // 第 1 层：表单幂等提交键检查
@@ -388,6 +469,10 @@ export class CrmIntakeService {
             inquiryNo: existing.inquiryNo,
             assignmentStatus: existing.assignmentStatus,
             deduplicated: true,
+            accountId: existing.accountId ?? null,
+            contactId: existing.contactId ?? null,
+            opportunityId: existing.opportunityId ?? null,
+            ownerId: existing.ownerId ?? null,
           }
         }
         throw businessError(CrmErrorCode.INQUIRY_SUBMISSION_CONFLICT.message, {
@@ -410,14 +495,16 @@ export class CrmIntakeService {
       normalizedInput.attachments ?? [],
     )
 
+    let txOutput: IntakeTxOutput
     try {
-      return await this.dataSource.transaction(async (manager) => {
+      txOutput = await this.dataSource.transaction(async (manager) => {
         return this.executeIntakeInTx(
           manager,
           normalizedInput,
           inquiryId,
           submissionKey,
           payloadHash,
+          normalizedCustomizationMeta,
           resolvedItems,
           preparedAttachments,
         )
@@ -429,6 +516,15 @@ export class CrmIntakeService {
         await this.storageService.deleteObject(att.storageKey).catch(() => undefined)
       throw err
     }
+
+    await this.runPostCommitHooks({
+      siteName: site.name ?? 'Official Store',
+      input: normalizedInput,
+      txOutput,
+      resolvedItems,
+    })
+
+    return txOutput.vo
   }
 
   private async executeIntakeInTx(
@@ -437,12 +533,12 @@ export class CrmIntakeService {
     inquiryId: string,
     submissionKey: string | null,
     payloadHash: string,
+    customizationMeta: CrmInquiryCustomizationMeta | null,
     resolvedItems: ResolvedInquiryItemSnapshot[],
     preparedAttachments: PreparedAttachment[],
-  ): Promise<PublicInquirySubmitVo> {
+  ): Promise<IntakeTxOutput> {
     const txAccountRepo = manager.getRepository(CrmAccountEntity)
     const txContactRepo = manager.getRepository(CrmContactEntity)
-    const txIdentityRepo = manager.getRepository(CrmContactIdentityEntity)
     const txInquiryRepo = manager.getRepository(CrmInquiryEntity)
     const txItemRepo = manager.getRepository(CrmInquiryItemEntity)
     const txAttRepo = manager.getRepository(CrmInquiryAttachmentEntity)
@@ -451,12 +547,22 @@ export class CrmIntakeService {
     const txTodoRepo = manager.getRepository(CrmTodoEntity)
     const txLogRepo = manager.getRepository(CrmActivityLogEntity)
 
+    const txPolicyRepo = this.resolveOptionalRepo(manager, CrmSiteIntakePolicyEntity, this.intakePolicyRepo)
+    const txUserRepo = this.resolveOptionalRepo(manager, UserEntity, this.userRepo)
+
     const now = input.receivedAt ?? new Date()
     const locale = (input.locale ?? '').trim() || 'en'
     const countryCode = (input.countryCode ?? '').trim().toUpperCase() || null
     const emailInfo = parseEmailIdentity(input.email)
     const normalizedPhone = normalizePhoneValue(input.phone)
     const normalizedWhatsapp = normalizePhoneValue(input.whatsapp)
+
+    const policy = typeof txPolicyRepo?.findOne === 'function'
+      ? await txPolicyRepo.findOne({ where: { siteId: input.siteId } })
+      : null
+    const soloDirectOwnerId = !input.preferredOwnerId
+      ? await this.resolveActiveSoloDirectOwner(policy, input.siteId, txUserRepo)
+      : null
 
     const routeResult = input.preferredOwnerId
       ? {
@@ -468,12 +574,20 @@ export class CrmIntakeService {
           routingMode: null,
           reason: '手工登记指定负责人',
         }
-      : await this.routingService.resolveRouting(
-          { siteId: input.siteId, locale, countryCode },
-          manager,
-        )
+      : soloDirectOwnerId
+        ? {
+            assignmentStatus: CRM_ASSIGNMENT_STATUS.ACCEPTED,
+            ownerId: soloDirectOwnerId,
+            ruleId: null,
+            routingMode: null,
+            reason: '站点单人直通自动接单',
+          }
+        : await this.routingService.resolveRouting(
+            { siteId: input.siteId, locale, countryCode },
+            manager,
+          )
 
-    // 第 2 层：联系人 / 客户企业三层匹配
+    // 第 2 层：联系人 / 客户企业三层匹配（单人直通模式下对同负责人共享邮箱与跨站客户自动免裁决归并）
     const matchResult = await this.resolveIdentityAndAccount(manager, {
       siteId: input.siteId,
       fullName: input.fullName.trim(),
@@ -486,6 +600,8 @@ export class CrmIntakeService {
       whatsapp: normalizedWhatsapp,
       routedOwnerId: routeResult.ownerId,
       routedStatus: routeResult.assignmentStatus,
+      soloDirectOwnerId,
+      txUserRepo,
     })
 
     const isDisputed = matchResult.disputed || routeResult.assignmentStatus === CRM_ASSIGNMENT_STATUS.DISPUTED
@@ -517,7 +633,21 @@ export class CrmIntakeService {
 
       if (openOpp) {
         finalOpportunityId = openOpp.id
-        if (openOpp.ownerId && !input.preferredOwnerId) {
+        if (soloDirectOwnerId) {
+          if (!openOpp.ownerId || openOpp.ownerId === soloDirectOwnerId) {
+            finalOwnerId = soloDirectOwnerId
+            finalAssignmentStatus = CRM_ASSIGNMENT_STATUS.ACCEPTED
+            if (!openOpp.ownerId) {
+              openOpp.ownerId = soloDirectOwnerId
+              await txOppRepo.save(openOpp)
+            }
+          }
+          else if (!input.preferredOwnerId) {
+            finalOwnerId = openOpp.ownerId
+            finalAssignmentStatus = CRM_ASSIGNMENT_STATUS.PENDING_ACCEPT
+          }
+        }
+        else if (openOpp.ownerId && !input.preferredOwnerId) {
           finalOwnerId = openOpp.ownerId
           finalAssignmentStatus = CRM_ASSIGNMENT_STATUS.PENDING_ACCEPT
         }
@@ -560,6 +690,8 @@ export class CrmIntakeService {
       }
     }
 
+    const shouldTriggerAiTriage = Boolean(policy?.aiTriageEnabled && policy?.aiWorkerId)
+
     const inquiry = await txInquiryRepo.save(
       txInquiryRepo.create({
         id: inquiryId,
@@ -577,6 +709,12 @@ export class CrmIntakeService {
         locale,
         countryCode,
         messageBody: input.messageBody?.trim() ?? null,
+        customizationMeta,
+        aiTriageStatus: shouldTriggerAiTriage
+          ? CRM_AI_TRIAGE_STATUS.RUNNING
+          : CRM_AI_TRIAGE_STATUS.IDLE,
+        aiTriageTaskId: null,
+        aiTriageSnapshot: null,
         sourceSnapshot: {
           firstTouch: input.firstTouch ?? null,
           submitTouch: input.submitTouch ?? null,
@@ -660,6 +798,8 @@ export class CrmIntakeService {
       )
     }
 
+    const inquiryDeepLink = `/crm/inquiry?inquiryId=${inquiry.id}`
+
     // 同事务写入销售待办 + 非阻断派发提醒通知
     if (finalOwnerId && finalAssignmentStatus === CRM_ASSIGNMENT_STATUS.PENDING_ACCEPT) {
       await txTodoRepo.save(
@@ -684,7 +824,7 @@ export class CrmIntakeService {
           bizId: inquiry.id,
           title: `【新询盘指派】${inquiry.inquiryNo}`,
           summary: '您有一条新的独立站/渠道询盘待接单确认，请在工作台查看详情。',
-          deepLinkPath: `/crm/inquiries/${inquiry.id}`,
+          deepLinkPath: inquiryDeepLink,
           dueAt: deadlines.acceptDeadlineAt,
         },
         manager,
@@ -702,6 +842,38 @@ export class CrmIntakeService {
           dueAt: deadlines.firstReplyDeadlineAt,
           status: CRM_TODO_STATUS.PENDING,
         }),
+      )
+
+      if (!input.autoClaimByActor || input.actorId !== finalOwnerId) {
+        await this.dispatchNotificationSafely(
+          {
+            recipientUserId: finalOwnerId,
+            siteId: input.siteId,
+            eventType: NOTIFICATION_EVENT_TYPES.INQUIRY_ASSIGNED,
+            bizType: NOTIFICATION_BIZ_TYPES.CRM_INQUIRY,
+            bizId: inquiry.id,
+            title: `【新询盘待首复】${inquiry.inquiryNo}`,
+            summary: '您有一条新的独立站/渠道询盘已自动接单，请及时审阅并完成首次回复。',
+            deepLinkPath: inquiryDeepLink,
+            dueAt: deadlines.firstReplyDeadlineAt,
+          },
+          manager,
+        )
+      }
+    }
+    else if (
+      !finalOwnerId
+      && (
+        finalAssignmentStatus === CRM_ASSIGNMENT_STATUS.UNASSIGNED
+        || finalAssignmentStatus === CRM_ASSIGNMENT_STATUS.DISPUTED
+      )
+    ) {
+      await this.notifyFallbackSiteAdmins(
+        manager,
+        txUserRepo,
+        inquiry,
+        deadlines.acceptDeadlineAt,
+        finalAssignmentStatus,
       )
     }
 
@@ -727,15 +899,320 @@ export class CrmIntakeService {
       }),
     )
 
-    // 保留未引用仓库警告清理（若后续通过 txContactRepo/txIdentityRepo 查找已用）
-    void txContactRepo
-    void txIdentityRepo
+    return {
+      vo: {
+        inquiryId: inquiry.id,
+        inquiryNo: inquiry.inquiryNo,
+        assignmentStatus: inquiry.assignmentStatus,
+        deduplicated: false,
+        accountId: inquiry.accountId,
+        contactId: inquiry.contactId,
+        opportunityId: inquiry.opportunityId,
+        ownerId: inquiry.ownerId,
+      },
+      inquiry,
+      policy,
+      email: emailInfo.email,
+    }
+  }
+
+  /**
+   * 事务提交后非阻塞协同钩子：
+   * 1. 入站邮件回填原 mail_thread 的客户/联系人/商机/负责人
+   * 2. 独立站表单买家固定模板收件确认回执（仅 FORM + 开启策略 + 未命中抑制）
+   * 3. 事件驱动 AI 询盘分诊派单（异常降级置 FAILED，绝不回滚或阻断询盘提交）
+   */
+  private async runPostCommitHooks(params: {
+    siteName: string
+    input: UnifiedIntakeInput
+    txOutput: IntakeTxOutput
+    resolvedItems: ResolvedInquiryItemSnapshot[]
+  }): Promise<void> {
+    const { siteName, input, txOutput, resolvedItems } = params
+    const { inquiry, policy, email, vo } = txOutput
+
+    // 1. 回填来源邮件线程 CRM 上下文（覆盖实时入站与 MailIntakeRetryHandler 重试路径）
+    if (input.sourceMailMessageId && this.mailPortRegistry?.getPort()?.backfillThreadCrmContext) {
+      try {
+        await this.mailPortRegistry.backfillThreadCrmContext({
+          mailMessageId: input.sourceMailMessageId,
+          accountId: vo.accountId ?? null,
+          contactId: vo.contactId ?? null,
+          opportunityId: vo.opportunityId ?? null,
+          ownerId: vo.ownerId ?? null,
+        })
+      }
+      catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err)
+        this.logger.warn(`入站邮件线程回填 CRM 上下文失败（不影响受理）[inquiryId=${inquiry.id}]：${msg}`)
+      }
+    }
+
+    // 2. 实时独立站表单固定模板买家确认回执（AUTO_REPLY，不计入人工首复 SLA）
+    if (
+      input.sourceType === CRM_INQUIRY_SOURCE.FORM
+      && email
+      && policy?.autoReceiptEnabled === true
+      && this.mailPortRegistry?.getPort()?.enqueueAutoReceiptMail
+    ) {
+      try {
+        const suppression = await this.mailPortRegistry.checkEmailSuppression(email)
+        if (!suppression.suppressed) {
+          const rendered = this.renderAutoReceiptTemplate({
+            siteName,
+            locale: inquiry.locale,
+            inquiryNo: inquiry.inquiryNo,
+            fullName: input.fullName.trim(),
+            items: resolvedItems,
+            templateI18n: policy.autoReceiptTemplateI18n,
+          })
+          await this.mailPortRegistry.enqueueAutoReceiptMail({
+            siteId: inquiry.siteId,
+            toEmail: email,
+            senderIdentityId: policy.autoReceiptSenderIdentityId ?? null,
+            subject: rendered.subject,
+            bodyHtml: rendered.bodyHtml,
+            inquiryId: inquiry.id,
+            ownerId: inquiry.ownerId,
+          })
+        }
+      }
+      catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err)
+        this.logger.warn(`买家固定模板确认回执入队失败（不影响受理）[inquiryId=${inquiry.id}]：${msg}`)
+      }
+    }
+
+    // 3. 事件驱动 AI 询盘分诊派单
+    if (policy?.aiTriageEnabled === true && policy.aiWorkerId) {
+      const triageOwnerId = inquiry.ownerId ?? policy.directOwnerId
+      if (!triageOwnerId || !this.aiTriagePortRegistry?.hasPort()) {
+        await this.persistInquiryAiTriageState(inquiry, CRM_AI_TRIAGE_STATUS.FAILED, null)
+        return
+      }
+
+      try {
+        const dispatched = await this.aiTriagePortRegistry.dispatchInquiryTriage({
+          inquiryId: inquiry.id,
+          siteId: inquiry.siteId,
+          workerId: policy.aiWorkerId,
+          ownerUserId: triageOwnerId,
+        })
+        if (dispatched?.taskId) {
+          await this.persistInquiryAiTriageState(inquiry, CRM_AI_TRIAGE_STATUS.RUNNING, dispatched.taskId)
+        }
+        else {
+          await this.persistInquiryAiTriageState(inquiry, CRM_AI_TRIAGE_STATUS.FAILED, null)
+        }
+      }
+      catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err)
+        this.logger.warn(`AI 询盘预审自动派单降级为 FAILED（不影响受理）[inquiryId=${inquiry.id}]：${msg}`)
+        await this.persistInquiryAiTriageState(inquiry, CRM_AI_TRIAGE_STATUS.FAILED, null)
+      }
+    }
+  }
+
+  private async persistInquiryAiTriageState(
+    inquiry: CrmInquiryEntity,
+    status: number,
+    taskId: string | null,
+  ): Promise<void> {
+    inquiry.aiTriageStatus = status
+    inquiry.aiTriageTaskId = taskId
+    try {
+      if (typeof this.inquiryRepo?.save === 'function')
+        await this.inquiryRepo.save(inquiry)
+    }
+    catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      this.logger.warn(`回写询盘 AI 预审状态失败 [inquiryId=${inquiry.id}]：${msg}`)
+    }
+  }
+
+  private renderAutoReceiptTemplate(params: {
+    siteName: string
+    locale: string
+    inquiryNo: string
+    fullName: string
+    items: ResolvedInquiryItemSnapshot[]
+    templateI18n?: CrmAutoReceiptTemplateI18n | null
+  }): { subject: string, bodyHtml: string } {
+    const isZh = params.locale.toLowerCase().startsWith('zh')
+    const customTpl = isZh
+      ? (params.templateI18n?.['zh-CN'] ?? params.templateI18n?.zh ?? params.templateI18n?.en)
+      : (params.templateI18n?.en ?? params.templateI18n?.['zh-CN'])
+
+    const itemNames = params.items
+      .map(item => item.productNameSnapshot ?? item.skuCodeSnapshot ?? item.customRequirement)
+      .filter((v): v is string => Boolean(v?.trim()))
+    const itemsSummaryText = itemNames.length > 0
+      ? itemNames.slice(0, 5).join(', ')
+      : (isZh ? '通用咨询需求' : 'General Inquiry')
+
+    const safeSiteName = escapeHtml(params.siteName)
+    const safeInquiryNo = escapeHtml(params.inquiryNo)
+    const safeFullName = escapeHtml(params.fullName)
+    const safeItemsSummary = escapeHtml(itemsSummaryText)
+
+    const applyTokens = (tpl: string, escapeValues: boolean): string =>
+      tpl
+        .replaceAll('{{siteName}}', escapeValues ? safeSiteName : params.siteName)
+        .replaceAll('{{inquiryNo}}', escapeValues ? safeInquiryNo : params.inquiryNo)
+        .replaceAll('{{fullName}}', escapeValues ? safeFullName : params.fullName)
+        .replaceAll('{{itemsSummary}}', escapeValues ? safeItemsSummary : itemsSummaryText)
+
+    if (customTpl?.subject?.trim() && customTpl.bodyHtml?.trim()) {
+      return {
+        subject: applyTokens(customTpl.subject.trim(), false).slice(0, 200),
+        bodyHtml: applyTokens(customTpl.bodyHtml.trim(), true),
+      }
+    }
+
+    if (isZh) {
+      return {
+        subject: `【${params.siteName}】已收到您的询盘（受理编号：${params.inquiryNo}）`,
+        bodyHtml: [
+          `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#1f2937;">`,
+          `<p>尊敬的 ${safeFullName}，您好：</p>`,
+          `<p>感谢您联系 <strong>${safeSiteName}</strong>。我们已收到您的咨询信息，系统受理编号为 <strong>${safeInquiryNo}</strong>。</p>`,
+          `<p>咨询摘要：${safeItemsSummary}</p>`,
+          `<p>我们的业务顾问将在工作时间内尽快审阅您的需求并与您取得联系。此邮件为系统自动收件确认，不包含任何报价或规格承诺。</p>`,
+          `<p>顺祝商祺，<br/>${safeSiteName} 团队</p>`,
+          `</div>`,
+        ].join(''),
+      }
+    }
 
     return {
-      inquiryId: inquiry.id,
-      inquiryNo: inquiry.inquiryNo,
-      assignmentStatus: inquiry.assignmentStatus,
-      deduplicated: false,
+      subject: `[${params.siteName}] We have received your inquiry (${params.inquiryNo})`,
+      bodyHtml: [
+        `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#1f2937;">`,
+        `<p>Dear ${safeFullName},</p>`,
+        `<p>Thank you for contacting <strong>${safeSiteName}</strong>. We have received your inquiry under reference number <strong>${safeInquiryNo}</strong>.</p>`,
+        `<p>Inquiry summary: ${safeItemsSummary}</p>`,
+        `<p>Our specialist is reviewing your request and will get back to you within business hours. Please note this is an automated acknowledgement and does not constitute a price or specification commitment.</p>`,
+        `<p>Best regards,<br/>${safeSiteName} Team</p>`,
+        `</div>`,
+      ].join(''),
+    }
+  }
+
+  private resolveOptionalRepo<T extends ObjectLiteral>(
+    manager: EntityManager,
+    entity: new () => T,
+    fallback?: Repository<T>,
+  ): Repository<T> | undefined {
+    try {
+      const txRepo = typeof manager.getRepository === 'function'
+        ? manager.getRepository(entity)
+        : undefined
+      if (txRepo && typeof txRepo.findOne === 'function')
+        return txRepo
+    }
+    catch {
+      // data-source-stub 等未注册新实体的桩回退至构造注入仓储
+    }
+    return fallback
+  }
+
+  private async resolveActiveSoloDirectOwner(
+    policy: CrmSiteIntakePolicyEntity | null,
+    siteId: string,
+    txUserRepo?: Repository<UserEntity>,
+  ): Promise<string | null> {
+    if (!policy?.directAssignEnabled || !policy.directOwnerId)
+      return null
+
+    const ownerId = policy.directOwnerId
+    if (typeof txUserRepo?.findOne === 'function') {
+      const owner = await txUserRepo.findOne({ where: { id: ownerId } })
+      if (!owner?.status || owner.isAi) {
+        this.logger.warn(`站点单人直通负责人不存在或已停用，回退常规分单 [siteId=${siteId}, ownerId=${ownerId}]`)
+        return null
+      }
+    }
+
+    if (typeof this.siteScopeService?.assertSiteAccess === 'function') {
+      try {
+        await this.siteScopeService.assertSiteAccess(ownerId, siteId)
+      }
+      catch {
+        this.logger.warn(`站点单人直通负责人无该站访问权，回退常规分单 [siteId=${siteId}, ownerId=${ownerId}]`)
+        return null
+      }
+    }
+
+    return ownerId
+  }
+
+  private async isOwnedByAnotherActiveHuman(
+    candidateOwnerId: string | null | undefined,
+    soloDirectOwnerId: string,
+    txUserRepo?: Repository<UserEntity>,
+  ): Promise<boolean> {
+    if (!candidateOwnerId || candidateOwnerId === soloDirectOwnerId)
+      return false
+
+    if (typeof txUserRepo?.findOne === 'function') {
+      const owner = await txUserRepo.findOne({ where: { id: candidateOwnerId } })
+      return Boolean(owner?.status && !owner.isAi)
+    }
+
+    return true
+  }
+
+  private async notifyFallbackSiteAdmins(
+    manager: EntityManager,
+    txUserRepo: Repository<UserEntity> | undefined,
+    inquiry: CrmInquiryEntity,
+    dueAt: Date | null,
+    assignmentStatus: number,
+  ): Promise<void> {
+    if (
+      typeof txUserRepo?.find !== 'function'
+      || typeof this.permissionService?.getUserPermissionCodes !== 'function'
+    ) {
+      return
+    }
+
+    try {
+      const activeUsers = await txUserRepo.find({ where: { status: true } })
+      const title = assignmentStatus === CRM_ASSIGNMENT_STATUS.DISPUTED
+        ? `【新询盘待裁决】${inquiry.inquiryNo}`
+        : `【新询盘待分配】${inquiry.inquiryNo}`
+
+      for (const user of activeUsers) {
+        if (user.isAi)
+          continue
+        const codes = await this.permissionService.getUserPermissionCodes(user.id)
+        if (!codes.includes(CRM_PERMISSION_CODES.INQUIRY_ASSIGN))
+          continue
+        if (typeof this.siteScopeService?.canAccessSite === 'function') {
+          const allowed = await this.siteScopeService.canAccessSite(user.id, inquiry.siteId)
+          if (!allowed)
+            continue
+        }
+
+        await this.dispatchNotificationSafely(
+          {
+            recipientUserId: user.id,
+            siteId: inquiry.siteId,
+            eventType: NOTIFICATION_EVENT_TYPES.INQUIRY_ASSIGNED,
+            bizType: NOTIFICATION_BIZ_TYPES.CRM_INQUIRY,
+            bizId: inquiry.id,
+            title,
+            summary: '收到一条尚未指派负责人的新询盘，请前往工作台分配或裁决。',
+            deepLinkPath: `/crm/inquiry?inquiryId=${inquiry.id}`,
+            dueAt,
+          },
+          manager,
+        )
+      }
+    }
+    catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      this.logger.warn(`无主询盘主管兜底通知查询异常（已降级放行）[inquiryId=${inquiry.id}]：${msg}`)
     }
   }
 
@@ -848,7 +1325,14 @@ export class CrmIntakeService {
     inquiryId: string,
     attachments: PublicInquiryAttachmentDto[],
   ): Promise<PreparedAttachment[]> {
-    const prepared: PreparedAttachment[] = []
+    if (attachments.length > MAX_INQUIRY_ATTACHMENT_COUNT) {
+      throw businessError(CrmErrorCode.INQUIRY_ATTACHMENT_INVALID.message, {
+        code: CrmErrorCode.INQUIRY_ATTACHMENT_INVALID,
+      })
+    }
+
+    const decodedCandidates: PreparedAttachment[] = []
+    let totalBytes = 0
 
     for (const att of attachments) {
       const cleanName = att.fileName.trim().replace(/[/\\]/g, '_')
@@ -858,8 +1342,20 @@ export class CrmIntakeService {
         })
       }
 
-      const buffer = Buffer.from(att.contentBase64, 'base64')
-      if (buffer.length === 0 || buffer.length > CRM_ATTACHMENT_MAX_BYTES) {
+      const rawBase64 = att.contentBase64.trim().replace(/^data:[^,]+;base64,/i, '')
+      if (!rawBase64) {
+        throw businessError(CrmErrorCode.INQUIRY_ATTACHMENT_INVALID.message, {
+          code: CrmErrorCode.INQUIRY_ATTACHMENT_INVALID,
+        })
+      }
+
+      const buffer = Buffer.from(rawBase64, 'base64')
+      totalBytes += buffer.length
+      if (
+        buffer.length === 0
+        || buffer.length > CRM_ATTACHMENT_SINGLE_MAX_BYTES
+        || totalBytes > CRM_ATTACHMENT_TOTAL_MAX_BYTES
+      ) {
         throw businessError(CrmErrorCode.INQUIRY_ATTACHMENT_INVALID.message, {
           code: CrmErrorCode.INQUIRY_ATTACHMENT_INVALID,
         })
@@ -867,11 +1363,7 @@ export class CrmIntakeService {
 
       const id = randomUUID()
       const storageKey = `${CRM_INQUIRY_ATTACHMENTS_PREFIX}/${siteId}/${inquiryId}/${id}`
-      await this.storageService.putObject(storageKey, buffer, {
-        contentType: att.mimeType.trim(),
-      })
-
-      prepared.push({
+      decodedCandidates.push({
         id,
         fileName: cleanName.slice(0, 200),
         mimeType: att.mimeType.trim().slice(0, 100),
@@ -880,7 +1372,29 @@ export class CrmIntakeService {
       })
     }
 
-    return prepared
+    const uploaded: PreparedAttachment[] = []
+    try {
+      for (const item of decodedCandidates) {
+        await this.storageService.putObject(item.storageKey, item.buffer, {
+          contentType: item.mimeType,
+        })
+        uploaded.push(item)
+      }
+      return uploaded
+    }
+    catch (err: unknown) {
+      for (const item of uploaded)
+        await this.storageService.deleteObject(item.storageKey).catch(() => undefined)
+      throw err
+    }
+  }
+
+  private sortAccountsNewestFirst(accounts: CrmAccountEntity[]): CrmAccountEntity[] {
+    return [...accounts].sort((a, b) => {
+      const ta = a.createTime instanceof Date ? a.createTime.getTime() : 0
+      const tb = b.createTime instanceof Date ? b.createTime.getTime() : 0
+      return tb - ta
+    })
   }
 
   private async resolveIdentityAndAccount(
@@ -897,6 +1411,8 @@ export class CrmIntakeService {
       whatsapp: string | null
       routedOwnerId: string | null
       routedStatus: number
+      soloDirectOwnerId: string | null
+      txUserRepo?: Repository<UserEntity>
     },
   ): Promise<{
     accountId: string | null
@@ -930,10 +1446,51 @@ export class CrmIntakeService {
 
     const matchedContactIds = [...new Set(exactMatches.map(m => m.contactId))]
 
-    // 多个不同联系人跨渠道冲突 -> 身份歧义裁决
+    // 多个不同联系人跨渠道冲突 -> 单人模式同负责人免裁决，多人模式进入身份歧义裁决
     if (matchedContactIds.length > 1) {
       const contacts = await txContactRepo.find({ where: { id: In(matchedContactIds) } })
       const accountIds = [...new Set(contacts.map(c => c.accountId).filter((v): v is string => Boolean(v)))]
+
+      if (params.soloDirectOwnerId) {
+        const accounts = accountIds.length > 0
+          ? await txAccountRepo.find({ where: { id: In(accountIds) } })
+          : []
+        let hasOtherOwner = false
+        for (const acc of accounts) {
+          if (await this.isOwnedByAnotherActiveHuman(acc.ownerId, params.soloDirectOwnerId, params.txUserRepo)) {
+            hasOtherOwner = true
+            break
+          }
+        }
+        if (!hasOtherOwner) {
+          for (const cnt of contacts) {
+            if (await this.isOwnedByAnotherActiveHuman(cnt.ownerId, params.soloDirectOwnerId, params.txUserRepo)) {
+              hasOtherOwner = true
+              break
+            }
+          }
+        }
+        if (!hasOtherOwner) {
+          const activeAccounts = this.sortAccountsNewestFirst(
+            accounts.filter(a => a.status === CRM_ACCOUNT_STATUS.ACTIVE),
+          )
+          const targetAccount = activeAccounts[0] ?? null
+          const targetContact = (targetAccount
+            ? contacts.find(c => c.accountId === targetAccount.id)
+            : null) ?? contacts[0]
+          if (targetContact)
+            await this.appendMissingIdentities(txIdentityRepo, targetContact.id, params)
+          return {
+            accountId: targetAccount?.id ?? targetContact?.accountId ?? null,
+            contactId: targetContact?.id ?? null,
+            disputed: false,
+            reviewType: null,
+            candidateAccountIds: [],
+            candidateContactIds: [],
+          }
+        }
+      }
+
       return {
         accountId: null,
         contactId: null,
@@ -954,17 +1511,27 @@ export class CrmIntakeService {
         account = await txAccountRepo.findOne({ where: { id: account.mergedIntoId } })
       }
 
-      // 跨站撞单检测：同一客户公司已有原负责人且归属其他站点，且当前站点分单结果与原负责人不一致
-      const hasCrossSiteConflict = Boolean(
-        account?.ownerId
-        && account.primarySiteId
-        && account.primarySiteId !== params.siteId
-        && (
-          params.routedStatus === CRM_ASSIGNMENT_STATUS.UNASSIGNED
-          || params.routedStatus === CRM_ASSIGNMENT_STATUS.DISPUTED
-          || (params.routedOwnerId && params.routedOwnerId !== account.ownerId)
-        ),
-      )
+      // 跨站撞单检测：单人直通模式下仅当候选客户属于另一位启用真人销售时才进入待裁决
+      const hasCrossSiteConflict = params.soloDirectOwnerId
+        ? Boolean(
+            account?.primarySiteId
+            && account.primarySiteId !== params.siteId
+            && await this.isOwnedByAnotherActiveHuman(
+              account.ownerId,
+              params.soloDirectOwnerId,
+              params.txUserRepo,
+            ),
+          )
+        : Boolean(
+            account?.ownerId
+            && account.primarySiteId
+            && account.primarySiteId !== params.siteId
+            && (
+              params.routedStatus === CRM_ASSIGNMENT_STATUS.UNASSIGNED
+              || params.routedStatus === CRM_ASSIGNMENT_STATUS.DISPUTED
+              || (params.routedOwnerId && params.routedOwnerId !== account.ownerId)
+            ),
+          )
 
       if (hasCrossSiteConflict && account && contact) {
         return {
@@ -992,7 +1559,7 @@ export class CrmIntakeService {
       }
     }
 
-    // 检查共享邮箱（info@ / purchasing@ 等）或仅企业域名重合 -> 身份歧义待人工核对
+    // 检查共享邮箱（info@ / purchasing@ 等）或仅企业域名重合
     if (params.emailInfo.isSharedMailbox && params.emailInfo.email) {
       const sharedHits = await txIdentityRepo.find({
         where: {
@@ -1010,13 +1577,93 @@ export class CrmIntakeService {
         : []
 
       if (sharedHits.length > 0 || domainAccounts.length > 0) {
-        return {
-          accountId: null,
-          contactId: null,
-          disputed: true,
-          reviewType: CRM_MATCH_REVIEW_TYPE.IDENTITY_AMBIGUITY,
-          candidateAccountIds: [...new Set(domainAccounts.map(a => a.id))],
-          candidateContactIds: [...new Set(sharedHits.map(h => h.contactId))],
+        if (params.soloDirectOwnerId) {
+          const sharedContactIds = [...new Set(sharedHits.map(h => h.contactId))]
+          const sharedContacts = sharedContactIds.length > 0
+            ? await txContactRepo.find({ where: { id: In(sharedContactIds) } })
+            : []
+
+          const extraAccountIds = sharedContacts
+            .map(c => c.accountId)
+            .filter((id): id is string => Boolean(id) && !domainAccounts.some(a => a.id === id))
+          const extraAccounts = extraAccountIds.length > 0
+            ? await txAccountRepo.find({
+                where: { id: In(extraAccountIds), status: CRM_ACCOUNT_STATUS.ACTIVE },
+              })
+            : []
+
+          const candidateAccounts = this.sortAccountsNewestFirst([
+            ...domainAccounts,
+            ...extraAccounts,
+          ])
+
+          let hasOtherOwner = false
+          for (const acc of candidateAccounts) {
+            if (await this.isOwnedByAnotherActiveHuman(acc.ownerId, params.soloDirectOwnerId, params.txUserRepo)) {
+              hasOtherOwner = true
+              break
+            }
+          }
+          if (!hasOtherOwner) {
+            for (const cnt of sharedContacts) {
+              if (await this.isOwnedByAnotherActiveHuman(cnt.ownerId, params.soloDirectOwnerId, params.txUserRepo)) {
+                hasOtherOwner = true
+                break
+              }
+            }
+          }
+
+          if (hasOtherOwner) {
+            return {
+              accountId: null,
+              contactId: null,
+              disputed: true,
+              reviewType: CRM_MATCH_REVIEW_TYPE.IDENTITY_AMBIGUITY,
+              candidateAccountIds: [...new Set(candidateAccounts.map(a => a.id))],
+              candidateContactIds: sharedContactIds,
+            }
+          }
+
+          if (candidateAccounts.length > 0) {
+            const targetAccount = candidateAccounts[0]
+            const existingContact = sharedContacts.find(
+              c => c.accountId === targetAccount.id && c.fullName.toLowerCase() === params.fullName.toLowerCase(),
+            ) ?? sharedContacts.find(c => c.accountId === targetAccount.id)
+
+            const contact = existingContact ?? await txContactRepo.save(
+              txContactRepo.create({
+                accountId: targetAccount.id,
+                fullName: params.fullName,
+                jobTitle: params.jobTitle,
+                primaryEmail: params.emailInfo.email,
+                phone: params.phone,
+                locale: params.locale,
+                ownerId: params.soloDirectOwnerId,
+                isPrimary: false,
+              }),
+            )
+            await this.appendMissingIdentities(txIdentityRepo, contact.id, params)
+
+            return {
+              accountId: targetAccount.id,
+              contactId: contact.id,
+              disputed: false,
+              reviewType: null,
+              candidateAccountIds: [],
+              candidateContactIds: [],
+            }
+          }
+          // 仅共享邮箱且无既有客户主档：向下落入默认建独立联系人/客户分支并归属 directOwnerId
+        }
+        else {
+          return {
+            accountId: null,
+            contactId: null,
+            disputed: true,
+            reviewType: CRM_MATCH_REVIEW_TYPE.IDENTITY_AMBIGUITY,
+            candidateAccountIds: [...new Set(domainAccounts.map(a => a.id))],
+            candidateContactIds: [...new Set(sharedHits.map(h => h.contactId))],
+          }
         }
       }
     }
@@ -1029,6 +1676,40 @@ export class CrmIntakeService {
         },
       })
       if (domainAccounts.length > 0) {
+        if (params.soloDirectOwnerId) {
+          let hasOtherOwner = false
+          for (const acc of domainAccounts) {
+            if (await this.isOwnedByAnotherActiveHuman(acc.ownerId, params.soloDirectOwnerId, params.txUserRepo)) {
+              hasOtherOwner = true
+              break
+            }
+          }
+          if (!hasOtherOwner) {
+            const targetAccount = this.sortAccountsNewestFirst(domainAccounts)[0]
+            const contact = await txContactRepo.save(
+              txContactRepo.create({
+                accountId: targetAccount.id,
+                fullName: params.fullName,
+                jobTitle: params.jobTitle,
+                primaryEmail: params.emailInfo.email,
+                phone: params.phone,
+                locale: params.locale,
+                ownerId: params.soloDirectOwnerId,
+                isPrimary: false,
+              }),
+            )
+            await this.appendMissingIdentities(txIdentityRepo, contact.id, params)
+            return {
+              accountId: targetAccount.id,
+              contactId: contact.id,
+              disputed: false,
+              reviewType: null,
+              candidateAccountIds: [],
+              candidateContactIds: [],
+            }
+          }
+        }
+
         return {
           accountId: null,
           contactId: null,
@@ -1049,7 +1730,7 @@ export class CrmIntakeService {
           companyName: params.companyName ?? params.emailInfo.corporateDomain ?? params.fullName,
           countryCode: params.countryCode,
           emailDomain: params.emailInfo.corporateDomain,
-          ownerId: null,
+          ownerId: params.soloDirectOwnerId ?? null,
           primarySiteId: params.siteId,
           status: CRM_ACCOUNT_STATUS.ACTIVE,
         }),
@@ -1065,7 +1746,7 @@ export class CrmIntakeService {
         primaryEmail: params.emailInfo.email,
         phone: params.phone,
         locale: params.locale,
-        ownerId: null,
+        ownerId: params.soloDirectOwnerId ?? null,
         isPrimary: true,
       }),
     )

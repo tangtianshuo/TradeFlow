@@ -9,21 +9,12 @@ import { InjectRepository, TypeOrmModule } from '@nestjs/typeorm'
 import type { Repository } from 'typeorm'
 
 import {
+  CrmAiTriagePortRegistry,
   CrmHandoverHookRegistry,
   CrmMailPortRegistry,
   CrmOrderLookupRegistry,
+  CrmQuotePortRegistry,
 } from './crm-ports.registry'
-import { CmsModule } from '../cms/cms.module'
-import { SitePublishCheckerRegistry } from '../cms/publish/site-publish-checker.registry'
-import type { SitePublishCheckItem } from '../cms/publish/site-publish-checker.registry'
-import { NotificationTargetVerifierRegistry } from '../notification/notification-target-verifier.registry'
-import { NOTIFICATION_BIZ_TYPES, NOTIFICATION_EVENT_TYPES } from '../notification/notification.constants'
-import { NotificationModule } from '../notification/notification.module'
-import { PimModule } from '../pim/pim.module'
-import { CrmAccountController } from './account/account.controller'
-import { CrmAccountService } from './account/account.service'
-import { CrmOpportunityController } from './account/opportunity.controller'
-import { CrmOpportunityService } from './account/opportunity.service'
 import {
   CRM_AFTER_SALES_EVIDENCE_PREFIX,
   CRM_ASSIGNMENT_STATUS,
@@ -32,17 +23,29 @@ import {
   CRM_OPPORTUNITY_STAGE,
   CRM_VALIDITY_STATUS,
 } from './crm.constants'
+import { CmsModule } from '../cms/cms.module'
+import { CrmAccountController } from './account/account.controller'
+import { CrmAccountService } from './account/account.service'
+import { CrmContextEnsureService } from './account/crm-context-ensure.service'
+import { CrmFollowUpController } from './account/follow-up.controller'
+import { CrmFollowUpService } from './account/follow-up.service'
+import { CrmOpportunityController } from './account/opportunity.controller'
+import { CrmOpportunityService } from './account/opportunity.service'
 import { CrmAccountEntity } from './entities/crm-account.entity'
 import { CrmActivityLogEntity } from './entities/crm-activity-log.entity'
 import { CrmAfterSalesIssueEntity } from './entities/crm-after-sales-issue.entity'
-import { PermissionService } from '../system/permission.service'
-import { PermissionRegistry } from '../system/permissions'
 import { CrmAfterSalesTaskEntity } from './entities/crm-after-sales-task.entity'
 import { CrmContactIdentityEntity } from './entities/crm-contact-identity.entity'
 import { CrmContactSuppressionEntity } from './entities/crm-contact-suppression.entity'
+import { CrmHandoverItemEntity } from './entities/crm-handover-item.entity'
+import { NotificationTargetVerifierRegistry } from '../notification/notification-target-verifier.registry'
+import { NOTIFICATION_BIZ_TYPES, NOTIFICATION_EVENT_TYPES } from '../notification/notification.constants'
+import { NotificationModule } from '../notification/notification.module'
+import { PimModule } from '../pim/pim.module'
+import { PermissionService } from '../system/permission.service'
+import { PermissionRegistry } from '../system/permissions'
 import { CrmContactEntity } from './entities/crm-contact.entity'
 import { CrmHandoverBatchEntity } from './entities/crm-handover-batch.entity'
-import { CrmHandoverItemEntity } from './entities/crm-handover-item.entity'
 import { CrmInquiryAttachmentEntity } from './entities/crm-inquiry-attachment.entity'
 import { CrmInquiryItemEntity } from './entities/crm-inquiry-item.entity'
 import { CrmInquiryEntity } from './entities/crm-inquiry.entity'
@@ -53,6 +56,7 @@ import { CrmRecommendationTaskEntity } from './entities/crm-recommendation-task.
 import { CrmRepurchaseAttributionEntity } from './entities/crm-repurchase-attribution.entity'
 import { CrmRoutingCursorEntity } from './entities/crm-routing-cursor.entity'
 import { CrmRoutingRuleEntity } from './entities/crm-routing-rule.entity'
+import { CrmSiteIntakePolicyEntity } from './entities/crm-site-intake-policy.entity'
 import { CrmSlaPolicyEntity } from './entities/crm-sla-policy.entity'
 import { CrmTodoEntity } from './entities/crm-todo.entity'
 import { CrmWorkCalendarEntity } from './entities/crm-work-calendar.entity'
@@ -74,6 +78,8 @@ import { CrmHandoverService } from './routing/handover.service'
 import { CrmRoutingController } from './routing/routing.controller'
 import { CrmRoutingService } from './routing/routing.service'
 import { CrmSlaCheckHandler } from './routing/sla-check.handler'
+import { SitePublishCheckerRegistry } from '../cms/publish/site-publish-checker.registry'
+import type { SitePublishCheckItem } from '../cms/publish/site-publish-checker.registry'
 import { UserEntity } from '../system/entities/user.entity'
 import { SiteScopeService } from '../system/scope/site-scope.service'
 import { StorageAccessPolicyRegistry } from '../system/storage/storage-access-policy.registry'
@@ -89,6 +95,7 @@ const CRM_ENTITIES = [
   CrmMatchReviewEntity,
   CrmRoutingRuleEntity,
   CrmRoutingCursorEntity,
+  CrmSiteIntakePolicyEntity,
   CrmWorkCalendarEntity,
   CrmSlaPolicyEntity,
   CrmTodoEntity,
@@ -115,6 +122,7 @@ const CRM_ENTITIES = [
     CrmIntakePublicController,
     CrmInquiryController,
     CrmAccountController,
+    CrmFollowUpController,
     CrmOpportunityController,
     CrmRoutingController,
     CrmHandoverController,
@@ -124,12 +132,16 @@ const CRM_ENTITIES = [
     CrmHandoverHookRegistry,
     CrmMailPortRegistry,
     CrmOrderLookupRegistry,
+    CrmAiTriagePortRegistry,
+    CrmQuotePortRegistry,
     CrmRoutingService,
     CrmIntakeService,
     CrmFirstResponseService,
     CrmInquiryService,
     CrmLegacyInquiryImportService,
+    CrmContextEnsureService,
     CrmAccountService,
+    CrmFollowUpService,
     CrmOpportunityService,
     CrmHandoverService,
     CrmLifecycleService,
@@ -144,10 +156,13 @@ const CRM_ENTITIES = [
     TypeOrmModule,
     CrmIntakeService,
     CrmFirstResponseService,
+    CrmContextEnsureService,
     CrmLifecycleService,
     CrmHandoverHookRegistry,
     CrmMailPortRegistry,
     CrmOrderLookupRegistry,
+    CrmAiTriagePortRegistry,
+    CrmQuotePortRegistry,
     CrmAttachmentScanHandler,
     CrmSlaCheckHandler,
     CrmDeliveryAfterSalesHandler,
@@ -282,19 +297,47 @@ export class CrmModule implements OnModuleInit {
         const inquiry = await this.inquiryRepo.findOne({ where: { id: ctx.bizId } })
         if (!inquiry)
           return { shouldSend: false, reason: '询盘不存在或已删除' }
-        if (inquiry.ownerId !== ctx.recipientUserId)
-          return { shouldSend: false, reason: '询盘负责人已变更或已改派' }
         if (inquiry.validityStatus === CRM_VALIDITY_STATUS.INVALID)
           return { shouldSend: false, reason: '询盘已判定为无效，跳过通知' }
 
-        const acceptEvents: string[] = [
-          NOTIFICATION_EVENT_TYPES.INQUIRY_ASSIGNED,
-          NOTIFICATION_EVENT_TYPES.INQUIRY_REASSIGNED,
-          NOTIFICATION_EVENT_TYPES.SLA_ACCEPT_WARN,
-        ]
-        if (acceptEvents.includes(ctx.eventType)) {
+        // 无主待分配或待裁决询盘：允许持有该站 crm:inquiry:assign 权限的主管/管理员接收兜底提醒
+        if (
+          !inquiry.ownerId
+          && (
+            inquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.UNASSIGNED
+            || inquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.DISPUTED
+          )
+        ) {
+          if (this.permissionService) {
+            const codes = await this.permissionService.getUserPermissionCodes(ctx.recipientUserId)
+            if (!codes.includes(CRM_PERMISSION_CODES.INQUIRY_ASSIGN))
+              return { shouldSend: false, reason: '接收人无询盘分单裁决权限' }
+          }
+          if (this.siteScopeService) {
+            const canAccess = await this.siteScopeService.canAccessSite(ctx.recipientUserId, inquiry.siteId)
+            if (!canAccess)
+              return { shouldSend: false, reason: '接收人无该站点数据权限' }
+          }
+          return { shouldSend: true }
+        }
+
+        if (inquiry.ownerId !== ctx.recipientUserId)
+          return { shouldSend: false, reason: '询盘负责人已变更或已改派' }
+
+        if (ctx.eventType === NOTIFICATION_EVENT_TYPES.SLA_ACCEPT_WARN) {
           if (inquiry.assignmentStatus !== CRM_ASSIGNMENT_STATUS.PENDING_ACCEPT)
-            return { shouldSend: false, reason: '询盘已被认领或状态不再需要接单提醒' }
+            return { shouldSend: false, reason: '询盘已被认领，不再发送接单超时提醒' }
+        }
+        else if (
+          ctx.eventType === NOTIFICATION_EVENT_TYPES.INQUIRY_ASSIGNED
+          || ctx.eventType === NOTIFICATION_EVENT_TYPES.INQUIRY_REASSIGNED
+        ) {
+          if (
+            inquiry.assignmentStatus !== CRM_ASSIGNMENT_STATUS.PENDING_ACCEPT
+            && inquiry.assignmentStatus !== CRM_ASSIGNMENT_STATUS.ACCEPTED
+          ) {
+            return { shouldSend: false, reason: '询盘状态不再需要指派提醒' }
+          }
         }
 
         return { shouldSend: true }

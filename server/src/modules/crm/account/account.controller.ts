@@ -2,7 +2,7 @@
  * 作者: Void
  * 创建: 2026-12-11
  *
- * 描述: 客户档案控制器：提供分页检索、详情时间线、编辑与客户合并接口
+ * 描述: 客户档案控制器：提供分页检索、详情时间线、编辑、客户下新增联系人与客户合并接口
  */
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common'
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger'
@@ -18,10 +18,12 @@ import {
   AccountMergeDto,
   AccountPageDto,
   AccountUpdateDto,
+  ContactCreateDto,
 } from './dto/account.dto'
 import type {
   AccountDetailVo,
   AccountVo,
+  ContactVo,
 } from './dto/account.dto'
 
 @ApiTags('CRM-客户主档')
@@ -60,6 +62,18 @@ export class CrmAccountController {
     @CurrentUser() user: AuthUser,
   ): Promise<AccountVo> {
     return this.accountService.update(id, dto, user.id)
+  }
+
+  @ApiOperation({ summary: '在客户档案下新增联系人及多渠道身份' })
+  @RequirePermissions(CRM_PERMISSION_CODES.ACCOUNT_UPDATE)
+  @OperateLog('客户管理', '新增联系人')
+  @Post(':accountId/contacts')
+  async createContact(
+    @Param('accountId', new ParseUUIDPipe({ version: '4' })) accountId: string,
+    @Body() dto: ContactCreateDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<ContactVo> {
+    return this.accountService.createContact(accountId, dto, user.id)
   }
 
   @ApiOperation({ summary: '合并重复客户档案并保留审计轨迹' })
