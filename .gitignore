@@ -45,3 +45,6 @@ Thumbs.db
 # 本地 UAT / 生产运行配置（自模板生成，实例不入库）
 deploy/uat/server.env
 deploy/prod/server.env
+
+# 本地 Git Worktree 隔离开发工作区
+.worktrees/
