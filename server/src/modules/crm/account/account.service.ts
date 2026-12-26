@@ -357,7 +357,13 @@ export class CrmAccountService {
       const txLogRepo = manager.getRepository(CrmActivityLogEntity)
 
       const currentIdentities = await txIdentityRepo.find({ where: { contactId: contact.id } })
-      const currentWhatsapp = currentIdentities.find(i => i.identityType === CRM_IDENTITY_TYPE.WHATSAPP)?.identityValue ?? null
+      const prevPrimaryEmail = parseEmailIdentity(contact.primaryEmail).email
+      const prevPhone = normalizePhoneValue(contact.phone)
+      const prevWhatsapp = currentIdentities.find(i => i.identityType === CRM_IDENTITY_TYPE.WHATSAPP)?.identityValue ?? null
+
+      const emailChanged = dto.primaryEmail !== undefined || dto.email !== undefined
+      const phoneChanged = dto.phone !== undefined
+      const whatsappChanged = dto.whatsapp !== undefined
 
       if (dto.fullName !== undefined)
         contact.fullName = dto.fullName.trim()
@@ -374,19 +380,48 @@ export class CrmAccountService {
       const nextEmailInfo = parseEmailIdentity(nextRawEmail)
       contact.primaryEmail = nextEmailInfo.email
 
-      const nextPhone = dto.phone !== undefined
+      const nextPhone = phoneChanged
         ? normalizePhoneValue(dto.phone)
         : contact.phone
       contact.phone = nextPhone
 
-      const nextWhatsapp = dto.whatsapp !== undefined
+      const nextWhatsapp = whatsappChanged
         ? normalizePhoneValue(dto.whatsapp)
-        : currentWhatsapp
+        : prevWhatsapp
 
-      // 若未显式传 identities，保留原有的 SOCIAL 等扩展身份
+      // 若未显式传 identities，保留除本次显式替换/清空的旧主邮箱/主电话/主 WhatsApp 外的全部既有身份及自定义共享邮箱标记
       const preservedExtra: ContactIdentityItemDto[] = dto.identities
         ?? currentIdentities
-          .filter(i => i.identityType === CRM_IDENTITY_TYPE.SOCIAL)
+          .filter((i) => {
+            if (
+              emailChanged
+              && prevPrimaryEmail !== null
+              && i.identityType === CRM_IDENTITY_TYPE.EMAIL
+              && i.identityValue === prevPrimaryEmail
+              && nextEmailInfo.email !== prevPrimaryEmail
+            ) {
+              return false
+            }
+            if (
+              phoneChanged
+              && prevPhone !== null
+              && i.identityType === CRM_IDENTITY_TYPE.PHONE
+              && i.identityValue === prevPhone
+              && nextPhone !== prevPhone
+            ) {
+              return false
+            }
+            if (
+              whatsappChanged
+              && prevWhatsapp !== null
+              && i.identityType === CRM_IDENTITY_TYPE.WHATSAPP
+              && i.identityValue === prevWhatsapp
+              && nextWhatsapp !== prevWhatsapp
+            ) {
+              return false
+            }
+            return true
+          })
           .map(i => ({
             identityType: i.identityType,
             identityValue: i.identityValue,
@@ -630,11 +665,11 @@ export class CrmAccountService {
   }): NormalizedIdentitySpec[] {
     const map = new Map<string, NormalizedIdentitySpec>()
 
-    const add = (spec: NormalizedIdentitySpec | null) => {
+    const add = (spec: NormalizedIdentitySpec | null, allowOverride = false) => {
       if (!spec?.identityValue)
         return
       const key = `${spec.identityType}:${spec.identityValue}`
-      if (!map.has(key))
+      if (allowOverride || !map.has(key))
         map.set(key, spec)
     }
 
@@ -661,7 +696,7 @@ export class CrmAccountService {
     }
 
     for (const item of params.extraIdentities ?? []) {
-      add(this.normalizeIdentityItem(item))
+      add(this.normalizeIdentityItem(item), true)
     }
 
     return [...map.values()]

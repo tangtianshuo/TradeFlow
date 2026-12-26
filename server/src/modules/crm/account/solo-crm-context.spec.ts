@@ -465,6 +465,85 @@ describe('CRM 懒补建上下文、联系人 CRUD 与跟进小记闭环', () => 
       )
       expect(recreated.primaryEmail).toBe('lead@safetypro.com')
     })
+
+    it('局部更新联系人（未传 identities）应保留副邮箱、第二 WhatsApp 及自定义 isSharedMailbox，显式替换主邮箱仅移除旧主邮箱', async () => {
+      const created = await accountService.createContact(
+        account.id,
+        {
+          fullName: 'Procurement Desk',
+          primaryEmail: 'team@safetypro.com',
+          phone: '+15550001',
+          whatsapp: '+15550002',
+          isPrimary: false,
+          identities: [
+            {
+              identityType: CRM_IDENTITY_TYPE.EMAIL,
+              identityValue: 'team@safetypro.com',
+              isSharedMailbox: true,
+            },
+            {
+              identityType: CRM_IDENTITY_TYPE.EMAIL,
+              identityValue: 'billing-alt@safetypro.com',
+              isSharedMailbox: false,
+            },
+            {
+              identityType: CRM_IDENTITY_TYPE.WHATSAPP,
+              identityValue: '+15558888',
+              isSharedMailbox: false,
+            },
+          ],
+        },
+        USER_ID,
+      )
+
+      const initTeamEmail = created.identities?.find(i => i.identityValue === 'team@safetypro.com')
+      expect(initTeamEmail?.isSharedMailbox).toBe(true)
+
+      // 仅更新 jobTitle 与 isPrimary，不传 identities
+      const partialUpdated = await followUpController.updateContact(
+        created.id,
+        {
+          jobTitle: 'VP of Procurement',
+          isPrimary: true,
+        },
+        { id: USER_ID, username: 'owner' },
+      )
+
+      expect(partialUpdated.jobTitle).toBe('VP of Procurement')
+      expect(partialUpdated.isPrimary).toBe(true)
+      const afterPartialValues = (partialUpdated.identities ?? []).map(i => `${i.identityType}:${i.identityValue}`)
+      expect(afterPartialValues).toEqual(
+        expect.arrayContaining([
+          `${CRM_IDENTITY_TYPE.EMAIL}:team@safetypro.com`,
+          `${CRM_IDENTITY_TYPE.EMAIL}:billing-alt@safetypro.com`,
+          `${CRM_IDENTITY_TYPE.PHONE}:+15550001`,
+          `${CRM_IDENTITY_TYPE.WHATSAPP}:+15550002`,
+          `${CRM_IDENTITY_TYPE.WHATSAPP}:+15558888`,
+        ]),
+      )
+      const preservedTeamEmail = partialUpdated.identities?.find(i => i.identityValue === 'team@safetypro.com')
+      expect(preservedTeamEmail?.isSharedMailbox).toBe(true)
+
+      // 显式替换主邮箱（仍不传 identities）：仅移除旧主邮箱 team@safetypro.com，副邮箱与双 WhatsApp 继续保留
+      const emailReplaced = await followUpController.updateContact(
+        created.id,
+        {
+          primaryEmail: 'director@safetypro.com',
+        },
+        { id: USER_ID, username: 'owner' },
+      )
+      const afterEmailValues = (emailReplaced.identities ?? []).map(i => `${i.identityType}:${i.identityValue}`)
+      expect(afterEmailValues).not.toContain(`${CRM_IDENTITY_TYPE.EMAIL}:team@safetypro.com`)
+      expect(afterEmailValues).toEqual(
+        expect.arrayContaining([
+          `${CRM_IDENTITY_TYPE.EMAIL}:director@safetypro.com`,
+          `${CRM_IDENTITY_TYPE.EMAIL}:billing-alt@safetypro.com`,
+          `${CRM_IDENTITY_TYPE.PHONE}:+15550001`,
+          `${CRM_IDENTITY_TYPE.WHATSAPP}:+15550002`,
+          `${CRM_IDENTITY_TYPE.WHATSAPP}:+15558888`,
+        ]),
+      )
+    })
   })
 
   describe('POST /api/crm/follow-ups 跟进小记、阶段推进与待办联动', () => {

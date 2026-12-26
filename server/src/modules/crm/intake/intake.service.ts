@@ -1018,9 +1018,71 @@ export class CrmIntakeService {
     status: number,
     taskId: string | null,
   ): Promise<void> {
-    inquiry.aiTriageStatus = status
-    inquiry.aiTriageTaskId = taskId
+    if (inquiry.aiTriageStatus !== CRM_AI_TRIAGE_STATUS.READY)
+      inquiry.aiTriageStatus = status
+    if (taskId !== null || status !== CRM_AI_TRIAGE_STATUS.RUNNING)
+      inquiry.aiTriageTaskId = taskId
+
     try {
+      if (typeof this.inquiryRepo?.createQueryBuilder === 'function') {
+        const res = await this.inquiryRepo
+          .createQueryBuilder()
+          .update(CrmInquiryEntity)
+          .set({
+            aiTriageStatus: status,
+            ...(taskId !== null || status !== CRM_AI_TRIAGE_STATUS.RUNNING
+              ? { aiTriageTaskId: taskId }
+              : {}),
+          })
+          .where('id = :id AND deleted_at IS NULL AND ai_triage_status <> :readyStatus', {
+            id: inquiry.id,
+            readyStatus: CRM_AI_TRIAGE_STATUS.READY,
+          })
+          .execute()
+
+        if (
+          status === CRM_AI_TRIAGE_STATUS.RUNNING
+          && (res.affected ?? 0) === 0
+          && taskId !== null
+        ) {
+          await this.inquiryRepo
+            .createQueryBuilder()
+            .update(CrmInquiryEntity)
+            .set({ aiTriageTaskId: taskId })
+            .where('id = :id AND deleted_at IS NULL AND ai_triage_task_id IS NULL', {
+              id: inquiry.id,
+            })
+            .execute()
+        }
+        return
+      }
+
+      if (typeof this.inquiryRepo?.update === 'function') {
+        const res = await this.inquiryRepo.update(
+          {
+            id: inquiry.id,
+            aiTriageStatus: Not(CRM_AI_TRIAGE_STATUS.READY),
+          },
+          {
+            aiTriageStatus: status,
+            ...(taskId !== null || status !== CRM_AI_TRIAGE_STATUS.RUNNING
+              ? { aiTriageTaskId: taskId }
+              : {}),
+          },
+        )
+        if (
+          status === CRM_AI_TRIAGE_STATUS.RUNNING
+          && (res.affected ?? 0) === 0
+          && taskId !== null
+        ) {
+          await this.inquiryRepo.update(
+            { id: inquiry.id },
+            { aiTriageTaskId: taskId },
+          )
+        }
+        return
+      }
+
       if (typeof this.inquiryRepo?.save === 'function')
         await this.inquiryRepo.save(inquiry)
     }

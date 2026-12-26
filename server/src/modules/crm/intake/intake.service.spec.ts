@@ -871,5 +871,65 @@ describe('CrmIntakeService 统一受理与三层匹配', () => {
         expect.anything(),
       )
     })
+
+    it('回写 AI 分诊状态应优先使用按列条件更新，避免整行 save 覆写并发快照或回退已就绪 READY 状态', async () => {
+      intakePolicyRepo.findOne.mockResolvedValue({
+        id: 'pol-race',
+        siteId: SITE_A_ID,
+        directAssignEnabled: true,
+        directOwnerId: OWNER_A_ID,
+        aiTriageEnabled: true,
+        aiWorkerId: '00000000-0000-4000-8000-000000000999',
+        autoQuoteDraftEnabled: true,
+        autoReceiptEnabled: false,
+        autoReceiptSenderIdentityId: null,
+        autoReceiptTemplateI18n: {},
+      } as CrmSiteIntakePolicyEntity)
+
+      const setPayloads: Record<string, unknown>[] = []
+      const whereCalls: { sql: string, params: Record<string, unknown> }[] = []
+      const executeMock = jest.fn<() => Promise<{ affected: number }>>()
+        // 模拟异步 Worker 已率先将状态推进至 READY，首条带 <> READY 条件的更新返回 affected = 0
+        .mockResolvedValueOnce({ affected: 0 })
+        // 第二条仅在 ai_triage_task_id IS NULL 时补写 taskId
+        .mockResolvedValueOnce({ affected: 1 })
+
+      const qbMock = {
+        update: jest.fn().mockReturnThis(),
+        set: jest.fn((payload: Record<string, unknown>) => {
+          setPayloads.push(payload)
+          return qbMock
+        }),
+        where: jest.fn((sql: string, params: Record<string, unknown>) => {
+          whereCalls.push({ sql, params })
+          return qbMock
+        }),
+        execute: executeMock,
+      }
+      ;(inquiryRepo as unknown as { createQueryBuilder: jest.Mock }).createQueryBuilder = jest.fn(() => qbMock)
+
+      const res = await soloService.submitPublicInquiry({
+        siteId: SITE_A_ID,
+        fullName: 'Fast Worker Buyer',
+        email: 'fast@buyer.com',
+        companyName: 'Fast Buyer Co',
+        messageBody: 'Urgent quote request',
+      })
+
+      expect(res.assignmentStatus).toBe(CRM_ASSIGNMENT_STATUS.ACCEPTED)
+      expect(inquiryRepo.save).not.toHaveBeenCalled()
+      expect(setPayloads[0]).toEqual({
+        aiTriageStatus: CRM_AI_TRIAGE_STATUS.RUNNING,
+        aiTriageTaskId: 'ai-task-001',
+      })
+      expect(whereCalls[0].params).toMatchObject({
+        id: res.inquiryId,
+        readyStatus: CRM_AI_TRIAGE_STATUS.READY,
+      })
+      // 首条未命中（已 READY）时，次条仅补写 aiTriageTaskId，绝不触碰 aiTriageStatus 或 aiTriageSnapshot
+      expect(setPayloads[1]).toEqual({
+        aiTriageTaskId: 'ai-task-001',
+      })
+    })
   })
 })
