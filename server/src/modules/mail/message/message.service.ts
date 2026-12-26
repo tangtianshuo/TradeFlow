@@ -108,8 +108,9 @@ export class MailMessageService {
   ) {}
 
   /**
-   * AI 服务账号外发硬门禁（设计文档 §8.1）：
-   * 凡调用主体为 system_users.is_ai === true，必须持有状态为 APPROVED 的 ai_approvals 授权单，否则一律拦截。
+   * AI 服务账号外发硬门禁（设计文档 §8.1 单一真相源）：
+   * 凡调用主体为 system_users.is_ai === true，必须持有状态为 APPROVED 的 ai_approvals 授权单，
+   * 且审批人 approverId 必须非空、对应启用态真人账号（approver.isAi === false && approver.status === true）。
    */
   async assertHumanOrApprovedAiSender(
     actorUserId: string | null | undefined,
@@ -131,11 +132,18 @@ export class MailMessageService {
 
     const aRepo = manager ? manager.getRepository(AiApprovalEntity) : this.aiApprovalRepo
     const approval = aRepo ? await aRepo.findOne({ where: { id: approvalId } }) : null
+    const approverId = approval?.approverId?.trim()
     if (
       approval?.status !== AI_APPROVAL_STATUS.APPROVED
       || !approval.taskId?.trim()
-      || approval.approverId === normalizedUserId
+      || !approverId
+      || approverId === normalizedUserId
     ) {
+      throw businessError('未经真人显式授权，AI 员工账号禁止对外发送邮件')
+    }
+
+    const approver = uRepo ? await uRepo.findOne({ where: { id: approverId } }) : null
+    if (!approver?.status || approver.isAi) {
       throw businessError('未经真人显式授权，AI 员工账号禁止对外发送邮件')
     }
   }
@@ -400,6 +408,7 @@ export class MailMessageService {
 
   /** 人工核查 UNKNOWN 投递结果（确认已发补录 / 核查未发重放，绝不自动重发） */
   async resolveUnknown(id: string, dto: MailResolveUnknownDto, userId: string): Promise<void> {
+    await this.assertHumanOrApprovedAiSender(userId)
     const message = await this.getMessageForOperator(id, userId)
     if (message.deliveryStatus !== MAIL_DELIVERY_STATUS.UNKNOWN) {
       throw businessError(MailErrorCode.MESSAGE_UNKNOWN_STATUS_INVALID.message, {

@@ -77,6 +77,7 @@ describe('Mail-CRM 单人与 AI 协同硬门禁及双向联动契约', () => {
   describe('契约 1：AI 员工账号未获真人显式授权禁止对外发信', () => {
     function buildMailStack(options: {
       user: Partial<UserEntity> | null
+      approver?: Partial<UserEntity> | null
       approval?: Partial<AiApprovalEntity> | null
     }) {
       const threadRepo = createRepoMock<MailThreadEntity>()
@@ -97,7 +98,21 @@ describe('Mail-CRM 单人与 AI 协同硬门禁及双向联动契约', () => {
         isDefault: true,
         isVerified: true,
       })
-      ;(userRepo.findOne as ReturnType<typeof jest.fn>).mockResolvedValue(options.user)
+      const defaultApprover: Partial<UserEntity> = {
+        id: 'human-owner-1',
+        isAi: false,
+        status: true,
+      }
+      ;(userRepo.findOne as ReturnType<typeof jest.fn>).mockImplementation(
+        ({ where }: { where: { id?: string } }) => {
+          if (options.user && where?.id === options.user.id)
+            return Promise.resolve(options.user)
+          const targetApprover = options.approver !== undefined ? options.approver : defaultApprover
+          if (targetApprover && where?.id === targetApprover.id)
+            return Promise.resolve(targetApprover)
+          return Promise.resolve(null)
+        },
+      )
       ;(aiApprovalRepo.findOne as ReturnType<typeof jest.fn>).mockResolvedValue(options.approval ?? null)
 
       const manager = {
@@ -162,8 +177,6 @@ describe('Mail-CRM 单人与 AI 协同硬门禁及双向联动契约', () => {
         senderIdentityRepo as unknown as Repository<MailSenderIdentityEntity>,
         messageService,
         storage as unknown as StorageService,
-        userRepo as unknown as Repository<UserEntity>,
-        aiApprovalRepo as unknown as Repository<AiApprovalEntity>,
         inquiryRepo as unknown as Repository<CrmInquiryEntity>,
         siteScopeService as unknown as SiteScopeService,
       )
@@ -254,21 +267,112 @@ describe('Mail-CRM 单人与 AI 协同硬门禁及双向联动契约', () => {
       expect(approvedStack.outboxService.enqueue).toHaveBeenCalledTimes(1)
     })
 
-    it('真人账号（isAi=false）正常调用 enqueueOneToOneMail 与 sendBrandMessage 成功入队', async () => {
-      const { messageService, crmPort, outboxService } = buildMailStack({
+    it('APPROVED 审批单若 approverId 为空或指向 AI/停用账号仍拦截，且 resolveUnknown 重放入口同样阻断 AI 账号', async () => {
+      // approverId 指向另一个 AI 账号 -> 必须拒绝
+      const aiApproverStack = buildMailStack({
+        user: { id: 'ai-user-1', isAi: true, status: true },
+        approver: { id: 'ai-user-2', isAi: true, status: true },
+        approval: {
+          id: 'appr-ai-peer',
+          taskId: 'task-1',
+          status: AI_APPROVAL_STATUS.APPROVED,
+          approverId: 'ai-user-2',
+        },
+      })
+      await expect(
+        aiApproverStack.crmPort.enqueueOneToOneMail({
+          recommendationTaskId: 'rec-1',
+          siteId: 'site-1',
+          accountId: 'acc-1',
+          toEmail: 'buyer@example.com',
+          subject: 'AI 互批绕过尝试',
+          bodyHtml: '<p>Bypass</p>',
+          ownerId: 'ai-user-1',
+          approvedAiApprovalId: 'appr-ai-peer',
+        }),
+      ).rejects.toThrow('未经真人显式授权，AI 员工账号禁止对外发送邮件')
+
+      // approverId 为 null -> 必须拒绝
+      const nullApproverStack = buildMailStack({
+        user: { id: 'ai-user-1', isAi: true, status: true },
+        approver: null,
+        approval: {
+          id: 'appr-null-approver',
+          taskId: 'task-1',
+          status: AI_APPROVAL_STATUS.APPROVED,
+          approverId: null,
+        },
+      })
+      await expect(
+        nullApproverStack.messageService.sendBrandMessage(
+          {
+            siteId: 'site-1',
+            senderIdentityId: 'identity-1',
+            toAddresses: ['buyer@example.com'],
+            subject: '空审批人绕过尝试',
+            bodyHtml: '<p>Bypass</p>',
+          },
+          'ai-user-1',
+          { approvedAiApprovalId: 'appr-null-approver' },
+        ),
+      ).rejects.toThrow('未经真人显式授权，AI 员工账号禁止对外发送邮件')
+
+      // resolveUnknown REPLAY 入口对 isAi=true 同样拦截
+      ;(nullApproverStack.messageRepo.findOne as ReturnType<typeof jest.fn>).mockResolvedValue({
+        id: 'msg-unknown-1',
+        threadId: 'th-1',
+        siteId: 'site-1',
+        mailboxId: 'mb-1',
+        deliveryStatus: MAIL_DELIVERY_STATUS.UNKNOWN,
+        routingEvidence: { outboxTaskId: 'old-task', replayNo: 1 },
+      })
+      await expect(
+        nullApproverStack.messageService.resolveUnknown(
+          'msg-unknown-1',
+          { resolution: 'REPLAY', note: 'AI 尝试重放外发' },
+          'ai-user-1',
+        ),
+      ).rejects.toThrow('未经真人显式授权，AI 员工账号禁止对外发送邮件')
+    })
+
+    it('真人账号（isAi=false）正常调用 enqueueOneToOneMail 与 sendBrandMessage 成功入队，且命中无主既有线程时补写 ownerId', async () => {
+      const { messageService, crmPort, threadRepo, outboxService } = buildMailStack({
         user: { id: 'human-1', isAi: false, status: true },
       })
+
+      const unclaimedExistingThread = {
+        id: 'th-unclaimed-contact',
+        siteId: 'site-1',
+        accountId: 'acc-1',
+        contactId: 'con-1',
+        opportunityId: null,
+        ownerId: null,
+        subject: 'Old public pool thread',
+        lastMessageAt: new Date('2026-12-25T07:00:00Z'),
+        messageCount: 1,
+      } as MailThreadEntity
+      ;(threadRepo.findOne as ReturnType<typeof jest.fn>).mockImplementation(
+        ({ where }: { where?: { contactId?: string, opportunityId?: string } }) => {
+          if (where?.contactId === 'con-1')
+            return Promise.resolve(unclaimedExistingThread)
+          return Promise.resolve(null)
+        },
+      )
 
       const portRes = await crmPort.enqueueOneToOneMail({
         recommendationTaskId: 'rec-1',
         siteId: 'site-1',
         accountId: 'acc-1',
+        contactId: 'con-1',
+        opportunityId: 'opp-claimed-1',
         toEmail: 'buyer@example.com',
         subject: '真人品牌回信',
         bodyHtml: '<p>Quote details</p>',
         ownerId: 'human-1',
       })
       expect(portRes.mailMessageId).toBeDefined()
+      expect(unclaimedExistingThread.ownerId).toBe('human-1')
+      expect(unclaimedExistingThread.opportunityId).toBe('opp-claimed-1')
 
       const msgVo = await messageService.sendBrandMessage(
         {
@@ -338,8 +442,6 @@ describe('Mail-CRM 单人与 AI 协同硬门禁及双向联动契约', () => {
         senderIdentityRepo as unknown as Repository<MailSenderIdentityEntity>,
         messageService,
         { getObject: jest.fn() } as unknown as StorageService,
-        undefined,
-        undefined,
         inquiryRepo as unknown as Repository<CrmInquiryEntity>,
       )
 
@@ -410,6 +512,95 @@ describe('Mail-CRM 单人与 AI 协同硬门禁及双向联动契约', () => {
       expect(outcome.outcome).toBe('succeeded')
       expect(savedMessage.deliveryStatus).toBe(MAIL_DELIVERY_STATUS.SMTP_ACCEPTED)
       expect(firstResponseService.recordVerifiedFirstResponse).not.toHaveBeenCalled()
+    })
+
+    it('enqueueAutoReceiptMail 对超长邮箱生成 <=128 定长摘要指纹，且重复调用按指纹幂等返回既有消息', async () => {
+      const threadRepo = createRepoMock<MailThreadEntity>()
+      const messageRepo = createRepoMock<MailMessageEntity>()
+      const senderIdentityRepo = createRepoMock<MailSenderIdentityEntity>()
+      const inquiryRepo = createRepoMock<CrmInquiryEntity>()
+
+      ;(senderIdentityRepo.findOne as ReturnType<typeof jest.fn>).mockResolvedValue({
+        id: 'identity-default',
+        siteId: 'site-1',
+        mailboxId: 'mb-1',
+        fromEmail: 'noreply@poenyhome.com',
+        replyToEmail: 'sales@poenyhome.com',
+        isDefault: true,
+        isVerified: true,
+      })
+
+      const storedByFingerprint = new Map<string, MailMessageEntity>()
+      ;(messageRepo.findOne as ReturnType<typeof jest.fn>).mockImplementation(
+        ({ where }: { where: { dedupFingerprint?: string } }) => {
+          if (where?.dedupFingerprint)
+            return Promise.resolve(storedByFingerprint.get(where.dedupFingerprint) ?? null)
+          return Promise.resolve(null)
+        },
+      )
+      ;(messageRepo.save as ReturnType<typeof jest.fn>).mockImplementation((entity: MailMessageEntity) => {
+        const record = entity as MailMessageEntity & { id?: string }
+        record.id ??= 'msg-receipt-idempotent-1'
+        if (record.dedupFingerprint)
+          storedByFingerprint.set(record.dedupFingerprint, record)
+        return Promise.resolve(record)
+      })
+
+      const manager = {
+        getRepository: (entity: unknown) => {
+          if (entity === MailThreadEntity)
+            return threadRepo
+          if (entity === MailMessageEntity)
+            return messageRepo
+          if (entity === MailSenderIdentityEntity)
+            return senderIdentityRepo
+          if (entity === CrmInquiryEntity)
+            return inquiryRepo
+          return createRepoMock()
+        },
+      }
+      messageRepo.manager.connection.transaction.mockImplementation(cb => cb(manager))
+
+      const enqueueBrandSendTask = jest.fn(() => Promise.resolve({ task: { id: 'smtp-task-idem-1' } }))
+      const messageService = {
+        assertRecipientsNotSuppressed: jest.fn(() => Promise.resolve(undefined)),
+        enqueueBrandSendTask,
+      } as unknown as MailMessageService
+
+      const crmPort = new MailCrmPortService(
+        messageRepo as unknown as Repository<MailMessageEntity>,
+        threadRepo as unknown as Repository<MailThreadEntity>,
+        senderIdentityRepo as unknown as Repository<MailSenderIdentityEntity>,
+        messageService,
+        { getObject: jest.fn() } as unknown as StorageService,
+        inquiryRepo as unknown as Repository<CrmInquiryEntity>,
+      )
+
+      const veryLongEmail = `${'international.procurement.department.director.longname'.repeat(2)}@global-enterprise-manufacturing-buyer-group.example.com`
+      const inquiryId = '11111111-2222-4333-8444-555555555555'
+
+      const first = await crmPort.enqueueAutoReceiptMail({
+        siteId: 'site-1',
+        toEmail: veryLongEmail,
+        subject: 'Receipt',
+        bodyHtml: '<p>Received</p>',
+        inquiryId,
+      })
+
+      const createdMsg = messageRepo.create.mock.calls[0]?.[0] as MailMessageEntity
+      expect(createdMsg.dedupFingerprint.length).toBeLessThanOrEqual(71)
+      expect(createdMsg.dedupFingerprint.startsWith(`crm:auto-receipt:${inquiryId}:`)).toBe(true)
+
+      const second = await crmPort.enqueueAutoReceiptMail({
+        siteId: 'site-1',
+        toEmail: veryLongEmail,
+        subject: 'Receipt',
+        bodyHtml: '<p>Received</p>',
+        inquiryId,
+      })
+
+      expect(second).toEqual(first)
+      expect(enqueueBrandSendTask).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -668,6 +859,110 @@ describe('Mail-CRM 单人与 AI 协同硬门禁及双向联动契约', () => {
       expect(todoRepo.save).toHaveBeenCalledTimes(1)
       expect(notificationService.dispatchNotification).toHaveBeenCalledTimes(2)
     })
+
+    it('商机认领或改派后买家回信以 crm_opportunity.ownerId 为准创建待办与通知，并同步回写 mail_thread.ownerId', async () => {
+      const messageRepo = createRepoMock<MailMessageEntity>()
+      const threadRepo = createRepoMock<MailThreadEntity>()
+      const routeRuleRepo = createRepoMock<MailRouteRuleEntity>()
+      const activityLogRepo = createRepoMock<CrmActivityLogEntity>()
+      const todoRepo = createRepoMock<CrmTodoEntity>()
+      const inquiryRepo = createRepoMock<CrmInquiryEntity>()
+      const opportunityRepo = createRepoMock<CrmOpportunityEntity>()
+
+      ;(routeRuleRepo.find as ReturnType<typeof jest.fn>).mockResolvedValue(enabledRules)
+      ;(messageRepo.findOne as ReturnType<typeof jest.fn>).mockImplementation(
+        ({ where }: { where: Record<string, unknown> }) => {
+          if ('dedupFingerprint' in where)
+            return Promise.resolve(null)
+          if (where.rfcMessageId === '<init-1@safetybackpack.com>')
+            return Promise.resolve({ id: 'msg-init-1', threadId: 'thread-reassigned' } as MailMessageEntity)
+          return Promise.resolve(null)
+        },
+      )
+
+      // 模拟公海认领/改派：线程上仍为旧 owner（或 null），但商机已归属 new-owner-88
+      const staleThread = {
+        id: 'thread-reassigned',
+        siteId: 'site-sb',
+        accountId: 'acc-88',
+        contactId: 'con-88',
+        opportunityId: 'opp-88',
+        ownerId: 'old-owner-1',
+        subject: 'Public Pool Inquiry',
+        lastMessageAt: new Date('2026-12-25T08:00:00Z'),
+        messageCount: 1,
+      } as MailThreadEntity
+      ;(threadRepo.findOne as ReturnType<typeof jest.fn>).mockResolvedValue(staleThread)
+      ;(opportunityRepo.findOne as ReturnType<typeof jest.fn>).mockResolvedValue({
+        id: 'opp-88',
+        accountId: 'acc-88',
+        ownerId: 'new-owner-88',
+      })
+
+      const notificationService = {
+        dispatchNotification: jest.fn(() => Promise.resolve({ deduplicated: false })),
+      }
+
+      const dataSource = {
+        transaction: jest.fn((cb: (em: unknown) => Promise<unknown>) =>
+          cb({
+            findOne: jest.fn(() => Promise.resolve(null)),
+            existsBy: jest.fn(() => Promise.resolve(false)),
+            getRepository: (entity: unknown) => {
+              if (entity === MailMessageEntity)
+                return messageRepo
+              if (entity === MailThreadEntity)
+                return threadRepo
+              return createRepoMock()
+            },
+          }),
+        ),
+      }
+
+      const inboundService = new MailInboundService(
+        messageRepo as unknown as Repository<MailMessageEntity>,
+        threadRepo as unknown as Repository<MailThreadEntity>,
+        routeRuleRepo as unknown as Repository<MailRouteRuleEntity>,
+        createRepoMock<MailUnassignedQueueEntity>() as unknown as Repository<MailUnassignedQueueEntity>,
+        createRepoMock<MailAttachmentEntity>() as unknown as Repository<MailAttachmentEntity>,
+        createRepoMock<MailSuppressionListEntity>() as unknown as Repository<MailSuppressionListEntity>,
+        createRepoMock<CrmContactEntity>() as unknown as Repository<CrmContactEntity>,
+        dataSource as never,
+        { enqueue: jest.fn() } as unknown as OutboxService,
+        undefined,
+        undefined,
+        inquiryRepo as unknown as Repository<CrmInquiryEntity>,
+        activityLogRepo as unknown as Repository<CrmActivityLogEntity>,
+        todoRepo as unknown as Repository<CrmTodoEntity>,
+        notificationService as unknown as NotificationService,
+        undefined,
+        opportunityRepo as unknown as Repository<CrmOpportunityEntity>,
+      )
+
+      await inboundService.syncFolder({
+        mailbox,
+        folder: 'INBOX',
+        selfAddresses: ['sales@safetybackpack.com'],
+        messages: [
+          buildParsedMail({
+            uid: 401,
+            rfcMessageId: '<reply-reassigned@buyer.co>',
+            inReplyTo: '<init-1@safetybackpack.com>',
+            subject: 'Re: Public Pool Inquiry',
+          }),
+        ],
+      })
+
+      expect(staleThread.ownerId).toBe('new-owner-88')
+      expect(todoRepo.save).toHaveBeenCalledTimes(1)
+      expect(todoRepo.save.mock.calls[0][0].assigneeId).toBe('new-owner-88')
+      expect(notificationService.dispatchNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientUserId: 'new-owner-88',
+          bizId: 'opp-88',
+        }),
+      )
+    })
   })
 
   describe('附加端口契约：listThreadsByOpportunity / backfillThreadCrmContext / AI & Quote 端口注册表', () => {
@@ -725,8 +1020,6 @@ describe('Mail-CRM 单人与 AI 协同硬门禁及双向联动契约', () => {
         messageService,
         { getObject: jest.fn() } as unknown as StorageService,
         undefined,
-        undefined,
-        undefined,
         siteScopeService as unknown as SiteScopeService,
       )
 
@@ -750,10 +1043,91 @@ describe('Mail-CRM 单人与 AI 协同硬门禁及双向联动契约', () => {
       })
 
       expect(siteScopeService.assertSiteAccess).toHaveBeenCalledWith('owner-filled', 'site-1')
-      expect(assertThreadAccess).toHaveBeenCalledWith(thread, 'owner-filled')
+      expect(assertThreadAccess).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'th-1', siteId: 'site-1', ownerId: 'owner-filled' }),
+        'owner-filled',
+      )
       expect(threads).toHaveLength(1)
       expect(threads[0]?.messages).toHaveLength(1)
       expect(threads[0]?.messages[0]?.id).toBe('msg-src-1')
+    })
+
+    it('listThreadsByOpportunity 对无主线程同样执行 Fail-Closed 记录级校验，且拒绝泄露未归站 siteId=null 的跨站待归站邮件', async () => {
+      const threadRepo = createRepoMock<MailThreadEntity>()
+      const messageRepo = createRepoMock<MailMessageEntity>()
+      const senderIdentityRepo = createRepoMock<MailSenderIdentityEntity>()
+      const inquiryRepo = createRepoMock<CrmInquiryEntity>()
+
+      // 场景 A：ownerId=null 且 creator=null 的无主线程，SELF 权限销售访问时 assertThreadAccess 抛 403 必须拦截（不可走 else 放行）
+      const ownerlessThread = {
+        id: 'th-ownerless',
+        siteId: 'site-1',
+        accountId: null,
+        contactId: null,
+        opportunityId: 'opp-public',
+        ownerId: null,
+        creator: undefined,
+        subject: 'Unclaimed thread',
+        lastMessageAt: new Date('2026-12-25T12:00:00Z'),
+        messageCount: 1,
+      } as unknown as MailThreadEntity
+
+      ;(threadRepo.find as ReturnType<typeof jest.fn>).mockResolvedValue([ownerlessThread])
+
+      const assertThreadAccess = jest.fn(() => Promise.reject(new BusinessError('无权访问该记录')))
+      const crmPort = new MailCrmPortService(
+        messageRepo as unknown as Repository<MailMessageEntity>,
+        threadRepo as unknown as Repository<MailThreadEntity>,
+        senderIdentityRepo as unknown as Repository<MailSenderIdentityEntity>,
+        { assertThreadAccess } as unknown as MailMessageService,
+        { getObject: jest.fn() } as unknown as StorageService,
+        inquiryRepo as unknown as Repository<CrmInquiryEntity>,
+        { assertSiteAccess: jest.fn(() => Promise.resolve(undefined)) } as unknown as SiteScopeService,
+      )
+
+      const deniedResult = await crmPort.listThreadsByOpportunity({
+        siteId: 'site-1',
+        opportunityId: 'opp-public',
+        userId: 'self-scoped-user',
+      })
+      expect(assertThreadAccess).toHaveBeenCalledTimes(1)
+      expect(deniedResult).toEqual([])
+
+      // 场景 B：sourceMailMessageId 指向共用邮箱内 siteId=null 的待归站邮件（不属于当前站点询盘），严禁跨站泄露
+      ;(threadRepo.find as ReturnType<typeof jest.fn>).mockResolvedValue([])
+      ;(messageRepo.findOne as ReturnType<typeof jest.fn>).mockResolvedValue({
+        id: 'msg-unassigned-other-brand',
+        threadId: 'th-unassigned',
+        siteId: null,
+      })
+      ;(threadRepo.findOne as ReturnType<typeof jest.fn>).mockResolvedValue({
+        id: 'th-unassigned',
+        siteId: null,
+        ownerId: null,
+        opportunityId: null,
+        subject: 'Other brand confidential mail',
+        lastMessageAt: new Date('2026-12-25T12:05:00Z'),
+        messageCount: 1,
+      })
+      ;(inquiryRepo.findOne as ReturnType<typeof jest.fn>).mockResolvedValue(null)
+
+      const allowAllThreadAccess = jest.fn(() => Promise.resolve(undefined))
+      const crmPortAllow = new MailCrmPortService(
+        messageRepo as unknown as Repository<MailMessageEntity>,
+        threadRepo as unknown as Repository<MailThreadEntity>,
+        senderIdentityRepo as unknown as Repository<MailSenderIdentityEntity>,
+        { assertThreadAccess: allowAllThreadAccess } as unknown as MailMessageService,
+        { getObject: jest.fn() } as unknown as StorageService,
+        inquiryRepo as unknown as Repository<CrmInquiryEntity>,
+        { assertSiteAccess: jest.fn(() => Promise.resolve(undefined)) } as unknown as SiteScopeService,
+      )
+
+      const leakAttempt = await crmPortAllow.listThreadsByOpportunity({
+        siteId: 'site-1',
+        sourceMailMessageId: 'msg-unassigned-other-brand',
+        userId: 'admin-site-1',
+      })
+      expect(leakAttempt).toEqual([])
     })
 
     it('CrmAiTriagePortRegistry 与 CrmQuotePortRegistry 支持单次注册与安全委托', async () => {

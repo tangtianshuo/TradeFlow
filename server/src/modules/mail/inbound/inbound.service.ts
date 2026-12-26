@@ -22,6 +22,7 @@ import {
 import { CrmActivityLogEntity } from '../../crm/entities/crm-activity-log.entity'
 import { CrmContactEntity } from '../../crm/entities/crm-contact.entity'
 import { CrmInquiryEntity } from '../../crm/entities/crm-inquiry.entity'
+import { CrmOpportunityEntity } from '../../crm/entities/crm-opportunity.entity'
 import { CrmTodoEntity } from '../../crm/entities/crm-todo.entity'
 import type { UnifiedIntakeInput } from '../../crm/intake/intake.service'
 import { CrmIntakeService } from '../../crm/intake/intake.service'
@@ -109,6 +110,9 @@ export class MailInboundService {
     private readonly notificationService?: NotificationService,
     @Optional()
     private readonly crmRoutingService?: CrmRoutingService,
+    @Optional()
+    @InjectRepository(CrmOpportunityEntity)
+    private readonly opportunityRepo?: Repository<CrmOpportunityEntity>,
   ) {}
 
   /**
@@ -468,6 +472,19 @@ export class MailInboundService {
       const normalizedFrom = normalizeEmailAddress(parsed.fromAddress)
       const subjectText = parsed.subject?.trim() || thread.subject || '（无主题）'
       const occurredAt = parsed.sentOrReceivedAt ?? new Date()
+
+      const opportunity = this.opportunityRepo
+        ? await this.opportunityRepo.findOne({ where: { id: opportunityId } })
+        : null
+      const effectiveOwnerId = opportunity?.ownerId ?? thread.ownerId ?? null
+      const effectiveAccountId = opportunity?.accountId ?? thread.accountId ?? null
+
+      if (opportunity?.ownerId && opportunity.ownerId !== thread.ownerId) {
+        thread.ownerId = opportunity.ownerId
+        thread.accountId ??= opportunity.accountId
+        await this.threadRepo.save(thread)
+      }
+
       const latestInquiry = this.inquiryRepo
         ? await this.inquiryRepo.findOne({
             where: { opportunityId },
@@ -478,7 +495,7 @@ export class MailInboundService {
       if (this.activityLogRepo) {
         await this.activityLogRepo.save(
           this.activityLogRepo.create({
-            accountId: thread.accountId ?? null,
+            accountId: effectiveAccountId,
             opportunityId,
             inquiryId: latestInquiry?.id ?? null,
             actorId: null,
@@ -506,7 +523,7 @@ export class MailInboundService {
         dueAt = calcSlaDeadline(occurredAt, 240)
       }
 
-      if (this.todoRepo && thread.ownerId && effectiveSiteId) {
+      if (this.todoRepo && effectiveOwnerId && effectiveSiteId) {
         const existingTodo = await this.todoRepo.findOne({
           where: {
             opportunityId,
@@ -521,7 +538,7 @@ export class MailInboundService {
               siteId: effectiveSiteId,
               opportunityId,
               inquiryId: latestInquiry?.id ?? null,
-              assigneeId: thread.ownerId,
+              assigneeId: effectiveOwnerId,
               todoType: CRM_TODO_TYPE.FOLLOW_UP,
               title: `买家新邮件回复待跟进：${subjectText}`.slice(0, 200),
               dueAt,
@@ -532,9 +549,9 @@ export class MailInboundService {
         }
       }
 
-      if (this.notificationService && thread.ownerId) {
+      if (this.notificationService && effectiveOwnerId) {
         await this.notificationService.dispatchNotification({
-          recipientUserId: thread.ownerId,
+          recipientUserId: effectiveOwnerId,
           siteId: effectiveSiteId ?? null,
           eventType: 'BUYER_MAIL_REPLIED',
           bizType: NOTIFICATION_BIZ_TYPES.CRM_OPPORTUNITY,
