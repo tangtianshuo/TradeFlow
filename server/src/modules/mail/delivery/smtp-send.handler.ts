@@ -23,7 +23,7 @@ import { MailMailboxEntity } from '../entities/mail-mailbox.entity'
 import { MailMessageEntity } from '../entities/mail-message.entity'
 import { MailSenderIdentityEntity } from '../entities/mail-sender-identity.entity'
 import { MailThreadEntity } from '../entities/mail-thread.entity'
-import { MAIL_DELIVERY_STATUS } from '../mail.constants'
+import { MAIL_DELIVERY_STATUS, MAIL_MESSAGE_KIND } from '../mail.constants'
 import { MailMailboxService } from '../mailbox/mailbox.service'
 import { MailMessageService } from '../message/message.service'
 import {
@@ -163,8 +163,10 @@ export class MailSmtpSendHandler implements OutboxTaskHandler {
       }
       await saveDelivery(this.messageRepo, message, MAIL_DELIVERY_STATUS.UNKNOWN, acceptedAt)
 
-      // 回调 CRM 首复：出站成功即视为负责人已完成一次触达；失败只留证据不阻断发信主流程
-      if (!isLetter(message)) await this.notifyCrmFirstReply(message, acceptedAt)
+      // 回调 CRM 首复：出站成功即视为负责人已完成一次触达；自动回执跳过首复统计避免注水，失败只留证据不阻断发信主流程
+      if (!isLetter(message) && message.messageKind !== MAIL_MESSAGE_KIND.AUTO_REPLY) {
+        await this.notifyCrmFirstReply(message, acceptedAt)
+      }
 
       return {
         outcome: 'succeeded',

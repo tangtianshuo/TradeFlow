@@ -15,6 +15,7 @@ import { AiChatController } from './chat/chat.controller'
 import { AiChatService } from './chat/chat.service'
 import { AiCredentialController } from './credential/credential.controller'
 import { AiCredentialService } from './credential/credential.service'
+import { CrmAiTriagePortService } from './crm-ai-triage-port.service'
 import { AiApprovalEntity } from './entities/ai-approval.entity'
 import { AiConversationMemberEntity } from './entities/ai-conversation-member.entity'
 import { AiConversationEntity } from './entities/ai-conversation.entity'
@@ -50,8 +51,16 @@ import { AiWorkerService } from './worker/worker.service'
 import { OutboxTaskEntity } from '../../worker/entities/outbox-task.entity'
 import { CmsModule } from '../cms/cms.module'
 import { CmsSiteEntity } from '../cms/entities/cms-site.entity'
+import { CrmAiTriagePortRegistry } from '../crm/crm-ports.registry'
+import { CrmModule } from '../crm/crm.module'
+import { CrmAccountEntity } from '../crm/entities/crm-account.entity'
 import { CrmContactEntity } from '../crm/entities/crm-contact.entity'
+import { CrmInquiryAttachmentEntity } from '../crm/entities/crm-inquiry-attachment.entity'
+import { CrmInquiryItemEntity } from '../crm/entities/crm-inquiry-item.entity'
 import { CrmInquiryEntity } from '../crm/entities/crm-inquiry.entity'
+import { CrmOpportunityEntity } from '../crm/entities/crm-opportunity.entity'
+import { CrmSiteIntakePolicyEntity } from '../crm/entities/crm-site-intake-policy.entity'
+import { CrmTodoEntity } from '../crm/entities/crm-todo.entity'
 import { GrowthAiProviderEntity } from '../growth/entities/growth-ai-provider.entity'
 import { ProspectEvidence } from '../growth/prospect/prospect.entity'
 import { OrderSalesOrderEntity } from '../order/entities/order-sales-order.entity'
@@ -86,8 +95,14 @@ const AI_ENTITIES = [
   GrowthAiProviderEntity,
   ProspectEvidence,
   OrderSalesOrderEntity,
+  CrmAccountEntity,
   CrmContactEntity,
   CrmInquiryEntity,
+  CrmInquiryItemEntity,
+  CrmInquiryAttachmentEntity,
+  CrmOpportunityEntity,
+  CrmTodoEntity,
+  CrmSiteIntakePolicyEntity,
   PimProductEntity,
   PimSkuEntity,
   PimSiteProductEntity,
@@ -96,7 +111,7 @@ const AI_ENTITIES = [
 ]
 
 @Module({
-  imports: [NotificationModule, PimModule, CmsModule, TypeOrmModule.forFeature(AI_ENTITIES)],
+  imports: [NotificationModule, PimModule, CmsModule, CrmModule, TypeOrmModule.forFeature(AI_ENTITIES)],
   controllers: [
     AiWorkerController,
     AiTaskController,
@@ -127,14 +142,18 @@ const AI_ENTITIES = [
     RouterAgentService,
     AiStreamService,
     AiTaskDispatchHandler,
+    CrmAiTriagePortService,
   ],
   // Outbox 处理器由 WorkerModule 注入登记（见 worker.module.spec 的装配契约守护）
-  exports: [AiTaskDispatchHandler, AiTaskService],
+  exports: [AiTaskDispatchHandler, AiTaskService, CrmAiTriagePortService],
 })
 export class AiModule implements OnModuleInit {
   constructor(
+    private readonly crmAiTriagePortService: CrmAiTriagePortService,
     @Optional()
     private readonly permissionRegistry?: PermissionRegistry,
+    @Optional()
+    private readonly crmAiTriagePortRegistry?: CrmAiTriagePortRegistry,
   ) {}
 
   onModuleInit(): void {
@@ -143,6 +162,10 @@ export class AiModule implements OnModuleInit {
         module: AI_MODULE_NAME,
         points: AI_PERMISSIONS,
       })
+    }
+
+    if (this.crmAiTriagePortRegistry && !this.crmAiTriagePortRegistry.hasPort()) {
+      this.crmAiTriagePortRegistry.register(this.crmAiTriagePortService)
     }
   }
 }

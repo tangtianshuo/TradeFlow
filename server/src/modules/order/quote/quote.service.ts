@@ -4,7 +4,7 @@
  *
  * 描述: 多版本报价服务：草稿/版本派生、SKU 快照冻结、双语 PDF 生成、异常审批、正式发出与买家确认复核
  */
-import { Injectable, Inject, Logger } from '@nestjs/common'
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
 import { createHash, randomUUID } from 'node:crypto'
 import { In } from 'typeorm'
@@ -36,6 +36,7 @@ import { CrmMailPortRegistry } from '../../crm/crm-ports.registry'
 import { CrmAccountEntity } from '../../crm/entities/crm-account.entity'
 import { PimSkuVersionEntity } from '../../pim/entities/pim-sku-version.entity'
 import { SystemErrorCode } from '../../system/error-codes'
+import { PermissionService } from '../../system/permission.service'
 import { SiteScopeService } from '../../system/scope/site-scope.service'
 import { OrderBuyerConfirmationEntity } from '../entities/order-buyer-confirmation.entity'
 import { OrderQuoteApprovalEntity } from '../entities/order-quote-approval.entity'
@@ -70,6 +71,7 @@ import {
   toMoneyString,
   toNumber,
 } from '../order.utils'
+import { ORDER_PERMISSION_CODES } from '../permissions'
 
 @Injectable()
 export class OrderQuoteService {
@@ -97,6 +99,8 @@ export class OrderQuoteService {
     private readonly outboxService: OutboxService,
     @Inject(STORAGE_SERVICE)
     private readonly storageService: StorageService,
+    @Optional()
+    private readonly permissionService?: PermissionService,
   ) {}
 
   /** 分页检索多版本报价（受站点与团队/个人数据范围约束） */
@@ -470,8 +474,65 @@ export class OrderQuoteService {
 
   /** 正式发送报价：OFFLINE 补录即时冻结；MAIL 通道入队异步投递，SMTP 明确接受后方可冻结版本 */
   async send(id: string, dto: QuoteSendDto, userId: string): Promise<void> {
-    const quote = await this.getExists(id)
+    let quote = await this.getExists(id)
     await this.assertRecordAccess(userId, quote)
+
+    const marginRate = quote.estimatedMarginRate != null ? toNumber(quote.estimatedMarginRate) : null
+    if (
+      dto.autoApproveIfPermitted === true
+      && quote.status === ORDER_QUOTE_STATUS.DRAFT
+      && !quote.mailMessageId
+      && requiresQuoteApproval(marginRate)
+    ) {
+      const codes = this.permissionService
+        ? await this.permissionService.getUserPermissionCodes(userId)
+        : []
+      if (codes.includes(ORDER_PERMISSION_CODES.QUOTE_APPROVE)) {
+        if (dto.channel === 'MAIL') {
+          if (!this.mailPortRegistry.hasPort()) {
+            throw businessError(OrderErrorCode.QUOTE_SEND_CHANNEL_UNAVAILABLE.message, {
+              code: OrderErrorCode.QUOTE_SEND_CHANNEL_UNAVAILABLE,
+            })
+          }
+          if (!dto.recipientEmail) {
+            throw businessError('邮件通道发送必须指定买家收件邮箱', {
+              code: OrderErrorCode.QUOTE_SEND_CHANNEL_UNAVAILABLE,
+            })
+          }
+        }
+        let autoApproved = false
+        quote = await this.dataSource.transaction(async (manager) => {
+          const current = await this.lockVersion(manager, quote)
+          const lockedMarginRate = current.estimatedMarginRate != null ? toNumber(current.estimatedMarginRate) : null
+          if (
+            current.status !== ORDER_QUOTE_STATUS.DRAFT
+            || Boolean(current.mailMessageId)
+            || !requiresQuoteApproval(lockedMarginRate)
+          ) {
+            return current
+          }
+          const txApprovalRepo = manager.getRepository(OrderQuoteApprovalEntity)
+          const now = new Date()
+          await txApprovalRepo.save(
+            txApprovalRepo.create({
+              quoteId: current.id,
+              triggerReason: '单人模式发送报价自动提审',
+              approverId: userId,
+              status: ORDER_QUOTE_APPROVAL_STATUS.APPROVED,
+              comment: '单人持审批权限合并自审通过',
+              decidedAt: now,
+              creator: userId,
+              updater: userId,
+            }),
+          )
+          current.status = ORDER_QUOTE_STATUS.READY_TO_SEND
+          autoApproved = true
+          return manager.getRepository(OrderQuoteEntity).save(current)
+        })
+        if (autoApproved)
+          this.logger.log(`报价 ${quote.quoteGroupNo} v${quote.versionNo} 单人持审批权限合并自审通过（${userId}）`)
+      }
+    }
 
     this.assertSendable(quote)
     await this.dispatch(quote, dto, userId)
@@ -530,6 +591,7 @@ export class OrderQuoteService {
           recipientEmail: dto.recipientEmail,
           senderIdentityId: dto.senderIdentityId ?? null,
           subject: dto.subject?.trim() ?? null,
+          bodyHtml: dto.bodyHtml?.trim() ? dto.bodyHtml : null,
           actorId: userId,
         } satisfies QuoteMailSendPayload,
       })

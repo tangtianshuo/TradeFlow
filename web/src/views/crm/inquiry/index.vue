@@ -172,7 +172,7 @@
       />
     </el-card>
 
-    <InquiryDetailDrawer ref="detailDrawerRef" />
+    <InquiryDetailDrawer ref="detailDrawerRef" :sites="sites" @updated="loadTable" />
     <InquiryManualDialog ref="manualDialogRef" :sites="sites" @saved="loadTable" />
     <InquiryReassignDialog ref="reassignDialogRef" :users="users" @saved="loadTable" />
     <InquiryValidityDialog ref="validityDialogRef" @saved="loadTable" />
@@ -182,7 +182,7 @@
 
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import type { CmsSiteVO } from '@/api/cms/site'
@@ -256,13 +256,38 @@ const reassignDialogRef = ref<InstanceType<typeof InquiryReassignDialog>>()
 const validityDialogRef = ref<InstanceType<typeof InquiryValidityDialog>>()
 const matchReviewDialogRef = ref<InstanceType<typeof MatchReviewDialog>>()
 
-onMounted(() => {
-  loadOptions()
-  loadTable()
-  const inquiryId = typeof route.query.inquiryId === 'string' ? route.query.inquiryId : ''
+async function openDeepLinkedInquiry(): Promise<void> {
+  const inquiryId = typeof route.query.inquiryId === 'string' ? route.query.inquiryId.trim() : ''
   if (inquiryId) {
-    detailDrawerRef.value?.open(inquiryId)
+    await detailDrawerRef.value?.open(inquiryId)
+    return
   }
+  const opportunityId = typeof route.query.opportunityId === 'string' ? route.query.opportunityId.trim() : ''
+  if (!opportunityId) {
+    return
+  }
+  const matchedInCurrent = tableData.value.find(item => item.opportunityId === opportunityId)
+  if (matchedInCurrent) {
+    await detailDrawerRef.value?.open(matchedInCurrent.id)
+    return
+  }
+  const page = await getInquiryPageApi({ pageNo: 1, pageSize: 100 }).catch(() => ({ list: [], total: 0 }))
+  const matched = page.list.find(item => item.opportunityId === opportunityId)
+  if (matched) {
+    await detailDrawerRef.value?.open(matched.id)
+  }
+}
+
+watch(
+  () => [route.query.inquiryId, route.query.opportunityId],
+  () => {
+    void openDeepLinkedInquiry()
+  },
+)
+
+onMounted(async () => {
+  await Promise.all([loadOptions(), loadTable()])
+  await openDeepLinkedInquiry()
 })
 
 async function loadOptions(): Promise<void> {

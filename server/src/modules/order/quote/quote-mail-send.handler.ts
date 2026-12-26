@@ -4,13 +4,15 @@
  *
  * 描述: 报价邮件发送 Outbox 处理器（order.quote.mail_send）：经品牌邮箱投递报价 PDF，SMTP 接受后冻结版本并回写发送证据
  */
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable, Logger, Optional } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import type { Repository } from 'typeorm'
 
 import type { OutboxTaskEntity } from '../../../worker/entities/outbox-task.entity'
 import type { OutboxTaskHandler, OutboxTaskOutcome } from '../../../worker/worker-handler.registry'
 import { CrmMailPortRegistry } from '../../crm/crm-ports.registry'
+import { CrmOpportunityEntity } from '../../crm/entities/crm-opportunity.entity'
+import { sanitizeMailHtml } from '../../mail/mail.utils'
 import { OrderQuoteEntity } from '../entities/order-quote.entity'
 import { ORDER_QUOTE_STATUS } from '../order.constants'
 import { requiresQuoteApproval } from '../order.utils'
@@ -21,6 +23,7 @@ export interface QuoteMailSendPayload {
   recipientEmail: string
   senderIdentityId?: string | null
   subject?: string | null
+  bodyHtml?: string | null
   actorId?: string | null
 }
 
@@ -33,6 +36,9 @@ export class OrderQuoteMailSendHandler implements OutboxTaskHandler {
     @InjectRepository(OrderQuoteEntity)
     private readonly quoteRepo: Repository<OrderQuoteEntity>,
     private readonly mailPortRegistry: CrmMailPortRegistry,
+    @Optional()
+    @InjectRepository(CrmOpportunityEntity)
+    private readonly oppRepo?: Repository<CrmOpportunityEntity>,
   ) {}
 
   async handle(task: OutboxTaskEntity): Promise<OutboxTaskOutcome> {
@@ -66,18 +72,29 @@ export class OrderQuoteMailSendHandler implements OutboxTaskHandler {
         || (quote.status === ORDER_QUOTE_STATUS.DRAFT && !requiresQuoteApproval(quote.estimatedMarginRate == null ? null : Number(quote.estimatedMarginRate))))) {
         return { outcome: 'succeeded', result: { skipped: true, reason: '附件或审批状态已变化，请重新提交' } }
       }
+
+      const opp = this.oppRepo && quote.opportunityId
+        ? await this.oppRepo.findOne({ where: { id: quote.opportunityId } })
+        : null
+      const customBodyHtml = sanitizeMailHtml(payload.bodyHtml)
+      const trimmedSubject = payload.subject?.trim()
+
       const result = await port.enqueueOneToOneMail({
         // 关联标识：报价域借用该字段留痕来源（origin: CRM）
         recommendationTaskId: `quote:${quote.id}:v${quote.versionNo}`,
         siteId: quote.siteId,
-        accountId: quote.accountId ?? quote.id,
-        contactId: null,
+        accountId: quote.accountId ?? opp?.accountId ?? quote.id,
+        contactId: opp?.primaryContactId ?? null,
+        ...(quote.opportunityId ? { opportunityId: quote.opportunityId } : {}),
         toEmail: recipientEmail,
         senderIdentityId: payload.senderIdentityId ?? null,
-        subject: payload.subject?.trim() ?? this.buildSubject(quote),
-        bodyHtml: this.buildBodyHtml(quote, recipientEmail),
+        subject: trimmedSubject && trimmedSubject.length > 0 ? trimmedSubject : this.buildSubject(quote),
+        bodyHtml: customBodyHtml && customBodyHtml.length > 0
+          ? customBodyHtml
+          : this.buildBodyHtml(quote, recipientEmail),
         ownerId: quote.ownerId ?? quote.creator ?? payload.actorId ?? quote.accountId ?? quote.id,
         attachmentStorageKey: quote.pdfStorageKey,
+        ...(quote.pdfSha256 ? { attachmentSha256: quote.pdfSha256 } : {}),
         attachmentFileName: `Quotation-${quote.quoteGroupNo}-v${quote.versionNo}.pdf`,
       }, manager)
 

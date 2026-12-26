@@ -7,7 +7,7 @@
 import { Column, Entity, Index } from 'typeorm'
 
 import { BaseEntity } from '../../../common/orm/base.entity'
-import { CRM_ACCOUNT_STATUS } from '../crm.constants'
+import { CRM_ACCOUNT_STATUS, CRM_CUSTOMER_TIER } from '../crm.constants'
 
 @Entity('crm_account')
 @Index('uk_crm_account_no', ['accountNo'], { unique: true, where: 'deleted_at IS NULL' })
@@ -49,4 +49,20 @@ export class CrmAccountEntity extends BaseEntity {
   /** 被合并后的目标客户 ID */
   @Column({ type: 'uuid', nullable: true })
   mergedIntoId: string | null
+
+  /** 客户分层等级：0=未分级，1=A 级重点，2=B 级潜力，3=C 级常规，4=D 级观察 */
+  @Column({ type: 'smallint', default: CRM_CUSTOMER_TIER.UNRATED })
+  customerTier: number
+
+  /** 客户标签数组 */
+  @Column({ type: 'jsonb', default: () => '\'[]\'::jsonb' })
+  tags: string[]
+
+  /** 客户所属行业或业务类型 */
+  @Column({ type: 'varchar', length: 120, nullable: true })
+  industry: string | null
+
+  /** AI 背调沉淀的买家企业画像摘要 */
+  @Column({ type: 'text', nullable: true })
+  aiProfileSummary: string | null
 }

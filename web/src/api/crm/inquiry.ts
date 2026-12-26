@@ -226,6 +226,66 @@ export interface CrmInquiryAttachmentVO {
   scanStatus: CrmAttachmentScanStatus
 }
 
+export interface CrmInquiryCustomizationMeta {
+  customizationType?: 'oem' | 'odm' | 'undecided'
+  estimatedQuantity?: number
+  targetMarket?: string
+  customNotes?: string
+}
+
+export interface CrmAiTriageSnapshot {
+  analyzedAt: string
+  spamRisk: 'LOW' | 'MEDIUM' | 'HIGH'
+  intentScore: number
+  suggestedValidity: number
+  validityReason: string
+  suggestedTier: number
+  suggestedTags: string[]
+  suggestedIndustry?: string
+  buyerProfileSummary: string
+  keyQuestions?: string[]
+  draftReplySubject: string
+  draftReplyBodyHtml: string
+  draftQuoteId?: string
+  draftQuoteGroupNo?: string
+}
+
+export interface CrmInquiryAccountSummaryVO {
+  id: string
+  accountNo: string
+  companyName: string
+  customerTier: number
+  tags: string[]
+  industry: string | null
+  aiProfileSummary: string | null
+}
+
+export interface CrmOpportunityMailMessageVO {
+  id: string
+  direction: number
+  messageKind: number
+  fromAddress: string
+  toAddresses: string[]
+  subject: string
+  bodyText: string | null
+  bodyHtmlSanitized: string | null
+  deliveryStatus: number
+  sentOrReceivedAt: number | string
+}
+
+export interface CrmOpportunityMailThreadVO {
+  id: string
+  siteId: string | null
+  accountId: string | null
+  contactId: string | null
+  opportunityId: string | null
+  ownerId: string | null
+  subject: string
+  lastMessageAt: number | string
+  messageCount: number
+  messages: CrmOpportunityMailMessageVO[]
+}
+
 export interface CrmInquiryVO {
   id: string
   inquiryNo: string
@@ -246,6 +306,7 @@ export interface CrmInquiryVO {
   validityStatus: CrmInquiryValidityStatus
   invalidReason: string | null
   locale: string
+  countryCode?: string | null
   messageBody: string | null
   sourceSnapshot: Record<string, unknown>
   sourceMailMessageId: string | null
@@ -253,9 +314,17 @@ export interface CrmInquiryVO {
   firstReplyDeadlineAt: number | null
   acceptedAt: number | null
   receivedAt: number
+  customizationMeta?: CrmInquiryCustomizationMeta | null
+  aiTriageStatus?: number
+  aiTriageTaskId?: string | null
+  aiTriageSnapshot?: CrmAiTriageSnapshot | null
+  accountSummary?: CrmInquiryAccountSummaryVO | null
+  mailThreads?: CrmOpportunityMailThreadVO[]
+  quotes?: Record<string, unknown>[]
   items?: CrmInquiryItemVO[]
   attachments?: CrmInquiryAttachmentVO[]
   matchReviewId?: string | null
+  crossSiteNotice?: string | null
   crossSiteConflictNotice?: string | null
   createTime: number
 }
@@ -403,6 +472,104 @@ export async function resolveMatchReviewApi(
   payload: CrmMatchReviewResolveData,
 ): Promise<void> {
   await http.post<null>(`/crm/match-reviews/${id}/resolve`, payload)
+}
+
+export interface CrmInquiryTriggerAiTriageData {
+  workerId?: string
+}
+
+export interface CrmInquiryTriggerAiTriageResultVO {
+  inquiryId: string
+  aiTriageStatus: number
+  aiTriageTaskId: string
+}
+
+export interface CrmInquiryAdoptAiTriageData {
+  companyName?: string
+  adoptProfile?: boolean
+  customerTier?: number
+  tags?: string[]
+  industry?: string
+  aiProfileSummary?: string
+  adoptValidity?: boolean
+  validityStatus?: number
+  invalidReason?: string
+}
+
+export interface CrmInquiryReplyMailData {
+  subject: string
+  bodyHtml: string
+  senderIdentityId?: string
+  attachQuoteId?: string
+}
+
+export interface CrmInquiryReplyMailResultVO {
+  mailMessageId?: string
+  quoteSent?: boolean
+  opportunityStage: number
+}
+
+export interface CrmInquiryEnsureAccountData {
+  preferredCompanyName?: string
+}
+
+export interface CrmInquiryEnsureAccountResultVO {
+  accountId: string
+  contactId: string
+  opportunityId: string
+}
+
+/** 手动触发或重跑单条询盘的 AI 预审任务 */
+export async function triggerInquiryAiTriageApi(
+  id: string,
+  payload: CrmInquiryTriggerAiTriageData = {},
+): Promise<CrmInquiryTriggerAiTriageResultVO> {
+  const { data } = await http.post<CrmInquiryTriggerAiTriageResultVO>(
+    `/crm/inquiries/${id}/trigger-ai-triage`,
+    payload,
+  )
+  return data!
+}
+
+/** 一键采纳 AI 建议的客户画像/标签或询盘有效性 */
+export async function adoptInquiryAiTriageApi(
+  id: string,
+  payload: CrmInquiryAdoptAiTriageData,
+): Promise<CrmInquiryVO> {
+  const { data } = await http.post<CrmInquiryVO>(`/crm/inquiries/${id}/adopt-ai-triage`, payload)
+  return data!
+}
+
+/** 基于询盘商品快照一键生成或复用商机报价草稿 */
+export async function createQuoteDraftFromInquiryApi<T = Record<string, unknown>>(
+  id: string,
+): Promise<T> {
+  const { data } = await http.post<T>(`/crm/inquiries/${id}/quote-draft`)
+  return data!
+}
+
+/** 在询盘指挥抽屉以站点品牌邮箱直接发送回复（支持合并发报价） */
+export async function replyInquiryMailApi(
+  id: string,
+  payload: CrmInquiryReplyMailData,
+): Promise<CrmInquiryReplyMailResultVO> {
+  const { data } = await http.post<CrmInquiryReplyMailResultVO>(
+    `/crm/inquiries/${id}/reply-mail`,
+    payload,
+  )
+  return data!
+}
+
+/** 为公共邮箱或历史导入询盘显式补建客户档案、联系人与商机 */
+export async function ensureInquiryAccountApi(
+  id: string,
+  payload: CrmInquiryEnsureAccountData = {},
+): Promise<CrmInquiryEnsureAccountResultVO> {
+  const { data } = await http.post<CrmInquiryEnsureAccountResultVO>(
+    `/crm/inquiries/${id}/ensure-account`,
+    payload,
+  )
+  return data!
 }
 
 /** 携带鉴权头流式下载私有询盘附件 */

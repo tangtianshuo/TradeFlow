@@ -123,6 +123,11 @@ const TOOL_LABELS: Record<string, string> = {
   lookup_customers: '查询客户联系人',
   lookup_inquiries: '查询询盘记录',
   lookup_prospects: '检索潜客线索证据',
+  get_inquiry_full_context: '读取询盘全景上下文与 PIM 规格',
+  research_buyer_company: '执行买家企业与公开官网背调',
+  save_inquiry_ai_triage: '保存询盘 AI 分诊与首复邮件草稿',
+  create_quote_draft_from_inquiry: '基于询盘预建报价单草稿',
+  list_pending_crm_followups: '巡检待首复询盘与跟进待办',
   inspect_ai_blueprint_catalog: '盘点平台能力目录与员工技能库',
   upsert_ai_skill_package: '创建或更新 AI 技能包',
   provision_ai_worker: '铸造新 AI 员工并装载专属技能',
@@ -540,6 +545,35 @@ export function summarizeToolResult(
   if (toolName === 'lookup_prospects') {
     const ev = Array.isArray(output.evidence) ? output.evidence : []
     return clamp(`命中 ${ev.length} 条潜客线索`)
+  }
+
+  if (toolName === 'get_inquiry_full_context') {
+    const inq = asObj(output.inquiry)
+    return clamp(inq ? `已加载询盘 ${asStr(inq.inquiryNo)} 全景上下文` : '未找到指定询盘')
+  }
+
+  if (toolName === 'research_buyer_company') {
+    const dom = asStr(output.domain)
+    const web = asObj(output.websiteResearch)
+    return clamp(
+      web?.fetched === true
+        ? `已完成域名 ${dom} 背调并提取官网摘要`
+        : `已完成买家背调（${asStr(web?.skippedReason) || dom || '站内检索'}）`,
+    )
+  }
+
+  if (toolName === 'save_inquiry_ai_triage') {
+    return clamp(`已写入询盘 ${asStr(output.inquiryNo)} AI 预审与回复草稿`)
+  }
+
+  if (toolName === 'create_quote_draft_from_inquiry') {
+    return clamp(`已预建草稿报价单 ${asStr(output.draftQuoteGroupNo) || asStr(output.draftQuoteId)}`)
+  }
+
+  if (toolName === 'list_pending_crm_followups') {
+    const first = Array.isArray(output.pendingFirstReplies) ? output.pendingFirstReplies.length : 0
+    const todos = Array.isArray(output.pendingTodos) ? output.pendingTodos.length : 0
+    return clamp(`巡检完成（${first} 条待首复 · ${todos} 项待办）`)
   }
 
   if (toolName === 'inspect_ai_blueprint_catalog') {

@@ -100,7 +100,7 @@ export class CrmSlaCheckHandler implements OutboxTaskHandler {
             summary: overdue
               ? '询盘已超过接单 SLA 时限，请立即处理或由主管改派。'
               : '询盘即将到达接单 SLA 截止时间，请及时认领处理。',
-            deepLinkPath: `/crm/inquiries/${inquiry.id}`,
+            deepLinkPath: `/crm/inquiry?inquiryId=${inquiry.id}`,
             dueAt: inquiry.acceptDeadlineAt,
             bucket: `${bucket}:${overdue ? 'overdue' : 'warn'}`,
           })
@@ -151,7 +151,7 @@ export class CrmSlaCheckHandler implements OutboxTaskHandler {
           bizId: opp.id,
           title: `【首复 SLA 超时】商机 ${opp.oppNo}`,
           summary: `关联询盘 ${inquiry.inquiryNo} 尚未记录可核实人工首复，请尽快通过品牌邮箱回复买家。`,
-          deepLinkPath: `/crm/opportunities/${opp.id}`,
+          deepLinkPath: `/crm/inquiry?inquiryId=${inquiry.id}`,
           dueAt: inquiry.firstReplyDeadlineAt,
           bucket: `${bucket}:reply-overdue`,
         })
@@ -267,7 +267,7 @@ export class CrmSlaCheckHandler implements OutboxTaskHandler {
         bizId: inquiry.id,
         title: `【超时改派】询盘 ${inquiry.inquiryNo}`,
         summary: '原负责人接单超时，系统已自动改派给您，请及时认领。',
-        deepLinkPath: `/crm/inquiries/${inquiry.id}`,
+        deepLinkPath: `/crm/inquiry?inquiryId=${inquiry.id}`,
         dueAt: null,
         bucket: `${bucket}:auto-reassign`,
       })

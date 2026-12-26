@@ -14,6 +14,38 @@ export const CRM_ACCOUNT_STATUS = {
 
 export type CrmAccountStatus = (typeof CRM_ACCOUNT_STATUS)[keyof typeof CRM_ACCOUNT_STATUS]
 
+/** 客户分层等级：0=未分级，1=A 级重点，2=B 级潜力，3=C 级常规，4=D 级观察/低意向 */
+export const CRM_CUSTOMER_TIER = {
+  UNRATED: 0,
+  A: 1,
+  B: 2,
+  C: 3,
+  D: 4,
+} as const
+
+export type CrmCustomerTier = (typeof CRM_CUSTOMER_TIER)[keyof typeof CRM_CUSTOMER_TIER]
+
+/** 询盘 AI 预审分诊状态：0=未触发，1=分析中，2=已就绪，3=分析失败 */
+export const CRM_AI_TRIAGE_STATUS = {
+  IDLE: 0,
+  RUNNING: 1,
+  READY: 2,
+  FAILED: 3,
+} as const
+
+export type CrmAiTriageStatus = (typeof CRM_AI_TRIAGE_STATUS)[keyof typeof CRM_AI_TRIAGE_STATUS]
+
+/** 人工跟进记录渠道 */
+export const CRM_FOLLOW_UP_CHANNEL = {
+  WHATSAPP: 'WHATSAPP',
+  PHONE: 'PHONE',
+  EXTERNAL_MAIL: 'EXTERNAL_MAIL',
+  MEETING: 'MEETING',
+  NOTE: 'NOTE',
+} as const
+
+export type CrmFollowUpChannel = (typeof CRM_FOLLOW_UP_CHANNEL)[keyof typeof CRM_FOLLOW_UP_CHANNEL]
+
 /** 联系人身份渠道类型：1=EMAIL，2=WHATSAPP，3=PHONE，4=SOCIAL */
 export const CRM_IDENTITY_TYPE = {
   EMAIL: 1,
@@ -226,6 +258,12 @@ export const CRM_REC_ATTRIBUTION_WINDOW_DAYS = 90
 /** 单附件最大体积：10 MB */
 export const CRM_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
 
+/** 公开表单单附件大小上限：5 MiB */
+export const CRM_ATTACHMENT_SINGLE_MAX_BYTES = 5 * 1024 * 1024
+
+/** 公开表单单次提交原始附件合计上限：6.5 MiB（Base64 后兼容边缘 10m / 主服 15mb 限制） */
+export const CRM_ATTACHMENT_TOTAL_MAX_BYTES = 6_815_744
+
 /** 常见免费/公共邮箱域名（不作为企业唯一域名归并依据） */
 export const PUBLIC_EMAIL_DOMAINS = new Set<string>([
   'gmail.com',
@@ -296,3 +334,34 @@ export interface AfterSalesSkuSummaryItem {
   quantity: number
   unit?: string
 }
+
+export interface CrmInquiryCustomizationMeta {
+  customizationType?: 'oem' | 'odm' | 'undecided'
+  estimatedQuantity?: number
+  targetMarket?: string
+  customNotes?: string
+}
+
+export interface CrmAiTriageSnapshot {
+  analyzedAt: string
+  spamRisk: 'LOW' | 'MEDIUM' | 'HIGH'
+  intentScore: number
+  suggestedValidity: number
+  validityReason: string
+  suggestedTier: number
+  suggestedTags: string[]
+  suggestedIndustry?: string
+  buyerProfileSummary: string
+  keyQuestions?: string[]
+  draftReplySubject: string
+  draftReplyBodyHtml: string
+  draftQuoteId?: string
+  draftQuoteGroupNo?: string
+}
+
+export interface CrmAutoReceiptLocaleTemplate {
+  subject: string
+  bodyHtml: string
+}
+
+export type CrmAutoReceiptTemplateI18n = Record<string, CrmAutoReceiptLocaleTemplate>

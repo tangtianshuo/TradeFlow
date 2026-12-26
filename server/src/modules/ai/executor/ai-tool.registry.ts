@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto'
 import type { Repository } from 'typeorm'
 
 import { AI_ARCHITECT_TOOL_PERMISSIONS, buildAiArchitectTools } from './ai-architect.tools'
+import { buildCrmSalesTools, CRM_SALES_TOOL_PERMISSIONS } from './crm-sales.tools'
 import type { ToolSpec } from './deepseek.client'
 import { buildOpsPimCmsTools, OPS_PIM_CMS_TOOL_PERMISSIONS } from './ops-pim-cms.tools'
 import { AiSandboxClient } from './sandbox/sandbox.client'
@@ -20,9 +21,15 @@ import { CmsSiteCategoryService } from '../../cms/category/site-category.service
 import { CmsSiteEntity } from '../../cms/entities/cms-site.entity'
 import { CmsPublishService } from '../../cms/publish/publish.service'
 import { CmsSiteService } from '../../cms/site/site.service'
+import { CrmMailPortRegistry, CrmQuotePortRegistry } from '../../crm/crm-ports.registry'
 import { CrmAccountEntity } from '../../crm/entities/crm-account.entity'
 import { CrmContactEntity } from '../../crm/entities/crm-contact.entity'
+import { CrmInquiryAttachmentEntity } from '../../crm/entities/crm-inquiry-attachment.entity'
+import { CrmInquiryItemEntity } from '../../crm/entities/crm-inquiry-item.entity'
 import { CrmInquiryEntity } from '../../crm/entities/crm-inquiry.entity'
+import { CrmOpportunityEntity } from '../../crm/entities/crm-opportunity.entity'
+import { CrmSiteIntakePolicyEntity } from '../../crm/entities/crm-site-intake-policy.entity'
+import { CrmTodoEntity } from '../../crm/entities/crm-todo.entity'
 import { CRM_PERMISSION_CODES } from '../../crm/permissions'
 import { GrowthAiProviderEntity } from '../../growth/entities/growth-ai-provider.entity'
 import { GROWTH_PERMISSION_CODES } from '../../growth/permissions'
@@ -87,6 +94,7 @@ export const TOOL_PERMISSION_MAP: Record<string, string> = {
   search_products: PIM_PERMISSION_CODES.PRODUCT_QUERY,
   ...OPS_PIM_CMS_TOOL_PERMISSIONS,
   ...AI_ARCHITECT_TOOL_PERMISSIONS,
+  ...CRM_SALES_TOOL_PERMISSIONS,
 }
 
 const QUERY_LIMIT = 10
@@ -151,6 +159,28 @@ export class AiToolRegistry {
     private readonly providerRepository?: Repository<GrowthAiProviderEntity>,
     @Optional()
     private readonly permissionService?: PermissionService,
+    @Optional()
+    @InjectRepository(CrmAccountEntity)
+    private readonly accountRepository?: Repository<CrmAccountEntity>,
+    @Optional()
+    @InjectRepository(CrmOpportunityEntity)
+    private readonly opportunityRepository?: Repository<CrmOpportunityEntity>,
+    @Optional()
+    @InjectRepository(CrmInquiryItemEntity)
+    private readonly inquiryItemRepository?: Repository<CrmInquiryItemEntity>,
+    @Optional()
+    @InjectRepository(CrmInquiryAttachmentEntity)
+    private readonly inquiryAttachmentRepository?: Repository<CrmInquiryAttachmentEntity>,
+    @Optional()
+    @InjectRepository(CrmTodoEntity)
+    private readonly todoRepository?: Repository<CrmTodoEntity>,
+    @Optional()
+    @InjectRepository(CrmSiteIntakePolicyEntity)
+    private readonly intakePolicyRepository?: Repository<CrmSiteIntakePolicyEntity>,
+    @Optional()
+    private readonly crmMailPortRegistry?: CrmMailPortRegistry,
+    @Optional()
+    private readonly crmQuotePortRegistry?: CrmQuotePortRegistry,
   ) {}
 
   /** 声明与执行分别校验，防止模型返回未声明工具或调用期间撤权。 */
@@ -406,6 +436,22 @@ export class AiToolRegistry {
         permissionService: this.permissionService,
         getCatalog: () => this.listBusinessToolCatalog(),
         toolPermissionMap: TOOL_PERMISSION_MAP,
+      }),
+      ...buildCrmSalesTools({
+        inquiryRepository: this.inquiryRepository,
+        inquiryItemRepository: this.inquiryItemRepository,
+        inquiryAttachmentRepository: this.inquiryAttachmentRepository,
+        accountRepository: this.accountRepository,
+        contactRepository: this.contactRepository,
+        opportunityRepository: this.opportunityRepository,
+        todoRepository: this.todoRepository,
+        intakePolicyRepository: this.intakePolicyRepository,
+        productRepository: this.productRepository,
+        skuRepository: this.skuRepository,
+        siteRepository: this.siteRepository,
+        scopeService: this.scopeService,
+        mailPortRegistry: this.crmMailPortRegistry,
+        quotePortRegistry: this.crmQuotePortRegistry,
       }),
       {
         spec: {

@@ -8,6 +8,24 @@
   <div class="page-container">
     <el-card>
       <el-tabs v-model="activeTab" @tab-change="handleTabChange">
+        <el-tab-pane label="单人 + AI 投产配置与联检" name="soloAi">
+          <el-form class="search-bar" inline @submit.prevent>
+            <el-form-item>
+              <el-button type="primary" :loading="intakeLoading" @click="loadIntakePolicies">
+                刷新联检状态
+              </el-button>
+              <el-button
+                v-hasPermi="'crm:routing:manage'"
+                type="success"
+                :loading="bootstrappingAi"
+                @click="handleBootstrapAiWorker"
+              >
+                一键初始化 AI 外贸跟单专员
+              </el-button>
+            </el-form-item>
+          </el-form>
+        </el-tab-pane>
+
         <el-tab-pane label="分单规则配置" name="routing">
           <el-form class="search-bar" inline @submit.prevent>
             <el-form-item>
@@ -65,7 +83,157 @@
       </el-tabs>
     </el-card>
 
-    <el-card v-if="activeTab === 'routing'" class="table-card">
+    <div v-if="activeTab === 'soloAi'" v-loading="intakeLoading" class="solo-ai-grid">
+      <el-empty v-if="!intakePolicies.length && !intakeLoading" description="暂无可配置的独立站" />
+      <el-card v-for="policy in intakePolicies" :key="policy.siteId" class="site-policy-card">
+        <template #header>
+          <div class="site-card-head">
+            <div class="site-title-group">
+              <span class="site-name">{{ policy.siteName }}</span>
+              <el-tag size="small" type="info">
+                {{ policy.siteCode }}
+              </el-tag>
+              <el-tag :type="policy.readiness.allReady ? 'success' : 'warning'" size="small">
+                {{ policy.readiness.allReady ? '四维投产就绪' : '存在待配置项' }}
+              </el-tag>
+            </div>
+            <el-button
+              v-hasPermi="'crm:routing:manage'"
+              type="primary"
+              size="small"
+              :loading="savingSitePolicyId === policy.siteId"
+              @click="handleSaveSitePolicy(policy)"
+            >
+              保存该站策略
+            </el-button>
+          </div>
+        </template>
+
+        <!-- 四维投产就绪度联检灯 -->
+        <div class="pillar-grid">
+          <div class="pillar-item">
+            <div class="pillar-head">
+              <span class="pillar-name">① 站点与表单发布</span>
+              <el-tag :type="getPillarTagType(policy.readiness.pillars.site.status)" size="small">
+                {{ getPillarStatusLabel(policy.readiness.pillars.site.status) }}
+              </el-tag>
+            </div>
+            <div class="pillar-msg">
+              {{ policy.readiness.pillars.site.message }}
+            </div>
+          </div>
+
+          <div class="pillar-item">
+            <div class="pillar-head">
+              <span class="pillar-name">② 单人直通负责人</span>
+              <el-tag :type="getPillarTagType(policy.readiness.pillars.directOwner.status)" size="small">
+                {{ getPillarStatusLabel(policy.readiness.pillars.directOwner.status) }}
+              </el-tag>
+            </div>
+            <div class="pillar-msg">
+              {{ policy.readiness.pillars.directOwner.message }}
+            </div>
+          </div>
+
+          <div class="pillar-item">
+            <div class="pillar-head">
+              <span class="pillar-name">③ 品牌邮箱收发链路</span>
+              <el-tag :type="getPillarTagType(policy.readiness.pillars.brandMail.status)" size="small">
+                {{ getPillarStatusLabel(policy.readiness.pillars.brandMail.status) }}
+              </el-tag>
+            </div>
+            <div class="pillar-msg">
+              {{ policy.readiness.pillars.brandMail.message }}
+            </div>
+            <el-button link type="primary" size="small" @click="goToMailRouting">
+              前往 /mail/routing 配置邮箱路由 →
+            </el-button>
+          </div>
+
+          <div class="pillar-item">
+            <div class="pillar-head">
+              <span class="pillar-name">④ AI 模型与跟单专员</span>
+              <el-tag :type="getPillarTagType(policy.readiness.pillars.aiWorker.status)" size="small">
+                {{ getPillarStatusLabel(policy.readiness.pillars.aiWorker.status) }}
+              </el-tag>
+            </div>
+            <div class="pillar-msg">
+              {{ policy.readiness.pillars.aiWorker.message }}
+            </div>
+          </div>
+        </div>
+
+        <!-- 单站内联编辑表单 -->
+        <el-form :model="policy" label-width="136px" size="small" class="policy-edit-form">
+          <el-row :gutter="16">
+            <el-col :span="12">
+              <el-form-item label="启用单人直通免认领">
+                <el-switch v-model="policy.directAssignEnabled" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
+              <el-form-item label="直通默认负责人">
+                <el-select
+                  v-model="policy.directOwnerId"
+                  filterable
+                  clearable
+                  placeholder="请选择负责人"
+                  style="width: 100%"
+                >
+                  <el-option
+                    v-for="user in users"
+                    :key="user.id"
+                    :label="`${user.nickname} (${user.username})`"
+                    :value="user.id"
+                  />
+                </el-select>
+              </el-form-item>
+            </el-col>
+          </el-row>
+
+          <el-row :gutter="16">
+            <el-col :span="12">
+              <el-form-item label="启用新询盘 AI 预审">
+                <el-switch v-model="policy.aiTriageEnabled" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
+              <el-form-item label="绑定 AI 跟单专员">
+                <el-select
+                  v-model="policy.aiWorkerId"
+                  filterable
+                  clearable
+                  placeholder="请先初始化或选择 AI 员工"
+                  style="width: 100%"
+                >
+                  <el-option
+                    v-for="worker in aiWorkers"
+                    :key="worker.id"
+                    :label="`${worker.name} (${worker.username})`"
+                    :value="worker.id"
+                  />
+                </el-select>
+              </el-form-item>
+            </el-col>
+          </el-row>
+
+          <el-row :gutter="16">
+            <el-col :span="12">
+              <el-form-item label="AI 自动建报价草稿">
+                <el-switch v-model="policy.autoQuoteDraftEnabled" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
+              <el-form-item label="表单买家自动回执">
+                <el-switch v-model="policy.autoReceiptEnabled" />
+              </el-form-item>
+            </el-col>
+          </el-row>
+        </el-form>
+      </el-card>
+    </div>
+
+    <el-card v-else-if="activeTab === 'routing'" class="table-card">
       <N1Table
         persist-key="CrmSettings:routing"
         :columns="routingColumns"
@@ -325,22 +493,29 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
 import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 
+import type { AiWorkerVO } from '@/api/ai/worker'
+import { getAiWorkerPageApi } from '@/api/ai/worker'
 import type { CmsSiteVO } from '@/api/cms/site'
 import { getSitePageApi } from '@/api/cms/site'
 import type {
   CrmHandoverVO,
   CrmRoutingRuleVO,
   CrmSlaPolicyVO,
+  SiteIntakePolicyVO,
 } from '@/api/crm/routing'
 import {
   CRM_ROUTING_MODE,
   CRM_ROUTING_MODE_OPTIONS,
+  bootstrapAiWorkerApi,
   executeHandoverApi,
   getHandoverStatusMeta,
+  getIntakePoliciesApi,
   getRoutingRulesApi,
   getSlaPoliciesApi,
   isValidHandoverUsers,
+  saveIntakePolicyApi,
   saveRoutingRulesApi,
   saveSlaPolicyApi,
 } from '@/api/crm/routing'
@@ -351,9 +526,17 @@ import type { N1TableColumn } from '@/components/N1Table/types'
 
 defineOptions({ name: 'CrmSettings' })
 
-const activeTab = ref<'routing' | 'sla' | 'handover'>('routing')
+const router = useRouter()
+
+const activeTab = ref<'soloAi' | 'routing' | 'sla' | 'handover'>('soloAi')
 const sites = ref<CmsSiteVO[]>([])
 const users = ref<UserVO[]>([])
+const aiWorkers = ref<AiWorkerVO[]>([])
+
+const intakeLoading = ref(false)
+const bootstrappingAi = ref(false)
+const savingSitePolicyId = ref<string | null>(null)
+const intakePolicies = ref<SiteIntakePolicyVO[]>([])
 
 const routingColumns: N1TableColumn[] = [
   { field: 'priority', title: '优先级(升序)', width: 140, slot: 'priority' },
@@ -404,19 +587,95 @@ const handoverForm = reactive({
 
 onMounted(() => {
   loadBaseOptions()
-  loadRoutingRules()
+  loadIntakePolicies()
 })
 
 async function loadBaseOptions(): Promise<void> {
-  const [siteRes, userRes] = await Promise.all([
+  const [siteRes, userRes, workerRes] = await Promise.all([
     getSitePageApi({ pageNo: 1, pageSize: 100 }).catch(() => ({ list: [], total: 0 })),
     getUserPage({ pageNo: 1, pageSize: 100 }).catch(() => ({ list: [], total: 0 })),
+    getAiWorkerPageApi({ pageNo: 1, pageSize: 100, status: true }).catch(() => ({ list: [], total: 0 })),
   ])
   sites.value = siteRes.list
   users.value = userRes.list
+  aiWorkers.value = workerRes.list
   if (!selectedSlaSiteId.value && sites.value.length > 0) {
     selectedSlaSiteId.value = sites.value[0].id
   }
+}
+
+async function loadIntakePolicies(): Promise<void> {
+  intakeLoading.value = true
+  try {
+    intakePolicies.value = await getIntakePoliciesApi()
+  }
+  finally {
+    intakeLoading.value = false
+  }
+}
+
+async function handleSaveSitePolicy(policy: SiteIntakePolicyVO): Promise<void> {
+  savingSitePolicyId.value = policy.siteId
+  try {
+    const updated = await saveIntakePolicyApi(policy.siteId, {
+      directAssignEnabled: policy.directAssignEnabled,
+      directOwnerId: policy.directOwnerId || null,
+      aiTriageEnabled: policy.aiTriageEnabled,
+      aiWorkerId: policy.aiWorkerId || null,
+      autoQuoteDraftEnabled: policy.autoQuoteDraftEnabled,
+      autoReceiptEnabled: policy.autoReceiptEnabled,
+      autoReceiptSenderIdentityId: policy.autoReceiptSenderIdentityId || null,
+      autoReceiptTemplateI18n: policy.autoReceiptTemplateI18n,
+    })
+    const idx = intakePolicies.value.findIndex(item => item.siteId === policy.siteId)
+    if (idx >= 0) {
+      intakePolicies.value[idx] = updated
+    }
+    ElMessage.success(`站点「${policy.siteName}」投产策略已保存`)
+  }
+  finally {
+    savingSitePolicyId.value = null
+  }
+}
+
+async function handleBootstrapAiWorker(): Promise<void> {
+  bootstrappingAi.value = true
+  try {
+    const res = await bootstrapAiWorkerApi({
+      bindAllSites: true,
+      enableDirectAssign: true,
+      enableAiTriage: true,
+    })
+    ElMessage.success(`已初始化「${res.workerName}」并绑定至 ${res.boundSiteIds.length} 个独立站`)
+    await Promise.all([loadBaseOptions(), loadIntakePolicies()])
+  }
+  finally {
+    bootstrappingAi.value = false
+  }
+}
+
+function getPillarTagType(status: 'ready' | 'optional_off' | 'blocked'): 'success' | 'warning' | 'danger' {
+  if (status === 'ready') {
+    return 'success'
+  }
+  if (status === 'optional_off') {
+    return 'warning'
+  }
+  return 'danger'
+}
+
+function getPillarStatusLabel(status: 'ready' | 'optional_off' | 'blocked'): string {
+  if (status === 'ready') {
+    return '已就绪'
+  }
+  if (status === 'optional_off') {
+    return '可选未开'
+  }
+  return '缺失阻断'
+}
+
+function goToMailRouting(): void {
+  void router.push('/mail/routing')
 }
 
 async function loadRoutingRules(): Promise<void> {
@@ -535,7 +794,13 @@ async function handleSaveSla(): Promise<void> {
 }
 
 function handleTabChange(name: string | number): void {
-  if (name === 'sla') {
+  if (name === 'soloAi') {
+    loadIntakePolicies()
+  }
+  else if (name === 'routing') {
+    loadRoutingRules()
+  }
+  else if (name === 'sla') {
     loadSlaPolicies()
   }
 }
@@ -606,5 +871,72 @@ function resetHandoverWizard(): void {
 
 .result-alert {
   margin-bottom: 14px;
+}
+
+.solo-ai-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.site-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.site-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.site-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--n1-text-1);
+}
+
+.pillar-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.pillar-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--n1-border);
+  border-radius: var(--n1-radius-small);
+  background: var(--n1-table-header-bg);
+}
+
+.pillar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pillar-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--n1-text-1);
+}
+
+.pillar-msg {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--n1-text-2);
+}
+
+.policy-edit-form {
+  padding-top: 12px;
+  border-top: 1px solid var(--n1-divider);
 }
 </style>

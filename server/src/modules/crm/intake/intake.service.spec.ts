@@ -13,11 +13,20 @@ import { PimSiteProductEntity } from '../../pim/entities/pim-site-product.entity
 import { PimSkuVersionEntity } from '../../pim/entities/pim-sku-version.entity'
 import { PimSkuEntity } from '../../pim/entities/pim-sku.entity'
 import { PIM_PRODUCT_STATUS, PIM_SKU_STATUS } from '../../pim/pim.constants'
+import { UserEntity } from '../../system/entities/user.entity'
+import type { PermissionService } from '../../system/permission.service'
+import type { SiteScopeService } from '../../system/scope/site-scope.service'
+import {
+  CrmAiTriagePortRegistry,
+  CrmMailPortRegistry,
+} from '../crm-ports.registry'
 import {
   CRM_ACCOUNT_STATUS,
+  CRM_AI_TRIAGE_STATUS,
   CRM_ASSIGNMENT_STATUS,
   CRM_INQUIRY_SOURCE,
   CRM_MATCH_REVIEW_TYPE,
+  CRM_TODO_TYPE,
 } from '../crm.constants'
 import { computePayloadHash } from '../crm.utils'
 import { CrmIntakeService } from './intake.service'
@@ -30,8 +39,10 @@ import { CrmInquiryItemEntity } from '../entities/crm-inquiry-item.entity'
 import { CrmInquiryEntity } from '../entities/crm-inquiry.entity'
 import { CrmMatchReviewEntity } from '../entities/crm-match-review.entity'
 import { CrmOpportunityEntity } from '../entities/crm-opportunity.entity'
+import { CrmSiteIntakePolicyEntity } from '../entities/crm-site-intake-policy.entity'
 import { CrmTodoEntity } from '../entities/crm-todo.entity'
 import { CrmErrorCode } from '../error-codes'
+import { CRM_PERMISSION_CODES } from '../permissions'
 import type { CrmRoutingService } from '../routing/routing.service'
 
 const SITE_A_ID = '00000000-0000-4000-8000-000000000201'
@@ -504,6 +515,421 @@ describe('CrmIntakeService 统一受理与三层匹配', () => {
       }),
     ).rejects.toMatchObject({
       code: CrmErrorCode.INQUIRY_PRODUCT_INVALID.code,
+    })
+  })
+
+  describe('单人直通策略、附件体积门限、自动回执、线程回填与 AI 预审触发', () => {
+    let intakePolicyRepo: ReturnType<typeof createRepoMock<CrmSiteIntakePolicyEntity>>
+    let userRepo: ReturnType<typeof createRepoMock<UserEntity>>
+    let siteScopeService: {
+      assertSiteAccess: jest.Mock<SiteScopeService['assertSiteAccess']>
+      canAccessSite: jest.Mock<SiteScopeService['canAccessSite']>
+    }
+    let permissionService: {
+      getUserPermissionCodes: jest.Mock<PermissionService['getUserPermissionCodes']>
+    }
+    let mailPortRegistry: CrmMailPortRegistry
+    let aiTriagePortRegistry: CrmAiTriagePortRegistry
+    let enqueueAutoReceiptMailMock: jest.Mock<() => Promise<{ mailMessageId: string, outboxTaskId: string }>>
+    let backfillThreadCrmContextMock: jest.Mock<() => Promise<void>>
+    let dispatchInquiryTriageMock: jest.Mock<() => Promise<{ taskId: string } | null>>
+    let soloService: CrmIntakeService
+
+    beforeEach(() => {
+      intakePolicyRepo = createRepoMock<CrmSiteIntakePolicyEntity>()
+      userRepo = createRepoMock<UserEntity>()
+      siteScopeService = {
+        assertSiteAccess: jest.fn<SiteScopeService['assertSiteAccess']>().mockResolvedValue(undefined),
+        canAccessSite: jest.fn<SiteScopeService['canAccessSite']>().mockResolvedValue(true),
+      }
+      permissionService = {
+        getUserPermissionCodes: jest.fn<PermissionService['getUserPermissionCodes']>().mockResolvedValue([
+          CRM_PERMISSION_CODES.INQUIRY_ASSIGN,
+        ]),
+      }
+
+      enqueueAutoReceiptMailMock = jest.fn<() => Promise<{ mailMessageId: string, outboxTaskId: string }>>()
+        .mockResolvedValue({
+          mailMessageId: 'mail-receipt-1',
+          outboxTaskId: 'outbox-receipt-1',
+        })
+      backfillThreadCrmContextMock = jest.fn<() => Promise<void>>().mockResolvedValue(undefined)
+      mailPortRegistry = new CrmMailPortRegistry()
+      mailPortRegistry.register({
+        checkSuppression: jest.fn<() => Promise<{ suppressed: boolean }>>().mockResolvedValue({ suppressed: false }),
+        enqueueOneToOneMail: jest.fn<() => Promise<{ mailMessageId: string }>>().mockResolvedValue({ mailMessageId: 'm-1' }),
+        enqueueAutoReceiptMail: enqueueAutoReceiptMailMock,
+        backfillThreadCrmContext: backfillThreadCrmContextMock,
+      })
+
+      dispatchInquiryTriageMock = jest.fn<() => Promise<{ taskId: string } | null>>()
+        .mockResolvedValue({ taskId: 'ai-task-001' })
+      aiTriagePortRegistry = new CrmAiTriagePortRegistry()
+      aiTriagePortRegistry.register({
+        dispatchInquiryTriage: dispatchInquiryTriageMock,
+      })
+
+      const repoMap = new Map<unknown, unknown>([
+        [CrmAccountEntity, txAccountRepo],
+        [CrmContactEntity, txContactRepo],
+        [CrmContactIdentityEntity, txIdentityRepo],
+        [CrmInquiryEntity, txInquiryRepo],
+        [CrmInquiryItemEntity, txItemRepo],
+        [CrmInquiryAttachmentEntity, txAttRepo],
+        [CrmOpportunityEntity, txOppRepo],
+        [CrmMatchReviewEntity, txReviewRepo],
+        [CrmTodoEntity, txTodoRepo],
+        [CrmActivityLogEntity, txLogRepo],
+        [CrmSiteIntakePolicyEntity, intakePolicyRepo],
+        [UserEntity, userRepo],
+      ])
+      const txManager = {
+        getRepository: (entity: unknown) => repoMap.get(entity),
+      } as unknown as EntityManager
+      const soloDataSource = {
+        transaction: jest.fn(async (cb: (m: EntityManager) => Promise<unknown>) => cb(txManager)),
+      } as unknown as DataSource
+
+      userRepo.findOne.mockImplementation((opts?: unknown) => {
+        const id = (opts as { where?: { id?: string } })?.where?.id
+        if (id === OWNER_A_ID)
+          return Promise.resolve({ id: OWNER_A_ID, username: 'solo_owner', status: true, isAi: false } as UserEntity)
+        if (id === OWNER_B_ID)
+          return Promise.resolve({ id: OWNER_B_ID, username: 'other_sales', status: true, isAi: false } as UserEntity)
+        return Promise.resolve(null)
+      })
+
+      soloService = new CrmIntakeService(
+        siteRepo as unknown as Repository<CmsSiteEntity>,
+        productRepo as unknown as Repository<PimProductEntity>,
+        skuRepo as unknown as Repository<PimSkuEntity>,
+        skuVersionRepo as unknown as Repository<PimSkuVersionEntity>,
+        siteProductRepo as unknown as Repository<PimSiteProductEntity>,
+        inquiryRepo as unknown as Repository<CrmInquiryEntity>,
+        soloDataSource,
+        routingService as unknown as CrmRoutingService,
+        notificationService as unknown as NotificationService,
+        outboxService as unknown as OutboxService,
+        storageService as unknown as StorageService,
+        siteProductSkuRepo as unknown as Repository<PimSiteProductSkuEntity>,
+        intakePolicyRepo as unknown as Repository<CrmSiteIntakePolicyEntity>,
+        userRepo as unknown as Repository<UserEntity>,
+        siteScopeService as unknown as SiteScopeService,
+        mailPortRegistry,
+        aiTriagePortRegistry,
+        permissionService as unknown as PermissionService,
+      )
+    })
+
+    it('单附件超过 5 MiB 或总附件超过 6.5 MiB 时应拦截并抛 INQUIRY_ATTACHMENT_INVALID', async () => {
+      const over5MiB = Buffer.alloc(5 * 1024 * 1024 + 1, 0x41).toString('base64')
+      await expect(
+        soloService.submitPublicInquiry({
+          siteId: SITE_A_ID,
+          fullName: 'File Buyer',
+          email: 'file@buyer.com',
+          messageBody: 'Drawing attached',
+          attachments: [
+            {
+              fileName: 'huge.pdf',
+              mimeType: 'application/pdf',
+              contentBase64: over5MiB,
+            },
+          ],
+        }),
+      ).rejects.toMatchObject({
+        code: CrmErrorCode.INQUIRY_ATTACHMENT_INVALID.code,
+      })
+
+      const chunk3_5MiB = Buffer.alloc(Math.floor(3.5 * 1024 * 1024), 0x42).toString('base64')
+      await expect(
+        soloService.submitPublicInquiry({
+          siteId: SITE_A_ID,
+          fullName: 'Total Cap Buyer',
+          email: 'cap@buyer.com',
+          messageBody: 'Two large drawings',
+          attachments: [
+            { fileName: 'part1.pdf', mimeType: 'application/pdf', contentBase64: chunk3_5MiB },
+            { fileName: 'part2.pdf', mimeType: 'application/pdf', contentBase64: chunk3_5MiB },
+          ],
+        }),
+      ).rejects.toMatchObject({
+        code: CrmErrorCode.INQUIRY_ATTACHMENT_INVALID.code,
+      })
+      expect(storageService.putObject).not.toHaveBeenCalled()
+    })
+
+    it('单人直通开启时 FORM 询盘直达 ACCEPTED、建 FIRST_REPLY 待办、推新深链通知、发自动回执并触发 AI 预审', async () => {
+      intakePolicyRepo.findOne.mockResolvedValue({
+        id: 'pol-1',
+        siteId: SITE_A_ID,
+        directAssignEnabled: true,
+        directOwnerId: OWNER_A_ID,
+        aiTriageEnabled: true,
+        aiWorkerId: '00000000-0000-4000-8000-000000000999',
+        autoQuoteDraftEnabled: true,
+        autoReceiptEnabled: true,
+        autoReceiptSenderIdentityId: null,
+        autoReceiptTemplateI18n: {},
+      } as CrmSiteIntakePolicyEntity)
+
+      const res = await soloService.submitPublicInquiry({
+        siteId: SITE_A_ID,
+        fullName: 'Emma Outdoor',
+        email: 'emma@outdoorgear.com',
+        companyName: 'Outdoor Gear Inc',
+        messageBody: 'Need 500 OEM tumblers',
+        customizationMeta: {
+          customizationType: 'oem',
+          estimatedQuantity: 500,
+        },
+      })
+
+      expect(res.assignmentStatus).toBe(CRM_ASSIGNMENT_STATUS.ACCEPTED)
+      expect(res.ownerId).toBe(OWNER_A_ID)
+      expect(res.accountId).toBeTruthy()
+      expect(res.contactId).toBeTruthy()
+      expect(res.opportunityId).toBeTruthy()
+
+      const savedInq = txInquiryRepo.save.mock.calls[0][0] as CrmInquiryEntity
+      expect(savedInq.assignmentStatus).toBe(CRM_ASSIGNMENT_STATUS.ACCEPTED)
+      expect(savedInq.ownerId).toBe(OWNER_A_ID)
+      expect(savedInq.acceptedAt).toBeInstanceOf(Date)
+      expect(savedInq.customizationMeta).toEqual({
+        customizationType: 'oem',
+        estimatedQuantity: 500,
+      })
+      expect(savedInq.aiTriageStatus).toBe(CRM_AI_TRIAGE_STATUS.RUNNING)
+      expect(savedInq.aiTriageTaskId).toBe('ai-task-001')
+
+      expect(txTodoRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          todoType: CRM_TODO_TYPE.FIRST_REPLY,
+          assigneeId: OWNER_A_ID,
+        }),
+      )
+      expect(notificationService.dispatchNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientUserId: OWNER_A_ID,
+          deepLinkPath: `/crm/inquiry?inquiryId=${res.inquiryId}`,
+        }),
+        expect.anything(),
+      )
+      expect(enqueueAutoReceiptMailMock).toHaveBeenCalledTimes(1)
+      expect(enqueueAutoReceiptMailMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          siteId: SITE_A_ID,
+          toEmail: 'emma@outdoorgear.com',
+          inquiryId: res.inquiryId,
+        }),
+        undefined,
+      )
+      expect(dispatchInquiryTriageMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          inquiryId: res.inquiryId,
+          siteId: SITE_A_ID,
+          workerId: '00000000-0000-4000-8000-000000000999',
+          ownerUserId: OWNER_A_ID,
+        }),
+        undefined,
+      )
+    })
+
+    it('MAIL 入站询盘不触发自动回执、同步回填 mail_thread 上下文，且 AI 分诊派单异常降级为 FAILED 不回滚询盘', async () => {
+      intakePolicyRepo.findOne.mockResolvedValue({
+        id: 'pol-1',
+        siteId: SITE_A_ID,
+        directAssignEnabled: true,
+        directOwnerId: OWNER_A_ID,
+        aiTriageEnabled: true,
+        aiWorkerId: '00000000-0000-4000-8000-000000000999',
+        autoQuoteDraftEnabled: true,
+        autoReceiptEnabled: true,
+        autoReceiptSenderIdentityId: null,
+        autoReceiptTemplateI18n: {},
+      } as CrmSiteIntakePolicyEntity)
+
+      dispatchInquiryTriageMock.mockRejectedValueOnce(new Error('AI 月度预算已耗尽'))
+
+      const res = await soloService.intake({
+        siteId: SITE_A_ID,
+        sourceType: CRM_INQUIRY_SOURCE.MAIL,
+        sourceMailMessageId: '00000000-0000-4000-8000-000000000777',
+        fullName: 'Mail Buyer',
+        email: 'buyer@industrialcorp.com',
+        messageBody: 'Please send catalog',
+      })
+
+      expect(res.assignmentStatus).toBe(CRM_ASSIGNMENT_STATUS.ACCEPTED)
+      expect(res.ownerId).toBe(OWNER_A_ID)
+      // MAIL 来源绝不发送表单固定模板回执
+      expect(enqueueAutoReceiptMailMock).not.toHaveBeenCalled()
+      // 自动回填原入站邮件线程上下文
+      expect(backfillThreadCrmContextMock).toHaveBeenCalledWith(
+        {
+          mailMessageId: '00000000-0000-4000-8000-000000000777',
+          accountId: res.accountId,
+          contactId: res.contactId,
+          opportunityId: res.opportunityId,
+          ownerId: OWNER_A_ID,
+        },
+        undefined,
+      )
+      // AI 异常仅标记 FAILED，不回滚主单
+      const savedInq = txInquiryRepo.save.mock.calls[0][0] as CrmInquiryEntity
+      expect(savedInq.aiTriageStatus).toBe(CRM_AI_TRIAGE_STATUS.FAILED)
+    })
+
+    it('单人直通模式下命中同负责人共享邮箱或跨站同客户时自动免裁决归并，不落入 DISPUTED', async () => {
+      siteRepo.findOne.mockResolvedValue({
+        id: SITE_B_ID,
+        status: CMS_SITE_STATUS.ACTIVE,
+      } as CmsSiteEntity)
+      intakePolicyRepo.findOne.mockResolvedValue({
+        id: 'pol-b',
+        siteId: SITE_B_ID,
+        directAssignEnabled: true,
+        directOwnerId: OWNER_A_ID,
+        aiTriageEnabled: false,
+        aiWorkerId: null,
+        autoQuoteDraftEnabled: false,
+        autoReceiptEnabled: false,
+        autoReceiptSenderIdentityId: null,
+        autoReceiptTemplateI18n: {},
+      } as CrmSiteIntakePolicyEntity)
+
+      // 场景 1：共享采购邮箱 info@acme.com，既有域名客户属于同一主理人 OWNER_A_ID
+      txIdentityRepo.find
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          {
+            id: 'id-shared',
+            contactId: 'contact-shared',
+            identityType: 1,
+            identityValue: 'info@acme.com',
+            isSharedMailbox: true,
+          } as CrmContactIdentityEntity,
+        ])
+      txContactRepo.find.mockResolvedValueOnce([
+        {
+          id: 'contact-shared',
+          accountId: 'acc-same-owner',
+          fullName: 'Acme Team',
+          ownerId: OWNER_A_ID,
+        } as CrmContactEntity,
+      ])
+      txAccountRepo.find.mockResolvedValueOnce([
+        {
+          id: 'acc-same-owner',
+          companyName: 'Acme Corp',
+          emailDomain: 'acme.com',
+          primarySiteId: SITE_A_ID,
+          ownerId: OWNER_A_ID,
+          status: CRM_ACCOUNT_STATUS.ACTIVE,
+        } as CrmAccountEntity,
+      ])
+
+      const sharedRes = await soloService.submitPublicInquiry({
+        siteId: SITE_B_ID,
+        fullName: 'Acme Team',
+        email: 'info@acme.com',
+        messageBody: 'Second brand inquiry from shared mailbox',
+      })
+
+      expect(sharedRes.assignmentStatus).toBe(CRM_ASSIGNMENT_STATUS.ACCEPTED)
+      expect(sharedRes.accountId).toBe('acc-same-owner')
+      expect(sharedRes.ownerId).toBe(OWNER_A_ID)
+      expect(txReviewRepo.save).not.toHaveBeenCalled()
+    })
+
+    it('未开启单人直通且落入无负责人 UNASSIGNED 时应向持有 crm:inquiry:assign 的站点主管发送兜底提醒', async () => {
+      intakePolicyRepo.findOne.mockResolvedValue(null)
+      routingService.resolveRouting.mockResolvedValueOnce({
+        assignmentStatus: CRM_ASSIGNMENT_STATUS.UNASSIGNED,
+        ownerId: null,
+        ruleId: null,
+        routingMode: null,
+        reason: '未匹配分单规则入公海',
+      })
+      userRepo.find.mockResolvedValueOnce([
+        { id: OWNER_A_ID, username: 'admin_a', status: true, isAi: false } as UserEntity,
+      ])
+
+      const res = await soloService.submitPublicInquiry({
+        siteId: SITE_A_ID,
+        fullName: 'Cold Start Buyer',
+        email: 'cold@buyer.com',
+        messageBody: 'Unassigned test',
+      })
+
+      expect(res.assignmentStatus).toBe(CRM_ASSIGNMENT_STATUS.UNASSIGNED)
+      expect(notificationService.dispatchNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientUserId: OWNER_A_ID,
+          deepLinkPath: `/crm/inquiry?inquiryId=${res.inquiryId}`,
+        }),
+        expect.anything(),
+      )
+    })
+
+    it('回写 AI 分诊状态应优先使用按列条件更新，避免整行 save 覆写并发快照或回退已就绪 READY 状态', async () => {
+      intakePolicyRepo.findOne.mockResolvedValue({
+        id: 'pol-race',
+        siteId: SITE_A_ID,
+        directAssignEnabled: true,
+        directOwnerId: OWNER_A_ID,
+        aiTriageEnabled: true,
+        aiWorkerId: '00000000-0000-4000-8000-000000000999',
+        autoQuoteDraftEnabled: true,
+        autoReceiptEnabled: false,
+        autoReceiptSenderIdentityId: null,
+        autoReceiptTemplateI18n: {},
+      } as CrmSiteIntakePolicyEntity)
+
+      const setPayloads: Record<string, unknown>[] = []
+      const whereCalls: { sql: string, params: Record<string, unknown> }[] = []
+      const executeMock = jest.fn<() => Promise<{ affected: number }>>()
+        // 模拟异步 Worker 已率先将状态推进至 READY，首条带 <> READY 条件的更新返回 affected = 0
+        .mockResolvedValueOnce({ affected: 0 })
+        // 第二条仅在 ai_triage_task_id IS NULL 时补写 taskId
+        .mockResolvedValueOnce({ affected: 1 })
+
+      const qbMock = {
+        update: jest.fn().mockReturnThis(),
+        set: jest.fn((payload: Record<string, unknown>) => {
+          setPayloads.push(payload)
+          return qbMock
+        }),
+        where: jest.fn((sql: string, params: Record<string, unknown>) => {
+          whereCalls.push({ sql, params })
+          return qbMock
+        }),
+        execute: executeMock,
+      }
+      ;(inquiryRepo as unknown as { createQueryBuilder: jest.Mock }).createQueryBuilder = jest.fn(() => qbMock)
+
+      const res = await soloService.submitPublicInquiry({
+        siteId: SITE_A_ID,
+        fullName: 'Fast Worker Buyer',
+        email: 'fast@buyer.com',
+        companyName: 'Fast Buyer Co',
+        messageBody: 'Urgent quote request',
+      })
+
+      expect(res.assignmentStatus).toBe(CRM_ASSIGNMENT_STATUS.ACCEPTED)
+      expect(inquiryRepo.save).not.toHaveBeenCalled()
+      expect(setPayloads[0]).toEqual({
+        aiTriageStatus: CRM_AI_TRIAGE_STATUS.RUNNING,
+        aiTriageTaskId: 'ai-task-001',
+      })
+      expect(whereCalls[0].params).toMatchObject({
+        id: res.inquiryId,
+        readyStatus: CRM_AI_TRIAGE_STATUS.READY,
+      })
+      // 首条未命中（已 READY）时，次条仅补写 aiTriageTaskId，绝不触碰 aiTriageStatus 或 aiTriageSnapshot
+      expect(setPayloads[1]).toEqual({
+        aiTriageTaskId: 'ai-task-001',
+      })
     })
   })
 })
