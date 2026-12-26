@@ -195,6 +195,113 @@ export async function executeHandoverApi(
   return data!
 }
 
+export interface CrmAutoReceiptLocaleTemplate {
+  subject: string
+  bodyHtml: string
+}
+
+export type CrmAutoReceiptTemplateI18n = Record<string, CrmAutoReceiptLocaleTemplate>
+
+export interface SiteIntakeReadinessDetailVO {
+  ready: boolean
+  status: 'ready' | 'optional_off' | 'blocked'
+  message: string
+}
+
+export interface SiteIntakeReadinessVO {
+  siteReady: boolean
+  directOwnerReady: boolean
+  brandMailReady: boolean
+  aiWorkerReady: boolean
+  allReady: boolean
+  pillars: {
+    site: SiteIntakeReadinessDetailVO
+    directOwner: SiteIntakeReadinessDetailVO
+    brandMail: SiteIntakeReadinessDetailVO & {
+      routeBound: boolean
+      mailboxHealthy: boolean
+      defaultSenderReady: boolean
+      senderEmail: string | null
+    }
+    aiWorker: SiteIntakeReadinessDetailVO & {
+      providerReady: boolean
+      workerName: string | null
+      missingPermissions: string[]
+    }
+  }
+}
+
+export interface SiteIntakePolicyVO {
+  siteId: string
+  siteCode: string
+  siteName: string
+  siteStatus: number
+  publishedReleaseId: string | null
+  directAssignEnabled: boolean
+  directOwnerId: string | null
+  directOwnerName: string | null
+  aiTriageEnabled: boolean
+  aiWorkerId: string | null
+  aiWorkerName: string | null
+  autoQuoteDraftEnabled: boolean
+  autoReceiptEnabled: boolean
+  autoReceiptSenderIdentityId: string | null
+  autoReceiptTemplateI18n: CrmAutoReceiptTemplateI18n
+  readiness: SiteIntakeReadinessVO
+}
+
+export interface SiteIntakePolicyUpsertData {
+  directAssignEnabled: boolean
+  directOwnerId?: string | null
+  aiTriageEnabled: boolean
+  aiWorkerId?: string | null
+  autoQuoteDraftEnabled?: boolean
+  autoReceiptEnabled?: boolean
+  autoReceiptSenderIdentityId?: string | null
+  autoReceiptTemplateI18n?: CrmAutoReceiptTemplateI18n
+}
+
+export interface BootstrapAiWorkerData {
+  bindAllSites?: boolean
+  siteIds?: string[]
+  enableDirectAssign?: boolean
+  enableAiTriage?: boolean
+}
+
+export interface BootstrapAiWorkerResultVO {
+  workerId: string
+  workerName: string
+  skillId: string
+  grantedPermissions: string[]
+  boundSiteIds: string[]
+}
+
+/** 获取各独立站单人直通与 AI 协同投产策略及四维就绪度联检报告 */
+export async function getIntakePoliciesApi(): Promise<SiteIntakePolicyVO[]> {
+  const { data } = await http.get<SiteIntakePolicyVO[]>('/crm/intake-policies')
+  return data!
+}
+
+/** 保存单站直通负责人、AI 跟单专员与买家自动回执模板配置 */
+export async function saveIntakePolicyApi(
+  siteId: string,
+  payload: SiteIntakePolicyUpsertData,
+): Promise<SiteIntakePolicyVO> {
+  const { data } = await http.put<SiteIntakePolicyVO>(`/crm/intake-policies/${siteId}`, payload)
+  return data!
+}
+
+/** 一键幂等初始化/补齐「AI 外贸跟单专员」员工卡与内置跟单技能 */
+export async function bootstrapAiWorkerApi(
+  payload: BootstrapAiWorkerData = { bindAllSites: true, enableDirectAssign: true, enableAiTriage: true },
+): Promise<BootstrapAiWorkerResultVO> {
+  const { data } = await http.post<BootstrapAiWorkerResultVO>(
+    '/crm/intake-policies/bootstrap-ai-worker',
+    payload,
+  )
+  return data!
+}
+
 /** 查询离职交接明细 */
 export async function getHandoverDetailApi(id: string): Promise<CrmHandoverVO> {
   const { data } = await http.get<CrmHandoverVO>(`/crm/handovers/${id}`)

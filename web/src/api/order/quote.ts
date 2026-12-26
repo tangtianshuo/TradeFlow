@@ -303,6 +303,7 @@ export interface OrderQuoteSendData {
   subject?: string
   bodyHtml?: string
   offlineProofNote?: string
+  autoApproveIfPermitted?: boolean
 }
 
 export interface OrderBuyerConfirmationData {
