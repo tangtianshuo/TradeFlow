@@ -219,6 +219,72 @@ export class InquiryEnsureAccountDto {
   preferredCompanyName?: string
 }
 
+export class InquiryTriggerAiTriageDto {
+  @ApiPropertyOptional({ description: '可选：指定执行的 AI 员工 ID（缺省取站点策略绑定的 aiWorkerId）' })
+  @IsOptional()
+  @IsUUID('4', { message: 'workerId 必须为合法 UUID' })
+  workerId?: string
+}
+
+export class InquiryAdoptAiTriageDto {
+  @ApiPropertyOptional({ description: '可选：指定或修正客户公司名称' })
+  @IsOptional()
+  @IsString({ message: 'companyName 必须为字符串' })
+  @MaxLength(180, { message: '公司名称长度不能超过 180' })
+  companyName?: string
+
+  @ApiPropertyOptional({ description: '是否采纳客户画像、等级、标签与行业（默认 true）', default: true })
+  @IsOptional()
+  @IsBoolean({ message: 'adoptProfile 必须为布尔值' })
+  adoptProfile?: boolean
+
+  @ApiPropertyOptional({ description: '可选：覆盖客户分层等级（0~4，缺省取 AI 建议等级）' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsIn([0, 1, 2, 3, 4], { message: 'customerTier 仅支持 0~4' })
+  customerTier?: number
+
+  @ApiPropertyOptional({ description: '可选：指定要合并的客户标签（缺省取 AI 建议标签并与既有标签去重合并）', type: [String] })
+  @IsOptional()
+  @IsArray({ message: 'tags 必须为数组' })
+  @IsString({ each: true, message: '标签必须为字符串' })
+  tags?: string[]
+
+  @ApiPropertyOptional({ description: '可选：覆盖客户所属行业（缺省取 AI 建议行业）' })
+  @IsOptional()
+  @IsString({ message: 'industry 必须为字符串' })
+  @MaxLength(120, { message: '行业长度不能超过 120' })
+  industry?: string
+
+  @ApiPropertyOptional({ description: '可选：覆盖客户背调画像摘要（缺省取 AI 背调摘要）' })
+  @IsOptional()
+  @IsString({ message: 'aiProfileSummary 必须为字符串' })
+  aiProfileSummary?: string
+
+  @ApiPropertyOptional({ description: '是否同步采纳 AI 建议的询盘有效性判定（默认 false）', default: false })
+  @IsOptional()
+  @IsBoolean({ message: 'adoptValidity 必须为布尔值' })
+  adoptValidity?: boolean
+
+  @ApiPropertyOptional({ description: '可选：显式指定询盘有效性（1=有效，2=无效，3=重复；缺省取 AI suggestedValidity）' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsIn([1, 2, 3], { message: 'validityStatus 仅支持 1/2/3' })
+  validityStatus?: number
+
+  @ApiPropertyOptional({ description: '可选：无效或重复原因（缺省取 AI validityReason）' })
+  @IsOptional()
+  @IsString({ message: 'invalidReason 必须为字符串' })
+  @MaxLength(200, { message: '原因长度不能超过 200' })
+  invalidReason?: string
+}
+
+export interface InquiryTriggerAiTriageResultVo {
+  inquiryId: string
+  aiTriageStatus: number
+  aiTriageTaskId: string
+}
+
 export interface InquiryReplyMailResultVo {
   mailMessageId?: string
   quoteSent?: boolean

@@ -11,7 +11,9 @@ import { In } from 'typeorm'
 import type { EntityManager, Repository } from 'typeorm'
 
 import { MailAttachmentEntity } from './entities/mail-attachment.entity'
+import { MailMailboxEntity } from './entities/mail-mailbox.entity'
 import { MailMessageEntity } from './entities/mail-message.entity'
+import { MailRouteRuleEntity } from './entities/mail-route-rule.entity'
 import { MailSenderIdentityEntity } from './entities/mail-sender-identity.entity'
 import { MailThreadEntity } from './entities/mail-thread.entity'
 import { MailErrorCode } from './error-codes'
@@ -19,6 +21,7 @@ import {
   MAIL_ATTACHMENT_SCAN_STATUS,
   MAIL_DELIVERY_STATUS,
   MAIL_DIRECTION,
+  MAIL_HEALTH_STATUS,
   MAIL_MESSAGE_KIND,
 } from './mail.constants'
 import { normalizeEmailAddress, sanitizeMailHtml } from './mail.utils'
@@ -35,6 +38,7 @@ import type {
   CrmMailSuppressionResult,
   CrmOpportunityMailMessageItem,
   CrmOpportunityMailThreadItem,
+  CrmSiteMailReadinessResult,
 } from '../crm/crm-ports.registry'
 import { CrmInquiryEntity } from '../crm/entities/crm-inquiry.entity'
 import { SiteScopeService } from '../system/scope/site-scope.service'
@@ -57,6 +61,12 @@ export class MailCrmPortService implements CrmMailPort {
     private readonly inquiryRepo?: Repository<CrmInquiryEntity>,
     @Optional()
     private readonly siteScopeService?: SiteScopeService,
+    @Optional()
+    @InjectRepository(MailRouteRuleEntity)
+    private readonly routeRuleRepo?: Repository<MailRouteRuleEntity>,
+    @Optional()
+    @InjectRepository(MailMailboxEntity)
+    private readonly mailboxRepo?: Repository<MailMailboxEntity>,
   ) {}
 
   /**
@@ -473,6 +483,73 @@ export class MailCrmPortService implements CrmMailPort {
 
     if (changed)
       await thRepo.save(thread)
+  }
+
+  /** 检查站点品牌邮箱收发链路投产就绪状态（路由规则 + 物理邮箱健康度 + 默认已验证发信身份） */
+  async inspectSiteMailReadiness(siteId: string): Promise<CrmSiteMailReadinessResult> {
+    const resolvedRouteRepo = this.routeRuleRepo ?? this.tryGetRepo(MailRouteRuleEntity)
+    const resolvedMailboxRepo = this.mailboxRepo ?? this.tryGetRepo(MailMailboxEntity)
+
+    const enabledRoutes = resolvedRouteRepo
+      ? await resolvedRouteRepo.find({ where: { siteId, isEnabled: true } })
+      : []
+    const routeBound = enabledRoutes.length > 0
+
+    const defaultSender = await this.senderIdentityRepo.findOne({
+      where: { siteId, isDefault: true, isVerified: true },
+    })
+    const defaultSenderReady = Boolean(defaultSender)
+
+    const mailboxIds = [
+      ...new Set([
+        ...enabledRoutes.map(r => r.mailboxId),
+        ...(defaultSender ? [defaultSender.mailboxId] : []),
+      ]),
+    ]
+    const mailboxes = resolvedMailboxRepo && mailboxIds.length > 0
+      ? await resolvedMailboxRepo.find({ where: { id: In(mailboxIds) } })
+      : []
+    const mailboxById = new Map(mailboxes.map(mb => [mb.id, mb]))
+
+    const routeMailboxHealthy = routeBound && enabledRoutes.some((r) => {
+      const mb = mailboxById.get(r.mailboxId)
+      return Boolean(mb?.isEnabled && mb.healthStatus === MAIL_HEALTH_STATUS.HEALTHY)
+    })
+    const senderMailboxHealthy = !defaultSender || (() => {
+      const mb = mailboxById.get(defaultSender.mailboxId)
+      return Boolean(mb?.isEnabled && mb.healthStatus === MAIL_HEALTH_STATUS.HEALTHY)
+    })()
+    const mailboxHealthy = routeMailboxHealthy && senderMailboxHealthy
+    const ready = routeBound && mailboxHealthy && defaultSenderReady
+
+    const reasons: string[] = []
+    if (!routeBound)
+      reasons.push('尚未绑定启用中的站点收件路由规则')
+    else if (!mailboxHealthy)
+      reasons.push('关联物理邮箱未启用或连通性健康检查未通过')
+    if (!defaultSenderReady)
+      reasons.push('尚未配置已验证的站点默认品牌发信身份')
+
+    return {
+      ready,
+      routeBound,
+      mailboxHealthy,
+      defaultSenderReady,
+      senderEmail: defaultSender?.fromEmail ?? null,
+      reason: ready ? null : reasons.join('；'),
+    }
+  }
+
+  private tryGetRepo<T extends object>(entity: new () => T): Repository<T> | null {
+    const em = this.messageRepo?.manager
+    if (!em || typeof em.getRepository !== 'function')
+      return null
+    try {
+      return em.getRepository(entity)
+    }
+    catch {
+      return null
+    }
   }
 
   private async resolveSenderIdentity(

@@ -159,6 +159,15 @@ export interface CrmBackfillThreadContextInput {
   ownerId: string | null
 }
 
+export interface CrmSiteMailReadinessResult {
+  ready: boolean
+  routeBound: boolean
+  mailboxHealthy: boolean
+  defaultSenderReady: boolean
+  senderEmail?: string | null
+  reason?: string | null
+}
+
 export interface CrmMailPort {
   /** 确认邮件必须属于当前站点、商机，且当前操作人可访问。 */
   verifyBuyerReply?(messageId: string, siteId: string, opportunityId: string, userId: string): Promise<boolean>
@@ -183,6 +192,8 @@ export interface CrmMailPort {
     input: CrmBackfillThreadContextInput,
     manager?: EntityManager,
   ): Promise<void>
+  /** 检查站点品牌邮箱收发链路投产就绪状态（路由规则 + 物理邮箱健康度 + 默认已验证发信身份） */
+  inspectSiteMailReadiness?(siteId: string): Promise<CrmSiteMailReadinessResult>
   /** 撤销尚未投递的邮件 */
   cancelQueuedMail?(mailMessageId: string, manager?: EntityManager): Promise<boolean>
 }
@@ -245,6 +256,20 @@ export class CrmMailPortRegistry {
     if (!this.port?.backfillThreadCrmContext)
       return
     await this.port.backfillThreadCrmContext(input, manager)
+  }
+
+  async inspectSiteMailReadiness(siteId: string): Promise<CrmSiteMailReadinessResult> {
+    if (!this.port?.inspectSiteMailReadiness) {
+      return {
+        ready: false,
+        routeBound: false,
+        mailboxHealthy: false,
+        defaultSenderReady: false,
+        senderEmail: null,
+        reason: '邮件中心端口尚未注册或未提供站点就绪度检查',
+      }
+    }
+    return this.port.inspectSiteMailReadiness(siteId)
   }
 
   async cancelQueuedMail(mailMessageId: string, manager?: EntityManager): Promise<boolean> {
@@ -316,12 +341,37 @@ export interface CrmDispatchInquiryTriageInput {
   ownerUserId: string
 }
 
+export interface CrmBootstrapSalesCopilotResult {
+  workerId: string
+  workerName: string
+  skillId: string
+  grantedPermissions: string[]
+}
+
+export interface CrmInspectAiReadinessInput {
+  ownerUserId?: string | null
+  workerId?: string | null
+}
+
+export interface CrmAiReadinessResult {
+  providerReady: boolean
+  workerValid?: boolean
+  workerReady: boolean
+  workerName?: string | null
+  missingPermissions: string[]
+  reason?: string | null
+}
+
 export interface CrmAiTriagePort {
   /** 在业务同事务或降级容错边界内创建 AI 分诊任务并入队 ai.task.dispatch */
   dispatchInquiryTriage(
     input: CrmDispatchInquiryTriageInput,
     manager?: EntityManager,
   ): Promise<{ taskId: string } | null>
+  /** 为指定主理人幂等创建/补齐「AI 外贸跟单专员」员工卡与内置技能（严格只读+草稿权限子集） */
+  bootstrapSalesCopilotWorker?(ownerUserId: string): Promise<CrmBootstrapSalesCopilotResult>
+  /** 检查 AI 模型提供方与绑定跟单专员投产就绪度 */
+  inspectAiReadiness?(input: CrmInspectAiReadinessInput): Promise<CrmAiReadinessResult>
 }
 
 @Injectable()
@@ -350,6 +400,30 @@ export class CrmAiTriagePortRegistry {
     if (!this.port)
       return null
     return this.port.dispatchInquiryTriage(input, manager)
+  }
+
+  async bootstrapSalesCopilotWorker(
+    ownerUserId: string,
+  ): Promise<CrmBootstrapSalesCopilotResult> {
+    if (!this.port?.bootstrapSalesCopilotWorker)
+      throw new Error('AI 询盘分诊端口（CrmAiTriagePort.bootstrapSalesCopilotWorker）尚未注册')
+    return this.port.bootstrapSalesCopilotWorker(ownerUserId)
+  }
+
+  async inspectAiReadiness(
+    input: CrmInspectAiReadinessInput,
+  ): Promise<CrmAiReadinessResult> {
+    if (!this.port?.inspectAiReadiness) {
+      return {
+        providerReady: false,
+        workerValid: false,
+        workerReady: false,
+        workerName: null,
+        missingPermissions: [],
+        reason: 'AI 员工模块端口尚未注册就绪',
+      }
+    }
+    return this.port.inspectAiReadiness(input)
   }
 }
 

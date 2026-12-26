@@ -25,7 +25,11 @@ import { SiteScopeService } from '../../system/scope/site-scope.service'
 import { DATA_SCOPE_SELF, DATA_SCOPE_SITE, DATA_SCOPE_TEAM } from '../../system/system.constants'
 import { CrmContextEnsureService } from '../account/crm-context-ensure.service'
 import type { EnsuredInquiryCrmContext } from '../account/crm-context-ensure.service'
-import { CrmMailPortRegistry, CrmQuotePortRegistry } from '../crm-ports.registry'
+import {
+  CrmAiTriagePortRegistry,
+  CrmMailPortRegistry,
+  CrmQuotePortRegistry,
+} from '../crm-ports.registry'
 import {
   CRM_ACCOUNT_STATUS,
   CRM_AI_TRIAGE_STATUS,
@@ -49,6 +53,7 @@ import { CrmInquiryItemEntity } from '../entities/crm-inquiry-item.entity'
 import { CrmInquiryEntity } from '../entities/crm-inquiry.entity'
 import { CrmMatchReviewEntity } from '../entities/crm-match-review.entity'
 import { CrmOpportunityEntity } from '../entities/crm-opportunity.entity'
+import { CrmSiteIntakePolicyEntity } from '../entities/crm-site-intake-policy.entity'
 import { CrmTodoEntity } from '../entities/crm-todo.entity'
 import { CrmErrorCode } from '../error-codes'
 import { CrmIntakeService } from '../intake/intake.service'
@@ -56,12 +61,15 @@ import { CRM_PERMISSION_CODES } from '../permissions'
 import { CrmRoutingService } from '../routing/routing.service'
 import type {
   InquiryAccountSummaryVo,
+  InquiryAdoptAiTriageDto,
   InquiryEnsureAccountDto,
   InquiryEnsureAccountResultVo,
   InquiryPageDto,
   InquiryReassignDto,
   InquiryReplyMailDto,
   InquiryReplyMailResultVo,
+  InquiryTriggerAiTriageDto,
+  InquiryTriggerAiTriageResultVo,
   InquiryValidityDto,
   InquiryVo,
   ManualInquiryCreateDto,
@@ -123,6 +131,11 @@ export class CrmInquiryService {
     @Optional()
     @InjectRepository(CrmAccountEntity)
     private readonly accountRepo?: Repository<CrmAccountEntity>,
+    @Optional()
+    private readonly aiTriagePortRegistry?: CrmAiTriagePortRegistry,
+    @Optional()
+    @InjectRepository(CrmSiteIntakePolicyEntity)
+    private readonly intakePolicyRepo?: Repository<CrmSiteIntakePolicyEntity>,
   ) {}
 
   /** 我的工作台：待接单、待首复、逾期跟进与个人待办统计 */
@@ -474,6 +487,223 @@ export class CrmInquiryService {
       contactId: ensured.contact.id,
       opportunityId: ensured.opportunity.id,
     }
+  }
+
+  /** 手动触发或重跑单条询盘的 AI 预审与草稿准备任务 */
+  async triggerAiTriage(
+    id: string,
+    userId: string,
+    dto?: InquiryTriggerAiTriageDto,
+  ): Promise<InquiryTriggerAiTriageResultVo> {
+    const inquiry = await this.getExistsInquiry(id)
+    if (
+      inquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.UNASSIGNED
+      || inquiry.assignmentStatus === CRM_ASSIGNMENT_STATUS.DISPUTED
+    ) {
+      await this.siteScopeService.assertSiteAccess(userId, inquiry.siteId)
+    }
+    else {
+      await this.siteScopeService.assertRecordAccess(userId, {
+        siteId: inquiry.siteId,
+        ownerId: inquiry.ownerId,
+        creatorId: inquiry.creator,
+      })
+    }
+
+    const resolvedPolicyRepo = this.intakePolicyRepo ?? this.tryGetRepository(CrmSiteIntakePolicyEntity)
+    const policy = resolvedPolicyRepo
+      ? await resolvedPolicyRepo.findOne({ where: { siteId: inquiry.siteId } })
+      : null
+
+    const trimmedWorkerId = dto?.workerId?.trim()
+    const explicitWorkerId = trimmedWorkerId && trimmedWorkerId.length > 0 ? trimmedWorkerId : null
+    const workerId = explicitWorkerId ?? policy?.aiWorkerId ?? null
+    const ownerUserId = explicitWorkerId
+      ? userId
+      : (policy?.directOwnerId ?? inquiry.ownerId ?? userId)
+
+    if (!workerId || !this.aiTriagePortRegistry?.hasPort()) {
+      throw businessError(CrmErrorCode.INTAKE_POLICY_AI_WORKER_INVALID.message, {
+        code: CrmErrorCode.INTAKE_POLICY_AI_WORKER_INVALID,
+      })
+    }
+
+    const dispatched = await this.aiTriagePortRegistry.dispatchInquiryTriage({
+      inquiryId: inquiry.id,
+      siteId: inquiry.siteId,
+      workerId,
+      ownerUserId,
+    })
+    if (!dispatched?.taskId) {
+      throw businessError(CrmErrorCode.INTAKE_POLICY_AI_WORKER_INVALID.message, {
+        code: CrmErrorCode.INTAKE_POLICY_AI_WORKER_INVALID,
+      })
+    }
+
+    inquiry.aiTriageStatus = CRM_AI_TRIAGE_STATUS.RUNNING
+    inquiry.aiTriageTaskId = dispatched.taskId
+    if (typeof this.inquiryRepo.save === 'function') {
+      await this.inquiryRepo.save(inquiry)
+    }
+    else if (typeof this.inquiryRepo.update === 'function') {
+      await this.inquiryRepo.update(
+        { id: inquiry.id },
+        {
+          aiTriageStatus: CRM_AI_TRIAGE_STATUS.RUNNING,
+          aiTriageTaskId: dispatched.taskId,
+        },
+      )
+    }
+
+    const logRepo = this.tryGetRepository(CrmActivityLogEntity)
+    if (logRepo) {
+      await logRepo.save(
+        logRepo.create({
+          accountId: inquiry.accountId,
+          opportunityId: inquiry.opportunityId,
+          inquiryId: inquiry.id,
+          actorId: userId,
+          activityType: 'AI_TRIAGE_TRIGGERED',
+          summary: `手动触发询盘 ${inquiry.inquiryNo} 的 AI 预审与草稿生成任务`,
+          metadata: {
+            workerId,
+            taskId: dispatched.taskId,
+          },
+          occurredAt: new Date(),
+        }),
+      )
+    }
+
+    return {
+      inquiryId: inquiry.id,
+      aiTriageStatus: CRM_AI_TRIAGE_STATUS.RUNNING,
+      aiTriageTaskId: dispatched.taskId,
+    }
+  }
+
+  /**
+   * 一键采纳 AI 预审建议的客户分级、标签（去重合并）、行业画像及（可选）询盘有效性判定：
+   * 前置调用幂等 ensureInquiryCrmContext 确保公共邮箱个人买家或历史单自动补齐客户档案。
+   */
+  async adoptAiTriage(
+    id: string,
+    dto: InquiryAdoptAiTriageDto,
+    userId: string,
+  ): Promise<InquiryVo> {
+    const preCheck = await this.getExistsInquiry(id)
+    const snapshot = preCheck.aiTriageSnapshot
+    const hasExplicitOverride = dto.customerTier !== undefined
+      || dto.tags !== undefined
+      || dto.industry !== undefined
+      || dto.aiProfileSummary !== undefined
+      || dto.validityStatus !== undefined
+    if (!snapshot && !hasExplicitOverride) {
+      throw businessError('当前询盘尚无 AI 预审结果可供采纳')
+    }
+
+    const submitted = (preCheck.sourceSnapshot?.submittedContact ?? {}) as Record<string, unknown>
+    const submittedCompany = typeof submitted.companyName === 'string' && submitted.companyName.trim()
+      ? submitted.companyName.trim()
+      : null
+    const trimmedDtoCompany = dto.companyName?.trim()
+    const explicitDtoCompany = trimmedDtoCompany && trimmedDtoCompany.length > 0 ? trimmedDtoCompany : null
+    const preferredCompanyName = explicitDtoCompany ?? submittedCompany ?? null
+
+    await this.dataSource.transaction(async (manager) => {
+      const ensured = await this.requireContextEnsureService().ensureInquiryCrmContext(
+        id,
+        userId,
+        { preferredCompanyName },
+        manager,
+      )
+      await this.backfillSourceMailThreadIfNeeded(ensured, userId, manager)
+
+      const { inquiry, account, opportunity } = ensured
+      const txAccountRepo = manager.getRepository(CrmAccountEntity)
+      const txInquiryRepo = manager.getRepository(CrmInquiryEntity)
+      const txLogRepo = manager.getRepository(CrmActivityLogEntity)
+
+      const adoptProfile = dto.adoptProfile !== false
+      const adoptedFields: string[] = []
+
+      if (adoptProfile) {
+        if (dto.companyName?.trim() && account.companyName !== dto.companyName.trim()) {
+          account.companyName = dto.companyName.trim().slice(0, 180)
+          adoptedFields.push('companyName')
+        }
+
+        const nextTier = dto.customerTier ?? snapshot?.suggestedTier
+        if (typeof nextTier === 'number' && nextTier >= 0 && nextTier <= 4) {
+          account.customerTier = nextTier
+          adoptedFields.push('customerTier')
+        }
+
+        const incomingTags = dto.tags ?? snapshot?.suggestedTags ?? []
+        if (incomingTags.length > 0) {
+          const existingTags = Array.isArray(account.tags) ? account.tags : []
+          const merged = [
+            ...new Set(
+              [...existingTags, ...incomingTags]
+                .map(tag => tag.trim())
+                .filter(Boolean),
+            ),
+          ]
+          account.tags = merged
+          adoptedFields.push('tags')
+        }
+
+        const nextIndustry = dto.industry?.trim() ?? snapshot?.suggestedIndustry?.trim()
+        if (nextIndustry) {
+          account.industry = nextIndustry.slice(0, 120)
+          adoptedFields.push('industry')
+        }
+
+        const nextProfile = dto.aiProfileSummary?.trim() ?? snapshot?.buyerProfileSummary?.trim()
+        if (nextProfile) {
+          account.aiProfileSummary = nextProfile
+          adoptedFields.push('aiProfileSummary')
+        }
+
+        if (adoptedFields.length > 0)
+          await txAccountRepo.save(account)
+      }
+
+      if (dto.adoptValidity === true || dto.validityStatus !== undefined) {
+        const nextValidity = dto.validityStatus ?? snapshot?.suggestedValidity
+        if (
+          nextValidity === CRM_VALIDITY_STATUS.VALID
+          || nextValidity === CRM_VALIDITY_STATUS.INVALID
+          || nextValidity === CRM_VALIDITY_STATUS.DUPLICATE
+        ) {
+          inquiry.validityStatus = nextValidity
+          inquiry.invalidReason = nextValidity === CRM_VALIDITY_STATUS.VALID
+            ? null
+            : ((dto.invalidReason?.trim() ?? snapshot?.validityReason?.trim() ?? null)?.slice(0, 200) ?? null)
+          await txInquiryRepo.save(inquiry)
+          adoptedFields.push('validityStatus')
+        }
+      }
+
+      await txLogRepo.save(
+        txLogRepo.create({
+          accountId: account.id,
+          opportunityId: opportunity.id,
+          inquiryId: inquiry.id,
+          actorId: userId,
+          activityType: 'AI_TRIAGE_ADOPTED',
+          summary: `采纳询盘 ${inquiry.inquiryNo} 的 AI 预审建议（${adoptedFields.join('、') || '无变更'}）`,
+          metadata: {
+            adoptedFields,
+            customerTier: account.customerTier,
+            tags: account.tags,
+            validityStatus: inquiry.validityStatus,
+          },
+          occurredAt: new Date(),
+        }),
+      )
+    })
+
+    return this.getDetail(id, userId)
   }
 
   /** 从询盘商品明细与定制参数一键创建（或幂等复用）商机报价单草稿 */

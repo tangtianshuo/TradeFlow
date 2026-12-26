@@ -75,6 +75,8 @@ import { CRM_MODULE_NAME, CRM_PERMISSION_CODES, CRM_PERMISSIONS } from './permis
 import { CrmAttachmentScanHandler } from './routing/attachment-scan.handler'
 import { CrmHandoverController } from './routing/handover.controller'
 import { CrmHandoverService } from './routing/handover.service'
+import { CrmIntakePolicyController } from './routing/intake-policy.controller'
+import { CrmIntakePolicyService } from './routing/intake-policy.service'
 import { CrmRoutingController } from './routing/routing.controller'
 import { CrmRoutingService } from './routing/routing.service'
 import { CrmSlaCheckHandler } from './routing/sla-check.handler'
@@ -124,6 +126,7 @@ const CRM_ENTITIES = [
     CrmAccountController,
     CrmFollowUpController,
     CrmOpportunityController,
+    CrmIntakePolicyController,
     CrmRoutingController,
     CrmHandoverController,
     CrmLifecycleController,
@@ -134,6 +137,7 @@ const CRM_ENTITIES = [
     CrmOrderLookupRegistry,
     CrmAiTriagePortRegistry,
     CrmQuotePortRegistry,
+    CrmIntakePolicyService,
     CrmRoutingService,
     CrmIntakeService,
     CrmFirstResponseService,
@@ -152,6 +156,7 @@ const CRM_ENTITIES = [
     CrmRecommendationScanDueHandler,
   ],
   exports: [
+    CrmIntakePolicyService,
     CrmRoutingService,
     TypeOrmModule,
     CrmIntakeService,

@@ -23,10 +23,12 @@ import type { PageResult } from '../../../common/interfaces/page-result.interfac
 import { RequirePermissions } from '../../system/permissions'
 import { CRM_PERMISSION_CODES } from '../permissions'
 import {
+  InquiryAdoptAiTriageDto,
   InquiryEnsureAccountDto,
   InquiryPageDto,
   InquiryReassignDto,
   InquiryReplyMailDto,
+  InquiryTriggerAiTriageDto,
   InquiryValidityDto,
   ManualInquiryCreateDto,
   MatchReviewPageDto,
@@ -36,6 +38,7 @@ import {
 import type {
   InquiryEnsureAccountResultVo,
   InquiryReplyMailResultVo,
+  InquiryTriggerAiTriageResultVo,
   InquiryVo,
   MatchReviewVo,
   TeamQueueVo,
@@ -151,6 +154,30 @@ export class CrmInquiryController {
     @CurrentUser() user: AuthUser,
   ): Promise<InquiryVo> {
     return this.inquiryService.updateValidity(id, dto, user.id)
+  }
+
+  @ApiOperation({ summary: '手动触发或重跑单条询盘的 AI 预审与草稿准备任务' })
+  @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_UPDATE)
+  @OperateLog('询盘管理', '手动触发询盘AI预审')
+  @Post('inquiries/:id/trigger-ai-triage')
+  async triggerAiTriage(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: InquiryTriggerAiTriageDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<InquiryTriggerAiTriageResultVo> {
+    return this.inquiryService.triggerAiTriage(id, user.id, dto)
+  }
+
+  @ApiOperation({ summary: '一键采纳 AI 建议的客户等级、标签、行业画像或有效性判定（缺客户主档时自动懒补建）' })
+  @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_UPDATE)
+  @OperateLog('询盘管理', '采纳询盘AI预审建议')
+  @Post('inquiries/:id/adopt-ai-triage')
+  async adoptAiTriage(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: InquiryAdoptAiTriageDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<InquiryVo> {
+    return this.inquiryService.adoptAiTriage(id, dto, user.id)
   }
 
   @ApiOperation({ summary: '基于询盘商品快照与定制参数一键创建（或幂等复用）商机报价单草稿' })
