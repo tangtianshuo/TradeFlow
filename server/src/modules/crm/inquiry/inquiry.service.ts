@@ -4,11 +4,12 @@
  *
  * 描述: 询盘工作台、团队队列、原子认领、主管改派、有效性判定与匹配争议裁决服务
  */
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable, Logger, Optional } from '@nestjs/common'
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
 import { In, IsNull, LessThan } from 'typeorm'
 import type { DataSource, Repository } from 'typeorm'
 
+import { GlobalErrorCode } from '../../../common/errors/error-code'
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
 import { MailThreadEntity } from '../../mail/entities/mail-thread.entity'
@@ -22,8 +23,11 @@ import { SystemErrorCode } from '../../system/error-codes'
 import { PermissionService } from '../../system/permission.service'
 import { SiteScopeService } from '../../system/scope/site-scope.service'
 import { DATA_SCOPE_SELF, DATA_SCOPE_SITE, DATA_SCOPE_TEAM } from '../../system/system.constants'
+import { CrmContextEnsureService } from '../account/crm-context-ensure.service'
+import { CrmMailPortRegistry, CrmQuotePortRegistry } from '../crm-ports.registry'
 import {
   CRM_ACCOUNT_STATUS,
+  CRM_AI_TRIAGE_STATUS,
   CRM_ASSIGNMENT_STATUS,
   CRM_IDENTITY_TYPE,
   CRM_INQUIRY_SOURCE,
@@ -50,8 +54,13 @@ import { CrmIntakeService } from '../intake/intake.service'
 import { CRM_PERMISSION_CODES } from '../permissions'
 import { CrmRoutingService } from '../routing/routing.service'
 import type {
+  InquiryAccountSummaryVo,
+  InquiryEnsureAccountDto,
+  InquiryEnsureAccountResultVo,
   InquiryPageDto,
   InquiryReassignDto,
+  InquiryReplyMailDto,
+  InquiryReplyMailResultVo,
   InquiryValidityDto,
   InquiryVo,
   ManualInquiryCreateDto,
@@ -62,6 +71,21 @@ import type {
   WorkbenchQuery,
   WorkbenchVo,
 } from './dto/inquiry.dto'
+
+interface CrmOpportunityQuoteSummary {
+  id: string
+  quoteGroupNo?: string
+  versionNo?: number
+  opportunityId: string
+  siteId: string
+  status: number
+  pdfStorageKey?: string | null
+  pdfSha256?: string | null
+}
+
+const QUOTE_STATUS_DRAFT = 0
+const QUOTE_STATUS_READY_TO_SEND = 2
+const QUOTE_STATUS_SENT = 3
 
 @Injectable()
 export class CrmInquiryService {
@@ -89,6 +113,15 @@ export class CrmInquiryService {
     private readonly intakeService: CrmIntakeService,
     private readonly routingService: CrmRoutingService,
     private readonly notificationService: NotificationService,
+    @Optional()
+    private readonly contextEnsureService?: CrmContextEnsureService,
+    @Optional()
+    private readonly mailPortRegistry?: CrmMailPortRegistry,
+    @Optional()
+    private readonly quotePortRegistry?: CrmQuotePortRegistry,
+    @Optional()
+    @InjectRepository(CrmAccountEntity)
+    private readonly accountRepo?: Repository<CrmAccountEntity>,
   ) {}
 
   /** 我的工作台：待接单、待首复、逾期跟进与个人待办统计 */
@@ -391,7 +424,269 @@ export class CrmInquiryService {
       scanStatus: att.scanStatus,
       scanDetail: att.scanDetail,
     }))
+
+    if (crossSiteNotice) {
+      vo.accountSummary = null
+      vo.mailThreads = []
+      vo.quotes = []
+      return vo
+    }
+
+    const resolvedAccountRepo = this.accountRepo ?? this.tryGetRepository(CrmAccountEntity)
+    const [account, mailThreads, quotes] = await Promise.all([
+      inquiry.accountId && resolvedAccountRepo
+        ? resolvedAccountRepo.findOne({ where: { id: inquiry.accountId } })
+        : Promise.resolve(null),
+      this.mailPortRegistry && (inquiry.opportunityId || inquiry.sourceMailMessageId)
+        ? this.mailPortRegistry.listThreadsByOpportunity({
+            siteId: inquiry.siteId,
+            opportunityId: inquiry.opportunityId,
+            sourceMailMessageId: inquiry.sourceMailMessageId,
+            userId,
+          })
+        : Promise.resolve([]),
+      this.quotePortRegistry && inquiry.opportunityId
+        ? this.quotePortRegistry.listQuotesByOpportunity(inquiry.opportunityId, userId)
+        : Promise.resolve([]),
+    ])
+
+    vo.accountSummary = account ? this.toAccountSummaryVo(account) : null
+    vo.mailThreads = mailThreads
+    vo.quotes = quotes
     return vo
+  }
+
+  /** 为公共邮箱个人买家或历史迁移询盘显式/幂等补建关联客户、联系人与商机 */
+  async ensureAccountForInquiry(
+    id: string,
+    userId: string,
+    dto?: InquiryEnsureAccountDto,
+  ): Promise<InquiryEnsureAccountResultVo> {
+    const ensured = await this.requireContextEnsureService().ensureInquiryCrmContext(
+      id,
+      userId,
+      { preferredCompanyName: dto?.preferredCompanyName },
+    )
+    return {
+      accountId: ensured.account.id,
+      contactId: ensured.contact.id,
+      opportunityId: ensured.opportunity.id,
+    }
+  }
+
+  /** 从询盘商品明细与定制参数一键创建（或幂等复用）商机报价单草稿 */
+  async createQuoteDraftFromInquiry(id: string, userId: string): Promise<unknown> {
+    await this.assertDownstreamPermission(userId, 'order:quote:create')
+
+    const { inquiry, account, opportunity } = await this.requireContextEnsureService()
+      .ensureInquiryCrmContext(id, userId)
+
+    if (!this.quotePortRegistry?.hasPort()) {
+      throw businessError('快速报价模块端口尚未就绪，无法生成报价草稿')
+    }
+
+    const draft = await this.quotePortRegistry.createDraftFromInquiry({
+      inquiryId: inquiry.id,
+      siteId: inquiry.siteId,
+      accountId: account.id,
+      opportunityId: opportunity.id,
+      userId,
+    })
+
+    const draftRecord = (typeof draft === 'object' && draft !== null ? draft : {}) as Record<string, unknown>
+    const logRepo = this.tryGetRepository(CrmActivityLogEntity)
+    if (logRepo) {
+      await logRepo.save(
+        logRepo.create({
+          accountId: account.id,
+          opportunityId: opportunity.id,
+          inquiryId: inquiry.id,
+          actorId: userId,
+          activityType: 'INQUIRY_QUOTE_DRAFT_CREATED',
+          summary: `从询盘 ${inquiry.inquiryNo} 生成/打开快速报价草稿`,
+          metadata: {
+            quoteId: typeof draftRecord.id === 'string' ? draftRecord.id : null,
+            quoteGroupNo: typeof draftRecord.quoteGroupNo === 'string' ? draftRecord.quoteGroupNo : null,
+          },
+          occurredAt: new Date(),
+        }),
+      )
+    }
+
+    return draft
+  }
+
+  /**
+   * 询盘单屏品牌邮箱回复（合并正式报价状态机）：
+   * - 未附带报价单或附带已冻结 SENT 报价：校验 mail:message:send，经 CrmMailPort 直接入队品牌发信并推进 NEW 商机至 QUALIFYING
+   * - 附带未发出 DRAFT / READY_TO_SEND 报价：校验 order:quote:send，委托 OrderQuoteService.send（支持单人自审直发与自定义正文）
+   */
+  async replyInquiryMail(
+    id: string,
+    dto: InquiryReplyMailDto,
+    userId: string,
+  ): Promise<InquiryReplyMailResultVo> {
+    const { inquiry, account, contact, opportunity } = await this.requireContextEnsureService()
+      .ensureInquiryCrmContext(id, userId)
+
+    const trimmedEmail = contact.primaryEmail?.trim()
+    const recipientEmail = trimmedEmail && trimmedEmail.length > 0 ? trimmedEmail : null
+    if (!recipientEmail) {
+      throw businessError(CrmErrorCode.INQUIRY_RECIPIENT_EMAIL_MISSING.message, {
+        code: CrmErrorCode.INQUIRY_RECIPIENT_EMAIL_MISSING,
+      })
+    }
+
+    let attachedSentQuote: CrmOpportunityQuoteSummary | null = null
+
+    if (dto.attachQuoteId) {
+      if (!this.quotePortRegistry?.hasPort()) {
+        throw businessError('快速报价模块端口尚未就绪，无法附带报价单')
+      }
+
+      const quotes = (await this.quotePortRegistry.listQuotesByOpportunity(
+        opportunity.id,
+        userId,
+      )) as CrmOpportunityQuoteSummary[]
+      const targetQuote = quotes.find(item => item.id === dto.attachQuoteId)
+      if (
+        targetQuote?.opportunityId !== opportunity.id
+        || targetQuote.siteId !== inquiry.siteId
+      ) {
+        throw businessError('所选报价单不存在或不属于当前询盘关联商机')
+      }
+
+      if (
+        targetQuote.status === QUOTE_STATUS_DRAFT
+        || targetQuote.status === QUOTE_STATUS_READY_TO_SEND
+      ) {
+        await this.assertDownstreamPermission(userId, 'order:quote:send')
+        await this.quotePortRegistry.sendQuoteFromInquiry({
+          quoteId: targetQuote.id,
+          recipientEmail,
+          senderIdentityId: dto.senderIdentityId ?? null,
+          subject: dto.subject.trim(),
+          bodyHtml: dto.bodyHtml,
+          autoApproveIfPermitted: true,
+          userId,
+        })
+
+        const logRepo = this.tryGetRepository(CrmActivityLogEntity)
+        if (logRepo) {
+          await logRepo.save(
+            logRepo.create({
+              accountId: account.id,
+              opportunityId: opportunity.id,
+              inquiryId: inquiry.id,
+              actorId: userId,
+              activityType: 'INQUIRY_QUOTE_MAIL_SENT',
+              summary: `从询盘 ${inquiry.inquiryNo} 通过品牌邮箱发送正式报价单（${targetQuote.quoteGroupNo ?? targetQuote.id}）`,
+              metadata: {
+                quoteId: targetQuote.id,
+                quoteGroupNo: targetQuote.quoteGroupNo ?? null,
+                toEmail: recipientEmail,
+                subject: dto.subject.trim(),
+              },
+              occurredAt: new Date(),
+            }),
+          )
+        }
+
+        const latestOpp = await this.oppRepo.findOne({ where: { id: opportunity.id } })
+        return {
+          quoteSent: true,
+          opportunityStage: latestOpp?.stage ?? opportunity.stage,
+        }
+      }
+
+      if (targetQuote.status === QUOTE_STATUS_SENT) {
+        if (!targetQuote.pdfStorageKey) {
+          throw businessError('所选已发出报价单缺少冻结 PDF 附件，无法随邮件重发')
+        }
+        attachedSentQuote = targetQuote
+      }
+      else {
+        throw businessError('所选报价单状态不可随邮件发送，请选择草稿、待发送或已正式发出的报价版本')
+      }
+    }
+
+    await this.assertDownstreamPermission(userId, 'mail:message:send')
+    if (!this.mailPortRegistry?.hasPort()) {
+      throw businessError(CrmErrorCode.INQUIRY_MAIL_PORT_UNAVAILABLE.message, {
+        code: CrmErrorCode.INQUIRY_MAIL_PORT_UNAVAILABLE,
+      })
+    }
+
+    const now = new Date()
+    return this.dataSource.transaction(async (manager) => {
+      if (inquiry.sourceMailMessageId) {
+        await this.mailPortRegistry!.backfillThreadCrmContext(
+          {
+            mailMessageId: inquiry.sourceMailMessageId,
+            accountId: account.id,
+            contactId: contact.id,
+            opportunityId: opportunity.id,
+            ownerId: inquiry.ownerId ?? userId,
+          },
+          manager,
+        )
+      }
+
+      const mailRes = await this.mailPortRegistry!.enqueueOneToOneMail(
+        {
+          recommendationTaskId: `inquiry-reply:${inquiry.id}:${now.getTime()}`,
+          siteId: inquiry.siteId,
+          accountId: account.id,
+          contactId: contact.id,
+          opportunityId: opportunity.id,
+          toEmail: recipientEmail,
+          senderIdentityId: dto.senderIdentityId ?? null,
+          subject: dto.subject.trim(),
+          bodyHtml: dto.bodyHtml,
+          ownerId: userId,
+          ...(attachedSentQuote
+            ? {
+                attachmentStorageKey: attachedSentQuote.pdfStorageKey ?? null,
+                attachmentSha256: attachedSentQuote.pdfSha256 ?? null,
+                attachmentFileName: `Quotation-${attachedSentQuote.quoteGroupNo ?? 'Quote'}-v${attachedSentQuote.versionNo ?? 1}.pdf`,
+              }
+            : {}),
+        },
+        manager,
+      )
+
+      const txOppRepo = manager.getRepository(CrmOpportunityEntity)
+      const currentOpp = (await txOppRepo.findOne({ where: { id: opportunity.id } })) ?? opportunity
+      if (currentOpp.stage === CRM_OPPORTUNITY_STAGE.NEW) {
+        currentOpp.stage = CRM_OPPORTUNITY_STAGE.QUALIFYING
+        await txOppRepo.save(currentOpp)
+      }
+
+      const txLogRepo = manager.getRepository(CrmActivityLogEntity)
+      await txLogRepo.save(
+        txLogRepo.create({
+          accountId: account.id,
+          opportunityId: opportunity.id,
+          inquiryId: inquiry.id,
+          actorId: userId,
+          activityType: 'INQUIRY_REPLY_MAIL_SENT',
+          summary: `通过品牌邮箱回复询盘 ${inquiry.inquiryNo}：${dto.subject.trim()}`,
+          metadata: {
+            mailMessageId: mailRes.mailMessageId,
+            toEmail: recipientEmail,
+            subject: dto.subject.trim(),
+            attachedQuoteId: attachedSentQuote?.id ?? null,
+          },
+          occurredAt: now,
+        }),
+      )
+
+      return {
+        mailMessageId: mailRes.mailMessageId,
+        quoteSent: false,
+        opportunityStage: currentOpp.stage,
+      }
+    })
   }
 
   /** 销售手工登记线下/电话等真实询盘 */
@@ -957,6 +1252,50 @@ export class CrmInquiryService {
       firstReplyDeadlineAt: entity.firstReplyDeadlineAt,
       acceptedAt: entity.acceptedAt,
       receivedAt: entity.receivedAt,
+      customizationMeta: entity.customizationMeta ?? null,
+      aiTriageStatus: entity.aiTriageStatus ?? CRM_AI_TRIAGE_STATUS.IDLE,
+      aiTriageTaskId: entity.aiTriageTaskId ?? null,
+      aiTriageSnapshot: entity.aiTriageSnapshot ?? null,
+    }
+  }
+
+  private toAccountSummaryVo(account: CrmAccountEntity): InquiryAccountSummaryVo {
+    return {
+      id: account.id,
+      accountNo: account.accountNo,
+      companyName: account.companyName,
+      customerTier: account.customerTier,
+      tags: Array.isArray(account.tags) ? account.tags : [],
+      industry: account.industry,
+      aiProfileSummary: account.aiProfileSummary,
+    }
+  }
+
+  private requireContextEnsureService(): CrmContextEnsureService {
+    if (!this.contextEnsureService) {
+      throw businessError('询盘客户上下文补建服务尚未注入')
+    }
+    return this.contextEnsureService
+  }
+
+  private async assertDownstreamPermission(userId: string, code: string): Promise<void> {
+    const codes = await this.permissionService.getUserPermissionCodes(userId)
+    if (!codes.includes(code)) {
+      throw businessError(`缺少操作权限（${code}）`, {
+        status: 403,
+        code: GlobalErrorCode.FORBIDDEN,
+      })
+    }
+  }
+
+  private tryGetRepository<T extends object>(target: new () => T): Repository<T> | null {
+    if (typeof this.dataSource?.getRepository !== 'function')
+      return null
+    try {
+      return this.dataSource.getRepository(target) ?? null
+    }
+    catch {
+      return null
     }
   }
 

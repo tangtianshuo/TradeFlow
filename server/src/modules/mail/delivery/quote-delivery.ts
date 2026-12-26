@@ -38,9 +38,23 @@ export async function saveDelivery(repo: Repository<MailMessageEntity>, message:
     }, accepted
       ? { status: ORDER_QUOTE_STATUS.SENT, sentAt: now, frozenAt: now }
       : { mailMessageId: null })
-    const opportunityId = message.routingEvidence.pricingOpportunityId
+    const pricingOpportunityId = message.routingEvidence.pricingOpportunityId
+    const opportunityId = typeof pricingOpportunityId === 'string'
+      ? pricingOpportunityId
+      : message.routingEvidence.opportunityId
     if (accepted && typeof opportunityId === 'string' && message.siteId) {
-      await manager.update(CrmOpportunityEntity, { id: opportunityId, originSiteId: message.siteId, accountId: String(message.routingEvidence.accountId), stage: In([Stage.NEW, Stage.QUALIFYING]) }, { stage: Stage.QUOTED })
+      await manager.update(
+        CrmOpportunityEntity,
+        {
+          id: opportunityId,
+          originSiteId: message.siteId,
+          ...(typeof pricingOpportunityId === 'string'
+            ? { accountId: String(message.routingEvidence.accountId) }
+            : {}),
+          stage: In([Stage.NEW, Stage.QUALIFYING]),
+        },
+        { stage: Stage.QUOTED },
+      )
     }
   })
 }

@@ -19,6 +19,8 @@ import {
 } from 'class-validator'
 
 import { PageParamDto } from '../../../../common/dto/page.dto'
+import type { CrmOpportunityMailThreadItem } from '../../crm-ports.registry'
+import type { CrmAiTriageSnapshot, CrmInquiryCustomizationMeta } from '../../crm.constants'
 import { PublicInquiryItemDto } from '../../intake/dto/intake.dto'
 
 export class InquiryPageDto extends PageParamDto {
@@ -186,6 +188,59 @@ export class ResolveMatchReviewDto {
   assignOwnerId?: string
 }
 
+export class InquiryReplyMailDto {
+  @ApiProperty({ description: '回复邮件主题' })
+  @IsString({ message: '邮件主题不能为空' })
+  @MinLength(1, { message: '邮件主题不能为空' })
+  @MaxLength(200, { message: '邮件主题长度不能超过 200' })
+  subject: string
+
+  @ApiProperty({ description: '回复邮件正文 HTML' })
+  @IsString({ message: '邮件正文不能为空' })
+  @MinLength(1, { message: '邮件正文不能为空' })
+  bodyHtml: string
+
+  @ApiPropertyOptional({ description: '指定品牌发信身份 ID（缺省取该站默认发信身份）' })
+  @IsOptional()
+  @IsUUID('4', { message: 'senderIdentityId 必须为合法 UUID' })
+  senderIdentityId?: string
+
+  @ApiPropertyOptional({ description: '附带的当前商机报价单版本 ID' })
+  @IsOptional()
+  @IsUUID('4', { message: 'attachQuoteId 必须为合法 UUID' })
+  attachQuoteId?: string
+}
+
+export class InquiryEnsureAccountDto {
+  @ApiPropertyOptional({ description: '指定客户公司名称（缺省自动取提交公司名或个人占位名）' })
+  @IsOptional()
+  @IsString({ message: 'preferredCompanyName 必须为字符串' })
+  @MaxLength(180, { message: '公司名称长度不能超过 180' })
+  preferredCompanyName?: string
+}
+
+export interface InquiryReplyMailResultVo {
+  mailMessageId?: string
+  quoteSent?: boolean
+  opportunityStage: number
+}
+
+export interface InquiryEnsureAccountResultVo {
+  accountId: string
+  contactId: string
+  opportunityId: string
+}
+
+export interface InquiryAccountSummaryVo {
+  id: string
+  accountNo: string
+  companyName: string
+  customerTier: number
+  tags: string[]
+  industry: string | null
+  aiProfileSummary: string | null
+}
+
 export interface InquiryItemVo {
   id: string
   productId: string | null
@@ -229,6 +284,13 @@ export interface InquiryVo {
   firstReplyDeadlineAt: Date | null
   acceptedAt: Date | null
   receivedAt: Date
+  customizationMeta?: CrmInquiryCustomizationMeta | null
+  aiTriageStatus?: number
+  aiTriageTaskId?: string | null
+  aiTriageSnapshot?: CrmAiTriageSnapshot | null
+  accountSummary?: InquiryAccountSummaryVo | null
+  mailThreads?: CrmOpportunityMailThreadItem[]
+  quotes?: unknown[]
   crossSiteNotice?: string | null
   items?: InquiryItemVo[]
   attachments?: InquiryAttachmentVo[]

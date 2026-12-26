@@ -156,6 +156,7 @@ const CRM_ENTITIES = [
     TypeOrmModule,
     CrmIntakeService,
     CrmFirstResponseService,
+    CrmInquiryService,
     CrmContextEnsureService,
     CrmLifecycleService,
     CrmHandoverHookRegistry,

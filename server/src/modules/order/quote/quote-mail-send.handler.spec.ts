@@ -13,6 +13,7 @@ function makeQuote(overrides: Partial<OrderQuoteEntity> = {}): OrderQuoteEntity 
   quote.quoteGroupNo = overrides.quoteGroupNo ?? 'QT-20261213-000001'
   quote.versionNo = overrides.versionNo ?? 2
   quote.siteId = overrides.siteId ?? 'site-1'
+  quote.opportunityId = overrides.opportunityId ?? 'opp-1'
   quote.accountId = overrides.accountId ?? 'acc-1'
   quote.ownerId = overrides.ownerId ?? 'sales-1'
   quote.creator = overrides.creator ?? 'sales-1'
@@ -126,5 +127,26 @@ describe('OrderQuoteMailSendHandler', () => {
     await expect(handler.handle(buildTask({ quoteId: 'quote-1', recipientEmail: 'buyer@example.com' })))
       .rejects.toThrow('品牌邮箱未配置')
     expect(quoteRepo.save).not.toHaveBeenCalled()
+  })
+
+  it('传入自定义 bodyHtml 时应清洗危险脚本并透传，且携带 opportunityId 归入商机邮件会话', async () => {
+    const quote = makeQuote({ opportunityId: 'opp-solo-1', accountId: 'acc-solo-1' })
+    quoteRepo.findOne.mockResolvedValueOnce(quote)
+
+    const outcome = await handler.handle(buildTask({
+      quoteId: 'quote-1',
+      recipientEmail: 'buyer@example.com',
+      subject: 'Re: Eyewash Inquiry & Quotation',
+      bodyHtml: '<script>alert(1)</script><p onclick="steal()">Dear Buyer, custom quote body here.</p>',
+    }))
+
+    expect(outcome.outcome).toBe('succeeded')
+    expect(enqueueOneToOneMail).toHaveBeenCalledWith(expect.objectContaining({
+      accountId: 'acc-solo-1',
+      opportunityId: 'opp-solo-1',
+      toEmail: 'buyer@example.com',
+      subject: 'Re: Eyewash Inquiry & Quotation',
+      bodyHtml: '<p>Dear Buyer, custom quote body here.</p>',
+    }), expect.anything())
   })
 })

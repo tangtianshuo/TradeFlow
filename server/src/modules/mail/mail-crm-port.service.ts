@@ -135,6 +135,7 @@ export class MailCrmPortService implements CrmMailPort {
             ...(input.attachmentSha256 ? { pdfSha256: input.attachmentSha256 } : {}),
             contactId: input.contactId,
             accountId: input.accountId,
+            ...(input.opportunityId ? { opportunityId: input.opportunityId } : {}),
           },
           deliveryStatus: MAIL_DELIVERY_STATUS.QUEUED,
           sentOrReceivedAt: now,

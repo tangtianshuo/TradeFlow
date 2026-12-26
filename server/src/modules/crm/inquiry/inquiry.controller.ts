@@ -23,15 +23,19 @@ import type { PageResult } from '../../../common/interfaces/page-result.interfac
 import { RequirePermissions } from '../../system/permissions'
 import { CRM_PERMISSION_CODES } from '../permissions'
 import {
-  WorkbenchQuery,
+  InquiryEnsureAccountDto,
   InquiryPageDto,
   InquiryReassignDto,
+  InquiryReplyMailDto,
   InquiryValidityDto,
   ManualInquiryCreateDto,
   MatchReviewPageDto,
   ResolveMatchReviewDto,
+  WorkbenchQuery,
 } from './dto/inquiry.dto'
 import type {
+  InquiryEnsureAccountResultVo,
+  InquiryReplyMailResultVo,
   InquiryVo,
   MatchReviewVo,
   TeamQueueVo,
@@ -147,6 +151,41 @@ export class CrmInquiryController {
     @CurrentUser() user: AuthUser,
   ): Promise<InquiryVo> {
     return this.inquiryService.updateValidity(id, dto, user.id)
+  }
+
+  @ApiOperation({ summary: '基于询盘商品快照与定制参数一键创建（或幂等复用）商机报价单草稿' })
+  @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_UPDATE)
+  @OperateLog('询盘管理', '一键生成报价草稿')
+  @Post('inquiries/:id/quote-draft')
+  async createQuoteDraftFromInquiry(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<unknown> {
+    return this.inquiryService.createQuoteDraftFromInquiry(id, user.id)
+  }
+
+  @ApiOperation({ summary: '在询盘指挥抽屉以站点品牌邮箱发送回复（支持合并正式发报价或重发已冻结报价）' })
+  @RequirePermissions(CRM_PERMISSION_CODES.INQUIRY_UPDATE)
+  @OperateLog('询盘管理', '单屏品牌邮箱回复')
+  @Post('inquiries/:id/reply-mail')
+  async replyInquiryMail(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: InquiryReplyMailDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<InquiryReplyMailResultVo> {
+    return this.inquiryService.replyInquiryMail(id, dto, user.id)
+  }
+
+  @ApiOperation({ summary: '为公共邮箱个人买家或历史导入询盘显式/幂等补建关联客户、联系人与商机' })
+  @RequirePermissions(CRM_PERMISSION_CODES.ACCOUNT_UPDATE)
+  @OperateLog('询盘管理', '补建关联客户档案')
+  @Post('inquiries/:id/ensure-account')
+  async ensureAccountForInquiry(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: InquiryEnsureAccountDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<InquiryEnsureAccountResultVo> {
+    return this.inquiryService.ensureAccountForInquiry(id, user.id, dto)
   }
 
   @ApiOperation({ summary: '查看匹配歧义/跨站撞单审核队列' })

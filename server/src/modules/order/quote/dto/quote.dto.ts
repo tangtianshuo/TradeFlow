@@ -304,6 +304,11 @@ export class QuoteSendDto {
   @IsString({ message: 'offlineProofNote 必须为字符串' })
   @MaxLength(255, { message: 'offlineProofNote 长度不能超过 255' })
   offlineProofNote?: string
+
+  @ApiPropertyOptional({ description: '单人模式下若当前操作人持有审批权限则合并自审直发' })
+  @IsOptional()
+  @IsBoolean({ message: 'autoApproveIfPermitted 必须为布尔值' })
+  autoApproveIfPermitted?: boolean
 }
 
 export class BuyerConfirmationCreateDto {
