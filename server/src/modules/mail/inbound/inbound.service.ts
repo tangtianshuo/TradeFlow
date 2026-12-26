@@ -14,11 +14,22 @@ import type { StorageService } from '../../../common/storage/storage.interface'
 import { STORAGE_SERVICE } from '../../../common/storage/storage.interface'
 import { normalizeStorageKey } from '../../../common/storage/storage.interface'
 import { OutboxService } from '../../../worker/outbox.service'
-import { CRM_INQUIRY_SOURCE } from '../../crm/crm.constants'
+import {
+  CRM_INQUIRY_SOURCE,
+  CRM_TODO_STATUS,
+  CRM_TODO_TYPE,
+} from '../../crm/crm.constants'
+import { CrmActivityLogEntity } from '../../crm/entities/crm-activity-log.entity'
 import { CrmContactEntity } from '../../crm/entities/crm-contact.entity'
+import { CrmInquiryEntity } from '../../crm/entities/crm-inquiry.entity'
+import { CrmTodoEntity } from '../../crm/entities/crm-todo.entity'
 import type { UnifiedIntakeInput } from '../../crm/intake/intake.service'
 import { CrmIntakeService } from '../../crm/intake/intake.service'
+import { CrmRoutingService } from '../../crm/routing/routing.service'
+import { calcSlaDeadline } from '../../crm/routing/sla.utils'
 import { registerReply } from '../../growth/prospect/reply-record'
+import { NOTIFICATION_BIZ_TYPES } from '../../notification/notification.constants'
+import { NotificationService } from '../../notification/notification.service'
 import { MailAttachmentEntity } from '../entities/mail-attachment.entity'
 import { MailInboundRecordEntity } from '../entities/mail-inbound-record.entity'
 import type { MailMailboxEntity } from '../entities/mail-mailbox.entity'
@@ -85,6 +96,19 @@ export class MailInboundService {
     private readonly storageService?: StorageService,
     @Optional()
     private readonly crmIntakeService?: CrmIntakeService,
+    @Optional()
+    @InjectRepository(CrmInquiryEntity)
+    private readonly inquiryRepo?: Repository<CrmInquiryEntity>,
+    @Optional()
+    @InjectRepository(CrmActivityLogEntity)
+    private readonly activityLogRepo?: Repository<CrmActivityLogEntity>,
+    @Optional()
+    @InjectRepository(CrmTodoEntity)
+    private readonly todoRepo?: Repository<CrmTodoEntity>,
+    @Optional()
+    private readonly notificationService?: NotificationService,
+    @Optional()
+    private readonly crmRoutingService?: CrmRoutingService,
   ) {}
 
   /**
@@ -220,7 +244,7 @@ export class MailInboundService {
     const siteId = routeDecision.kind === 'UNIQUE' ? routeDecision.siteId : null
 
     // 5. 事务落库：消息 + 线程归并 + 待归站队列 + 退信抑制联动
-    const messageId = await this.dataSource.transaction(async (manager) => {
+    const { messageId, thread: archivedThread } = await this.dataSource.transaction(async (manager) => {
       const txMessageRepo = manager.getRepository(MailMessageEntity)
       const txThreadRepo = manager.getRepository(MailThreadEntity)
 
@@ -308,13 +332,13 @@ export class MailInboundService {
         await this.linkBounceToOutbound(manager, mailbox.id, parsed)
       }
 
-      return message.id
+      return { messageId: message.id, thread }
     })
 
     // 6. 附件私有落盘（事务外：存储失败仅记录，不影响正文归档）
     await this.storeAttachments({ mailbox, messageId, siteId, parsed })
 
-    // 7. 唯一可信路由的真实业务入站：转交 CRM 统一受理引擎（降级容忍）
+    // 7. 唯一可信路由的真实业务入站：转交 CRM 统一受理引擎并回填线程上下文（降级容忍）
     if (
       !isSentFolder
       && classification.messageKind === MAIL_MESSAGE_KIND.BUSINESS
@@ -331,23 +355,204 @@ export class MailInboundService {
         sourceMailMessageId: messageId,
         receivedAt: parsed.sentOrReceivedAt,
       }
-      await this.crmIntakeService.intake(intakeInput).catch(async (err: unknown) => {
-        const message = err instanceof Error ? err.message : String(err)
-        this.logger.warn(`邮箱入站转交 CRM 受理失败，已入队异步重试 [messageId=${messageId}]：${message}`)
-        // 受理失败不能只留归档：入队重试任务按退避重试，避免后续同步因指纹去重跳过而永久漏单
-        await this.outboxService.enqueue({
-          taskType: MAIL_OUTBOX_TASKS.INTAKE_RETRY,
-          idempotencyKey: `mail:intake:${messageId}`,
-          payload: { mailMessageId: messageId, siteId: siteId! } satisfies IntakeRetryPayload,
-          isOutbound: false,
-        }).catch((enqueueErr: unknown) => {
-          const enqueueMsg = enqueueErr instanceof Error ? enqueueErr.message : String(enqueueErr)
-          this.logger.error(`受理重试任务入队失败，需人工核查 [messageId=${messageId}]：${enqueueMsg}`)
+      await this.crmIntakeService.intake(intakeInput)
+        .then(async (intakeResult) => {
+          await this.backfillInboundThreadFromIntake(archivedThread, intakeResult)
         })
+        .catch(async (err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err)
+          this.logger.warn(`邮箱入站转交 CRM 受理失败，已入队异步重试 [messageId=${messageId}]：${message}`)
+          // 受理失败不能只留归档：入队重试任务按退避重试，避免后续同步因指纹去重跳过而永久漏单
+          await this.outboxService.enqueue({
+            taskType: MAIL_OUTBOX_TASKS.INTAKE_RETRY,
+            idempotencyKey: `mail:intake:${messageId}`,
+            payload: { mailMessageId: messageId, siteId: siteId! } satisfies IntakeRetryPayload,
+            isOutbound: false,
+          }).catch((enqueueErr: unknown) => {
+            const enqueueMsg = enqueueErr instanceof Error ? enqueueErr.message : String(enqueueErr)
+            this.logger.error(`受理重试任务入队失败，需人工核查 [messageId=${messageId}]：${enqueueMsg}`)
+          })
+        })
+    }
+
+    // 8. 已有业务线程收到买家新回信：联动 CRM 客户时间线、去重创建跟进待办并推送深链通知
+    if (
+      !isSentFolder
+      && classification.messageKind === MAIL_MESSAGE_KIND.BUSINESS
+      && Boolean(replyChainThreadId)
+      && Boolean(archivedThread.opportunityId)
+    ) {
+      await this.handleBuyerReplyToOpportunityThread({
+        thread: archivedThread,
+        messageId,
+        effectiveSiteId: archivedThread.siteId ?? siteId,
+        parsed,
       })
     }
 
     return 'ARCHIVED'
+  }
+
+  /** 新外部业务邮件经 CRM 受理后，将客户/联系人/商机/负责人回填至原 mail_thread（仅覆盖空字段） */
+  private async backfillInboundThreadFromIntake(
+    fallbackThread: MailThreadEntity,
+    intakeResult: unknown,
+  ): Promise<void> {
+    if (!intakeResult || typeof intakeResult !== 'object')
+      return
+
+    const extra = intakeResult as {
+      inquiryId?: string
+      accountId?: string | null
+      contactId?: string | null
+      opportunityId?: string | null
+      ownerId?: string | null
+    }
+
+    const needLookupInquiry = (
+      extra.accountId === undefined
+      && extra.contactId === undefined
+      && extra.opportunityId === undefined
+      && extra.ownerId === undefined
+      && Boolean(extra.inquiryId)
+      && Boolean(this.inquiryRepo)
+    )
+    const inquiry = needLookupInquiry
+      ? await this.inquiryRepo!.findOne({ where: { id: extra.inquiryId! } })
+      : null
+
+    const resolvedAccountId = extra.accountId !== undefined ? extra.accountId : (inquiry?.accountId ?? null)
+    const resolvedContactId = extra.contactId !== undefined ? extra.contactId : (inquiry?.contactId ?? null)
+    const resolvedOpportunityId = extra.opportunityId !== undefined ? extra.opportunityId : (inquiry?.opportunityId ?? null)
+    const resolvedOwnerId = extra.ownerId !== undefined ? extra.ownerId : (inquiry?.ownerId ?? null)
+
+    const targetThread = (fallbackThread.id
+      ? await this.threadRepo.findOne({ where: { id: fallbackThread.id } })
+      : null) ?? fallbackThread
+
+    let changed = false
+    if (targetThread.accountId == null && resolvedAccountId != null) {
+      targetThread.accountId = resolvedAccountId
+      changed = true
+    }
+    if (targetThread.contactId == null && resolvedContactId != null) {
+      targetThread.contactId = resolvedContactId
+      changed = true
+    }
+    if (targetThread.opportunityId == null && resolvedOpportunityId != null) {
+      targetThread.opportunityId = resolvedOpportunityId
+      changed = true
+    }
+    if (targetThread.ownerId == null && resolvedOwnerId != null) {
+      targetThread.ownerId = resolvedOwnerId
+      changed = true
+    }
+
+    if (changed)
+      await this.threadRepo.save(targetThread)
+  }
+
+  /** 买家对既有商机邮件线程回信：写活动时间线、去重创建 4h 工时跟进待办并推送实时提醒 */
+  private async handleBuyerReplyToOpportunityThread(input: {
+    thread: MailThreadEntity
+    messageId: string
+    effectiveSiteId: string | null
+    parsed: ParsedImapMessage
+  }): Promise<void> {
+    const { thread, messageId, effectiveSiteId, parsed } = input
+    const opportunityId = thread.opportunityId
+    if (!opportunityId)
+      return
+
+    try {
+      const normalizedFrom = normalizeEmailAddress(parsed.fromAddress)
+      const subjectText = parsed.subject?.trim() || thread.subject || '（无主题）'
+      const occurredAt = parsed.sentOrReceivedAt ?? new Date()
+      const latestInquiry = this.inquiryRepo
+        ? await this.inquiryRepo.findOne({
+            where: { opportunityId },
+            order: { receivedAt: 'DESC' },
+          })
+        : null
+
+      if (this.activityLogRepo) {
+        await this.activityLogRepo.save(
+          this.activityLogRepo.create({
+            accountId: thread.accountId ?? null,
+            opportunityId,
+            inquiryId: latestInquiry?.id ?? null,
+            actorId: null,
+            activityType: 'BUYER_MAIL_REPLIED',
+            summary: `收到买家邮件回复（${normalizedFrom}）：${subjectText}`,
+            metadata: {
+              mailThreadId: thread.id,
+              mailMessageId: messageId,
+              fromAddress: normalizedFrom,
+              subject: subjectText,
+            },
+            occurredAt,
+          }),
+        )
+      }
+
+      let dueAt: Date | null = null
+      if (effectiveSiteId) {
+        const deadlines = this.crmRoutingService
+          ? await this.crmRoutingService.computeDeadlines(effectiveSiteId, occurredAt)
+          : null
+        dueAt = calcSlaDeadline(occurredAt, 240, deadlines?.calendar)
+      }
+      else {
+        dueAt = calcSlaDeadline(occurredAt, 240)
+      }
+
+      if (this.todoRepo && thread.ownerId && effectiveSiteId) {
+        const existingTodo = await this.todoRepo.findOne({
+          where: {
+            opportunityId,
+            todoType: CRM_TODO_TYPE.FOLLOW_UP,
+            status: CRM_TODO_STATUS.PENDING,
+          },
+        })
+        if (!existingTodo) {
+          await this.todoRepo.save(
+            this.todoRepo.create({
+              mailThreadId: thread.id,
+              siteId: effectiveSiteId,
+              opportunityId,
+              inquiryId: latestInquiry?.id ?? null,
+              assigneeId: thread.ownerId,
+              todoType: CRM_TODO_TYPE.FOLLOW_UP,
+              title: `买家新邮件回复待跟进：${subjectText}`.slice(0, 200),
+              dueAt,
+              status: CRM_TODO_STATUS.PENDING,
+              completedAt: null,
+            }),
+          )
+        }
+      }
+
+      if (this.notificationService && thread.ownerId) {
+        await this.notificationService.dispatchNotification({
+          recipientUserId: thread.ownerId,
+          siteId: effectiveSiteId ?? null,
+          eventType: 'BUYER_MAIL_REPLIED',
+          bizType: NOTIFICATION_BIZ_TYPES.CRM_OPPORTUNITY,
+          bizId: opportunityId,
+          title: `买家新邮件回复：${subjectText}`.slice(0, 200),
+          summary: `来自 ${normalizedFrom} 的新回复，请及时在跟单抽屉查看并跟进。`,
+          deepLinkPath: `/crm/inquiry?opportunityId=${opportunityId}`,
+          dueAt,
+          bucket: messageId,
+        })
+      }
+    }
+    catch (err: unknown) {
+      const reason = err instanceof Error ? err.message : String(err)
+      this.logger.warn(
+        `买家邮件回信联动 CRM 时间线/待办/通知异常（不影响邮件归档）[messageId=${messageId}, opportunityId=${opportunityId}]：${reason}`,
+      )
+    }
   }
 
   /** Sent 待确认归档：仅元数据入队（正文与附件不落），人工确认后保留、忽略则软删 */

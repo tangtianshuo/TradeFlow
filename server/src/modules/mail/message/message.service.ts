@@ -26,10 +26,13 @@ import type {
 import { businessError } from '../../../common/exceptions/business-error'
 import type { PageResult } from '../../../common/interfaces/page-result.interface'
 import { OutboxService } from '../../../worker/outbox.service'
+import { AI_APPROVAL_STATUS } from '../../ai/ai.constants'
+import { AiApprovalEntity } from '../../ai/entities/ai-approval.entity'
 import { CmsSiteEntity } from '../../cms/entities/cms-site.entity'
 import { CRM_INQUIRY_SOURCE } from '../../crm/crm.constants'
 import { CrmAccountEntity } from '../../crm/entities/crm-account.entity'
 import { CrmContactEntity } from '../../crm/entities/crm-contact.entity'
+import { CrmInquiryEntity } from '../../crm/entities/crm-inquiry.entity'
 import { CrmOpportunityEntity } from '../../crm/entities/crm-opportunity.entity'
 import { CrmIntakeService } from '../../crm/intake/intake.service'
 import type { UnifiedIntakeInput } from '../../crm/intake/intake.service'
@@ -96,7 +99,46 @@ export class MailMessageService {
     // 收信归站后调用 CRM 统一受理引擎；独立装配（如仅 Worker）时降级为仅归档
     @Optional()
     private readonly crmIntakeService?: CrmIntakeService,
+    @Optional()
+    @InjectRepository(AiApprovalEntity)
+    private readonly aiApprovalRepo?: Repository<AiApprovalEntity>,
+    @Optional()
+    @InjectRepository(CrmInquiryEntity)
+    private readonly inquiryRepo?: Repository<CrmInquiryEntity>,
   ) {}
+
+  /**
+   * AI 服务账号外发硬门禁（设计文档 §8.1）：
+   * 凡调用主体为 system_users.is_ai === true，必须持有状态为 APPROVED 的 ai_approvals 授权单，否则一律拦截。
+   */
+  async assertHumanOrApprovedAiSender(
+    actorUserId: string | null | undefined,
+    approvedAiApprovalId?: string | null,
+    manager?: EntityManager,
+  ): Promise<void> {
+    const normalizedUserId = actorUserId?.trim()
+    if (!normalizedUserId)
+      return
+
+    const uRepo = manager ? manager.getRepository(UserEntity) : this.userRepo
+    const user = uRepo ? await uRepo.findOne({ where: { id: normalizedUserId } }) : null
+    if (!user?.isAi)
+      return
+
+    const approvalId = approvedAiApprovalId?.trim()
+    if (!approvalId)
+      throw businessError('未经真人显式授权，AI 员工账号禁止对外发送邮件')
+
+    const aRepo = manager ? manager.getRepository(AiApprovalEntity) : this.aiApprovalRepo
+    const approval = aRepo ? await aRepo.findOne({ where: { id: approvalId } }) : null
+    if (
+      approval?.status !== AI_APPROVAL_STATUS.APPROVED
+      || !approval.taskId?.trim()
+      || approval.approverId === normalizedUserId
+    ) {
+      throw businessError('未经真人显式授权，AI 员工账号禁止对外发送邮件')
+    }
+  }
 
   /** 分页检索业务邮件线程（严格绑定 SiteScopeService 的站点/团队/负责人数据范围） */
   async getThreadPage(dto: MailThreadPageDto, userId: string): Promise<PageResult<MailThreadVo>> {
@@ -212,10 +254,45 @@ export class MailMessageService {
   }
 
   /**
+   * 品牌对客发信受控入口（含 AI 服务账号显式审批硬门禁）：
+   * 与 send 共享发信身份核验、抑制名单拦截与同事务 Outbox 入队能力。
+   */
+  async sendBrandMessage(
+    dto: MailSendMessageDto & { approvedAiApprovalId?: string | null },
+    operatorId: string,
+    options?: { approvedAiApprovalId?: string | null },
+  ): Promise<MailMessageVo> {
+    return this.send(
+      options?.approvedAiApprovalId !== undefined
+        ? { ...dto, approvedAiApprovalId: options.approvedAiApprovalId }
+        : dto,
+      operatorId,
+    )
+  }
+
+  /**
    * CRM 品牌对客发信（设计文档 §3.3）：校验发信身份与抑制名单 → 归并线程 →
    * 消息 QUEUED 与 Outbox 任务同事务入队（mail.smtp.send，isOutbound=true）。
    */
-  async send(dto: MailSendMessageDto, operatorId: string, letter?: { manager: EntityManager, letterId: string, accountId: string, contactId: string, bodyText: string, second?: boolean }): Promise<MailMessageVo> {
+  async send(
+    dto: MailSendMessageDto & { approvedAiApprovalId?: string | null },
+    operatorId: string,
+    letter?: {
+      manager: EntityManager
+      letterId: string
+      accountId: string
+      contactId: string
+      bodyText: string
+      second?: boolean
+      approvedAiApprovalId?: string | null
+    },
+  ): Promise<MailMessageVo> {
+    await this.assertHumanOrApprovedAiSender(
+      operatorId,
+      dto.approvedAiApprovalId ?? letter?.approvedAiApprovalId,
+      letter?.manager,
+    )
+
     const identity = await this.senderIdentityRepo.findOne({
       where: { id: dto.senderIdentityId, siteId: dto.siteId },
     })
@@ -484,7 +561,53 @@ export class MailMessageService {
           preferredOwnerId: dto.ownerId ?? null,
           receivedAt: message.sentOrReceivedAt,
         }
-        await this.crmIntakeService.intake(intakeInput).catch(async (err: unknown) => {
+        await this.crmIntakeService.intake(intakeInput).then(async (intakeResult) => {
+          if (!intakeResult)
+            return
+          const thread = await this.threadRepo.findOne({ where: { id: message.threadId } })
+          if (!thread)
+            return
+          const extra = intakeResult as {
+            inquiryId?: string
+            accountId?: string | null
+            contactId?: string | null
+            opportunityId?: string | null
+            ownerId?: string | null
+          }
+          const inquiry = (
+            extra.accountId === undefined
+            && extra.contactId === undefined
+            && extra.opportunityId === undefined
+            && extra.ownerId === undefined
+            && extra.inquiryId
+            && this.inquiryRepo
+          )
+            ? await this.inquiryRepo.findOne({ where: { id: extra.inquiryId } })
+            : null
+          let changed = false
+          const nextAccountId = extra.accountId !== undefined ? extra.accountId : (inquiry?.accountId ?? null)
+          const nextContactId = extra.contactId !== undefined ? extra.contactId : (inquiry?.contactId ?? null)
+          const nextOpportunityId = extra.opportunityId !== undefined ? extra.opportunityId : (inquiry?.opportunityId ?? null)
+          const nextOwnerId = extra.ownerId !== undefined ? extra.ownerId : (inquiry?.ownerId ?? null)
+          if (thread.accountId == null && nextAccountId != null) {
+            thread.accountId = nextAccountId
+            changed = true
+          }
+          if (thread.contactId == null && nextContactId != null) {
+            thread.contactId = nextContactId
+            changed = true
+          }
+          if (thread.opportunityId == null && nextOpportunityId != null) {
+            thread.opportunityId = nextOpportunityId
+            changed = true
+          }
+          if (thread.ownerId == null && nextOwnerId != null) {
+            thread.ownerId = nextOwnerId
+            changed = true
+          }
+          if (changed)
+            await this.threadRepo.save(thread)
+        }).catch(async (err: unknown) => {
           const reason = err instanceof Error ? err.message : String(err)
           this.logger.warn(`人工归站转交 CRM 受理失败，已入队异步重试 [messageId=${message.id}]：${reason}`)
           await this.outboxService.enqueue({

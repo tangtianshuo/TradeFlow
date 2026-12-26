@@ -4,11 +4,11 @@
  *
  * 描述: CRM 邮件端口适配器：实现 CrmMailPort（全局抑制检查、一对一品牌发信入队与撤销）并启动期反向注册
  */
-import { Inject, Injectable, Logger } from '@nestjs/common'
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { createHash } from 'node:crypto'
-import type { EntityManager } from 'typeorm'
-import type { Repository } from 'typeorm'
+import { In } from 'typeorm'
+import type { EntityManager, Repository } from 'typeorm'
 
 import { MailAttachmentEntity } from './entities/mail-attachment.entity'
 import { MailMessageEntity } from './entities/mail-message.entity'
@@ -25,12 +25,22 @@ import { normalizeEmailAddress, sanitizeMailHtml } from './mail.utils'
 import { MailMessageService } from './message/message.service'
 import { businessError } from '../../common/exceptions/business-error'
 import { STORAGE_SERVICE, type StorageService } from '../../common/storage/storage.interface'
+import { AI_APPROVAL_STATUS } from '../ai/ai.constants'
+import { AiApprovalEntity } from '../ai/entities/ai-approval.entity'
 import type {
+  CrmAutoReceiptMailInput,
+  CrmBackfillThreadContextInput,
   CrmBrandMailSendInput,
   CrmBrandMailSendResult,
+  CrmListThreadsByOpportunityInput,
   CrmMailPort,
   CrmMailSuppressionResult,
+  CrmOpportunityMailMessageItem,
+  CrmOpportunityMailThreadItem,
 } from '../crm/crm-ports.registry'
+import { CrmInquiryEntity } from '../crm/entities/crm-inquiry.entity'
+import { UserEntity } from '../system/entities/user.entity'
+import { SiteScopeService } from '../system/scope/site-scope.service'
 
 @Injectable()
 export class MailCrmPortService implements CrmMailPort {
@@ -45,7 +55,55 @@ export class MailCrmPortService implements CrmMailPort {
     private readonly senderIdentityRepo: Repository<MailSenderIdentityEntity>,
     private readonly messageService: MailMessageService,
     @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
+    @Optional()
+    @InjectRepository(UserEntity)
+    private readonly userRepo?: Repository<UserEntity>,
+    @Optional()
+    @InjectRepository(AiApprovalEntity)
+    private readonly aiApprovalRepo?: Repository<AiApprovalEntity>,
+    @Optional()
+    @InjectRepository(CrmInquiryEntity)
+    private readonly inquiryRepo?: Repository<CrmInquiryEntity>,
+    @Optional()
+    private readonly siteScopeService?: SiteScopeService,
   ) {}
+
+  /**
+   * AI 服务账号外发硬门禁：拒绝 isAi === true 且未提供已批准 AiApprovalEntity 的出站发信调用。
+   */
+  async assertHumanOrApprovedAiSender(
+    actorUserId: string | null | undefined,
+    approvedAiApprovalId?: string | null,
+    manager?: EntityManager,
+  ): Promise<void> {
+    if (!this.userRepo && typeof this.messageService.assertHumanOrApprovedAiSender === 'function') {
+      await this.messageService.assertHumanOrApprovedAiSender(actorUserId, approvedAiApprovalId, manager)
+      return
+    }
+
+    const normalizedUserId = actorUserId?.trim()
+    if (!normalizedUserId)
+      return
+
+    const uRepo = manager ? manager.getRepository(UserEntity) : this.userRepo
+    const user = uRepo ? await uRepo.findOne({ where: { id: normalizedUserId } }) : null
+    if (!user?.isAi)
+      return
+
+    const approvalId = approvedAiApprovalId?.trim()
+    if (!approvalId)
+      throw businessError('未经真人显式授权，AI 员工账号禁止对外发送邮件')
+
+    const aRepo = manager ? manager.getRepository(AiApprovalEntity) : this.aiApprovalRepo
+    const approval = aRepo ? await aRepo.findOne({ where: { id: approvalId } }) : null
+    if (
+      approval?.status !== AI_APPROVAL_STATUS.APPROVED
+      || !approval.taskId?.trim()
+      || approval.approverId === normalizedUserId
+    ) {
+      throw businessError('未经真人显式授权，AI 员工账号禁止对外发送邮件')
+    }
+  }
 
   async verifyBuyerReply(messageId: string, siteId: string, opportunityId: string, userId: string): Promise<boolean> {
     const message = await this.messageRepo.findOne({
@@ -70,6 +128,7 @@ export class MailCrmPortService implements CrmMailPort {
     input: CrmBrandMailSendInput,
     manager?: EntityManager,
   ): Promise<CrmBrandMailSendResult> {
+    await this.assertHumanOrApprovedAiSender(input.ownerId, input.approvedAiApprovalId, manager)
     const identity = await this.resolveSenderIdentity(input.siteId, input.senderIdentityId, manager)
     const reply = input.quoteReply
     if (reply && (identity.mailboxId !== reply.mailboxId || identity.fromEmail !== reply.from)) throw businessError('原发信身份已变更')
@@ -176,6 +235,232 @@ export class MailCrmPortService implements CrmMailPort {
     return true
   }
 
+  /**
+   * 独立站表单买家固定模板收件确认回执入队（设计文档 §5.2.3）：
+   * 显式标记 messageKind = AUTO_REPLY (1)，在 SMTP 250 OK 时不写入人工首复时长。
+   */
+  async enqueueAutoReceiptMail(
+    input: CrmAutoReceiptMailInput,
+    manager?: EntityManager,
+  ): Promise<CrmBrandMailSendResult> {
+    const identity = await this.resolveSenderIdentity(input.siteId, input.senderIdentityId, manager)
+    const toEmail = normalizeEmailAddress(input.toEmail)
+    await this.messageService.assertRecipientsNotSuppressed([toEmail])
+
+    const now = new Date()
+    const sanitizedHtml = sanitizeMailHtml(input.bodyHtml) ?? ''
+
+    const saveReceipt = async (em: EntityManager): Promise<CrmBrandMailSendResult> => {
+      const inqRepo = this.inquiryRepo ? em.getRepository(CrmInquiryEntity) : null
+      const inquiry = inqRepo
+        ? await inqRepo.findOne({ where: { id: input.inquiryId } })
+        : null
+      const effectiveOwnerId = input.ownerId ?? inquiry?.ownerId ?? null
+
+      const txThreadRepo = em.getRepository(MailThreadEntity)
+      let thread: MailThreadEntity | null = null
+      if (inquiry?.opportunityId) {
+        thread = await txThreadRepo.findOne({
+          where: { siteId: input.siteId, opportunityId: inquiry.opportunityId },
+          order: { lastMessageAt: 'DESC' },
+        })
+      }
+      thread ??= await txThreadRepo.save(
+        txThreadRepo.create({
+          siteId: input.siteId,
+          accountId: inquiry?.accountId ?? null,
+          contactId: inquiry?.contactId ?? null,
+          opportunityId: inquiry?.opportunityId ?? null,
+          ownerId: effectiveOwnerId,
+          subject: input.subject,
+          lastMessageAt: now,
+          messageCount: 0,
+          ...(effectiveOwnerId ? { creator: effectiveOwnerId, updater: effectiveOwnerId } : {}),
+        }),
+      )
+
+      const txMessageRepo = em.getRepository(MailMessageEntity)
+      const message = await txMessageRepo.save(
+        txMessageRepo.create({
+          threadId: thread.id,
+          mailboxId: identity.mailboxId,
+          siteId: input.siteId,
+          rfcMessageId: null,
+          inReplyTo: null,
+          referencesIds: [],
+          dedupFingerprint: `crm:auto-receipt:${input.inquiryId}:${toEmail}`,
+          direction: MAIL_DIRECTION.CRM_OUTBOUND,
+          messageKind: MAIL_MESSAGE_KIND.AUTO_REPLY,
+          fromAddress: identity.fromEmail,
+          toAddresses: [toEmail],
+          ccAddresses: [],
+          subject: input.subject,
+          bodyText: null,
+          bodyHtmlSanitized: sanitizedHtml,
+          routingEvidence: {
+            senderIdentityId: identity.id,
+            replyToEmail: identity.replyToEmail,
+            origin: 'CRM_AUTO_RECEIPT',
+            inquiryId: input.inquiryId,
+          },
+          deliveryStatus: MAIL_DELIVERY_STATUS.QUEUED,
+          sentOrReceivedAt: now,
+          ...(effectiveOwnerId ? { creator: effectiveOwnerId, updater: effectiveOwnerId } : {}),
+        }),
+      )
+
+      thread.lastMessageAt = now
+      thread.messageCount += 1
+      await txThreadRepo.save(thread)
+
+      const { task } = await this.messageService.enqueueBrandSendTask({
+        manager: em,
+        mailMessageId: message.id,
+        mailboxId: identity.mailboxId,
+        ownerId: effectiveOwnerId ?? '',
+      })
+
+      message.routingEvidence = { ...message.routingEvidence, outboxTaskId: task.id, replayNo: 1 }
+      await txMessageRepo.save(message)
+
+      return { mailMessageId: message.id, outboxTaskId: task.id }
+    }
+
+    if (manager)
+      return saveReceipt(manager)
+    return this.messageRepo.manager.connection.transaction(async em => saveReceipt(em))
+  }
+
+  /**
+   * 按商机或来源邮件读取往来邮件会话与消息时间线（强制校验 SiteScopeService 跨站与记录范围隔离）。
+   */
+  async listThreadsByOpportunity(
+    input: CrmListThreadsByOpportunityInput,
+  ): Promise<CrmOpportunityMailThreadItem[]> {
+    if (this.siteScopeService)
+      await this.siteScopeService.assertSiteAccess(input.userId, input.siteId)
+
+    if (!input.opportunityId && !input.sourceMailMessageId)
+      return []
+
+    const candidateMap = new Map<string, MailThreadEntity>()
+
+    if (input.opportunityId) {
+      const oppThreads = await this.threadRepo.find({
+        where: { siteId: input.siteId, opportunityId: input.opportunityId },
+        order: { lastMessageAt: 'DESC' },
+      })
+      for (const item of oppThreads)
+        candidateMap.set(item.id, item)
+    }
+
+    if (input.sourceMailMessageId) {
+      const sourceMsg = await this.messageRepo.findOne({ where: { id: input.sourceMailMessageId } })
+      if (sourceMsg && !candidateMap.has(sourceMsg.threadId)) {
+        const sourceThread = await this.threadRepo.findOne({ where: { id: sourceMsg.threadId } })
+        if (sourceThread && (!sourceThread.siteId || sourceThread.siteId === input.siteId))
+          candidateMap.set(sourceThread.id, sourceThread)
+      }
+    }
+
+    const accessibleThreads: MailThreadEntity[] = []
+    for (const thread of candidateMap.values()) {
+      if (thread.siteId && thread.siteId !== input.siteId)
+        continue
+      if (thread.ownerId || thread.creator) {
+        try {
+          await this.messageService.assertThreadAccess(thread, input.userId)
+          accessibleThreads.push(thread)
+        }
+        catch {
+          continue
+        }
+      }
+      else {
+        accessibleThreads.push(thread)
+      }
+    }
+
+    if (accessibleThreads.length === 0)
+      return []
+
+    accessibleThreads.sort((a, b) => b.lastMessageAt.getTime() - a.lastMessageAt.getTime())
+
+    const allMessages = await this.messageRepo.find({
+      where: { threadId: In(accessibleThreads.map(t => t.id)) },
+      order: { sentOrReceivedAt: 'ASC' },
+    })
+
+    const messagesByThread = new Map<string, CrmOpportunityMailMessageItem[]>()
+    for (const msg of allMessages) {
+      const bucket = messagesByThread.get(msg.threadId) ?? []
+      bucket.push({
+        id: msg.id,
+        direction: msg.direction,
+        messageKind: msg.messageKind,
+        fromAddress: msg.fromAddress,
+        toAddresses: msg.toAddresses,
+        subject: msg.subject,
+        bodyText: msg.bodyText,
+        bodyHtmlSanitized: msg.bodyHtmlSanitized,
+        deliveryStatus: msg.deliveryStatus,
+        sentOrReceivedAt: msg.sentOrReceivedAt,
+      })
+      messagesByThread.set(msg.threadId, bucket)
+    }
+
+    return accessibleThreads.map(thread => ({
+      id: thread.id,
+      siteId: thread.siteId,
+      accountId: thread.accountId,
+      contactId: thread.contactId,
+      opportunityId: thread.opportunityId,
+      ownerId: thread.ownerId,
+      subject: thread.subject,
+      lastMessageAt: thread.lastMessageAt,
+      messageCount: thread.messageCount,
+      messages: messagesByThread.get(thread.id) ?? [],
+    }))
+  }
+
+  /** 将入站邮件转 CRM 受理产生的客户/联系人/商机/负责人回填至原邮件线程（仅填充当前为空的字段） */
+  async backfillThreadCrmContext(
+    input: CrmBackfillThreadContextInput,
+    manager?: EntityManager,
+  ): Promise<void> {
+    const msgRepo = manager ? manager.getRepository(MailMessageEntity) : this.messageRepo
+    const thRepo = manager ? manager.getRepository(MailThreadEntity) : this.threadRepo
+
+    const message = await msgRepo.findOne({ where: { id: input.mailMessageId } })
+    if (!message)
+      return
+
+    const thread = await thRepo.findOne({ where: { id: message.threadId } })
+    if (!thread)
+      return
+
+    let changed = false
+    if (thread.accountId == null && input.accountId != null) {
+      thread.accountId = input.accountId
+      changed = true
+    }
+    if (thread.contactId == null && input.contactId != null) {
+      thread.contactId = input.contactId
+      changed = true
+    }
+    if (thread.opportunityId == null && input.opportunityId != null) {
+      thread.opportunityId = input.opportunityId
+      changed = true
+    }
+    if (thread.ownerId == null && input.ownerId != null) {
+      thread.ownerId = input.ownerId
+      changed = true
+    }
+
+    if (changed)
+      await thRepo.save(thread)
+  }
+
   private async resolveSenderIdentity(
     siteId: string,
     senderIdentityId: string | null | undefined,
@@ -217,13 +502,32 @@ export class MailCrmPortService implements CrmMailPort {
       if (!target) throw businessError('报价会话或商机已变化')
       return target
     }
+    if (input.threadId) {
+      const byId = await repo.findOne({ where: { id: input.threadId, siteId: input.siteId } })
+      if (byId) {
+        if (!byId.opportunityId && input.opportunityId)
+          byId.opportunityId = input.opportunityId
+        return byId
+      }
+    }
+    if (input.opportunityId) {
+      const byOpp = await repo.findOne({
+        where: { siteId: input.siteId, opportunityId: input.opportunityId },
+        order: { lastMessageAt: 'DESC' },
+      })
+      if (byOpp)
+        return byOpp
+    }
     if (input.contactId) {
       const existing = await repo.findOne({
         where: { siteId: input.siteId, contactId: input.contactId },
         order: { lastMessageAt: 'DESC' },
       })
-      if (existing)
+      if (existing) {
+        if (!existing.opportunityId && input.opportunityId)
+          existing.opportunityId = input.opportunityId
         return existing
+      }
     }
 
     return repo.save(
@@ -231,7 +535,7 @@ export class MailCrmPortService implements CrmMailPort {
         siteId: input.siteId,
         accountId: input.accountId,
         contactId: input.contactId,
-        opportunityId: null,
+        opportunityId: input.opportunityId ?? null,
         ownerId: input.ownerId,
         subject: input.subject,
         lastMessageAt: now,
